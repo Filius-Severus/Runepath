@@ -1,0 +1,82 @@
+-- =============================================================================
+-- Runepath // LocationNotes
+-- 100% automatic, universal 3D spatial elevation & environment radar
+-- powered by Runepath_Nav (works identically for every NPC & quest in Azeroth).
+-- =============================================================================
+
+local _, WF = ...
+
+local LN = {}
+WF.LocationNotes = LN
+
+-- Build live 3D elevation + ceiling info from NavCore (works for 100% of Azeroth!)
+function LN.BuildSpatialInfo(nav)
+    if not nav then return nil end
+    local dz = nav.targetDeltaZ
+    local sp = nav.targetSpatial
+    local absDz = dz and math.abs(dz) or 0
+    local isAbove = (dz ~= nil and dz >= 6)
+    local isBelow = (dz ~= nil and dz <= -6)
+    local rounded = math.floor(absDz + 0.5)
+
+    local elevTag = nil
+    local elevShort = nil
+    local elevFull = nil
+
+    if isAbove then
+        elevTag = string.format(WF.L("UP +%dy", "SUBE +%dy"), rounded)
+        elevShort = string.format(WF.L("UP +%d yd (upstairs / climb ramp)", "SUBE +%d yd (planta superior / rampa)"), rounded)
+        elevFull = string.format(WF.L("Elevation: +%d yd ABOVE you — climb stairs or ramp.", "Altura: +%d yd POR ENCIMA — sube escaleras o rampa."), rounded)
+    elseif isBelow then
+        elevTag = string.format(WF.L("DOWN -%dy", "BAJA -%dy"), rounded)
+        elevShort = string.format(WF.L("DOWN -%d yd (lower floor / underground)", "BAJA -%d yd (planta inferior / subterráneo)"), rounded)
+        elevFull = string.format(WF.L("Elevation: -%d yd BELOW you — go downstairs or underground.", "Altura: -%d yd POR DEBAJO — baja escaleras o a la cueva."), rounded)
+    elseif sp and sp.groundRel == "up" then
+        elevShort = WF.L("UP — Upper floor / elevated platform", "SUBE — Planta superior / plataforma elevada")
+        elevFull = WF.L("Location: Upper floor or elevated structure (climb ramp/stairs).", "Ubicación: Planta superior o estructura elevada (sube rampa/escalera).")
+    elseif sp and sp.groundRel == "down" then
+        elevShort = WF.L("DOWN — Underground / lower level", "BAJA — Bajo tierra / planta inferior")
+        elevFull = WF.L("Location: Underground or lower level.", "Ubicación: Bajo tierra o nivel inferior.")
+    end
+
+    local envShort = nil
+    local envFull = nil
+    if sp and sp.ceilingKind == "terrain" then
+        envShort = WF.L("Inside cave / mine", "Dentro de cueva / mina")
+        envFull = WF.L("Environment: Underground (inside a cave or mine).", "Entorno: Subterráneo (dentro de una cueva o mina).")
+    elseif sp and sp.ceilingKind == "structure" then
+        envShort = WF.L("Indoors / inside building", "En interior / edificio")
+        envFull = WF.L("Environment: Indoors (inside a building, tower, or tree).", "Entorno: Interior (dentro de un edificio, torre o árbol).")
+    end
+
+    if not (elevTag or elevShort or envShort) then return nil end
+
+    local shortText = elevShort or envShort
+    if elevShort and envShort then
+        shortText = elevShort .. " • " .. envShort
+    end
+
+    return {
+        elevTag   = elevTag,
+        isAbove   = isAbove,
+        isBelow   = isBelow,
+        deltaZ    = dz,
+        short     = shortText,
+        elevFull  = elevFull,
+        envFull   = envFull,
+    }
+end
+
+-- Universal spatial lookup for GuideFrame & Tooltips (100% automatic, zero partial lists)
+function LN.GetForTarget(tgt)
+    if not tgt then return nil end
+    local spatial = LN.BuildSpatialInfo(WF.Nav)
+    if not spatial then return nil end
+    return {
+        hudLine = spatial.short,
+        spatial = spatial,
+        elevTag = spatial.elevTag,
+        isAbove = spatial.isAbove,
+        isBelow = spatial.isBelow,
+    }
+end

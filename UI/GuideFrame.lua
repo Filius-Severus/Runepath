@@ -1,0 +1,2180 @@
+-- =============================================================================
+-- Runepath // GuideFrame (Sleek Compact Tactical Mission Strip)
+--   * Narrow, refined 292px HUD aligned cleanly under the minimap
+--   * 3px glowing left semantic rail + borderless action/distance column + 1px hairline
+--   * Crisp modern typography (11-13px) + 2px integrated zone progress bar
+--   * Max 3 upcoming steps in collapsible drawer + "While you're here" / Manual pill
+-- =============================================================================
+
+local _, WF = ...
+
+local GF = {}
+WF.GuideFrame = GF
+
+local frame = CreateFrame("Frame", "RunepathGuideFrame", UIParent, "BackdropTemplate")
+frame:SetSize(348, 80)
+frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -36, -210)
+frame:SetFrameStrata("MEDIUM")
+frame:SetClampedToScreen(true)
+frame:SetMovable(true)
+frame:EnableMouse(true)
+frame:RegisterForDrag("LeftButton")
+
+frame:SetScript("OnDragStart", function(self)
+    if WF.db and WF.db.guideLocked then return end
+    self:StartMoving()
+end)
+frame:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    if WF.db then
+        local pt, _, relPt, x, y = self:GetPoint()
+        WF.db.guidePos = { pt = pt, relPt = relPt, x = math.floor(x + 0.5), y = math.floor(y + 0.5) }
+    end
+end)
+
+frame:SetScript("OnMouseUp", function(_, btn)
+    if btn == "RightButton" and IsShiftKeyDown and IsShiftKeyDown() then
+        if WF.Auto and WF.Auto.GuideToQuestGiver then
+            WF.Auto.GuideToQuestGiver()
+        end
+    end
+end)
+
+frame:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    local tgt = WF.Nav and WF.Nav.target
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    if tgt and tgt.title then
+        GameTooltip:AddLine(tgt.title, p.accent[1], p.accent[2], p.accent[3])
+        if tgt.detail and tgt.detail ~= "" then
+            GameTooltip:AddLine(tgt.detail, 0.92, 0.92, 0.95, true)
+        elseif tgt.npcName then
+            GameTooltip:AddLine("NPC: " .. tgt.npcName, 0.92, 0.92, 0.95)
+        end
+        if tgt.questID and WF.Data and WF.Data.GetQuestSummary then
+            local summary = WF.Data.GetQuestSummary(tgt.questID)
+            if summary then
+                GameTooltip:AddLine(summary, 0.78, 0.85, 0.92, true)
+            end
+        end
+        if WF.LocationNotes and WF.LocationNotes.GetForTarget then
+            local loc = WF.LocationNotes.GetForTarget(tgt)
+            if loc then
+                if loc.npcNote then
+                    GameTooltip:AddLine("» " .. loc.npcNote, 1.00, 0.84, 0.36, true)
+                end
+                if loc.questFull then
+                    GameTooltip:AddLine("» " .. loc.questFull, 1.00, 0.84, 0.40, true)
+                end
+                if loc.spatial then
+                    if loc.spatial.elevFull then
+                        GameTooltip:AddLine(loc.spatial.elevFull, 0.42, 0.92, 1.00, true)
+                    end
+                    if loc.spatial.envFull then
+                        GameTooltip:AddLine(loc.spatial.envFull, 0.72, 0.86, 0.96, true)
+                    end
+                end
+            end
+        end
+        GameTooltip:AddLine(" ")
+    else
+        GameTooltip:AddLine("Runepath HUD", p.accent[1], p.accent[2], p.accent[3])
+    end
+    if WF.db and WF.db.guideLocked then
+        GameTooltip:AddLine(WF.L("HUD is locked. Click 'L' to unlock and move it.", "La caja está bloqueada. Pulsa 'L' para moverla."), 0.72, 0.75, 0.80)
+    else
+        GameTooltip:AddLine(WF.L("Drag to move  •  Click 'L' to lock  •  Click 'WF' for Radar", "Arrastra para mover  •  'L' bloquea  •  'WF' abre el Radar"), 0.72, 0.75, 0.80)
+    end
+    if tgt and tgt.questID then
+        GameTooltip:AddLine(WF.L("Shift + Right-click: Guide back to Quest Giver NPC", "Shift + Clic der: Volver al NPC de esta misión"), 0.45, 0.92, 0.58)
+    end
+    GameTooltip:Show()
+end)
+frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+-- Bespoke atmospheric theme artwork layer clipped inside rounded border
+local bgArt = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
+bgArt:SetPoint("TOPLEFT", frame, "TOPLEFT", 3, -3)
+bgArt:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -3, 3)
+bgArt:SetTexCoord(0.0, 1.0, 0.25, 0.75)
+
+-- Left 3px luminous semantic rail (inset cleanly inside the rounded corners)
+local rail = frame:CreateTexture(nil, "OVERLAY")
+rail:SetPoint("TOPLEFT", frame, "TOPLEFT", 3, -6)
+rail:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 3, 6)
+rail:SetWidth(3)
+rail:SetColorTexture(0.88, 0.71, 0.31, 1.0)
+
+-- Borderless sleek left Action + Live Distance column with soft luminous wash
+local badge = CreateFrame("Frame", nil, frame)
+badge:SetSize(50, 54)
+badge:SetPoint("LEFT", frame, "LEFT", 7, 0)
+
+local badgeWash = frame:CreateTexture(nil, "ARTWORK", nil, -5)
+badgeWash:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -4)
+badgeWash:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 6, 4)
+badgeWash:SetWidth(54)
+badgeWash:SetColorTexture(1, 1, 1, 1)
+
+local function SetBadgeWashColor(col)
+    local op = WF.Theme.GetOpacity()
+    local a = (WF.Theme.Get().hudMode and op <= 0.08) and 0 or (0.16 * math.max(0.30, op))
+    if CreateColor and badgeWash.SetGradient then
+        local leftC = CreateColor(col[1], col[2], col[3], a)
+        local rightC = CreateColor(col[1], col[2], col[3], 0)
+        badgeWash:SetGradient("HORIZONTAL", leftC, rightC)
+    else
+        badgeWash:SetColorTexture(col[1], col[2], col[3], a * 0.45)
+    end
+end
+
+local badgeGlyph = badge:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(badgeGlyph, 18, "OUTLINE")
+badgeGlyph:SetPoint("TOP", badge, "TOP", 0, -4)
+
+local badgeDist = badge:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(badgeDist, 11.5)
+badgeDist:SetPoint("BOTTOM", badge, "BOTTOM", 0, 4)
+
+-- Delicate 1px vertical hairline separating badge from mission info (anchored to frame top/bottom so text never drifts down!)
+local vDiv = frame:CreateTexture(nil, "ARTWORK")
+vDiv:SetPoint("TOPLEFT", frame, "TOPLEFT", 60, -10)
+vDiv:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 60, 10)
+vDiv:SetWidth(1)
+vDiv:SetColorTexture(1, 1, 1, 0.12)
+
+-- Right slim 2x2 HD vector icon controls ([Compass][Skip] / [Steps][Lock])
+local ICON_COMPASS = "Interface\\AddOns\\Runepath\\Media\\icon_compass.png"
+local ICON_SKIP    = "Interface\\AddOns\\Runepath\\Media\\icon_skip.png"
+local ICON_LIST    = "Interface\\AddOns\\Runepath\\Media\\icon_list.png"
+local ICON_LOCK    = "Interface\\AddOns\\Runepath\\Media\\icon_lock.png"
+local ICON_UNLOCK  = "Interface\\AddOns\\Runepath\\Media\\icon_unlock.png"
+local ICON_PARTY   = "Interface\\AddOns\\Runepath\\Media\\lens_talk.png"
+
+local function CreateHudIconBtn(parent, texPath, isDanger)
+    local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    b:SetSize(20, 20)
+    b._active = false
+    b._danger = isDanger and true or false
+
+    local ic = b:CreateTexture(nil, "OVERLAY")
+    ic:SetSize(13, 13)
+    ic:SetPoint("CENTER", 0, 0)
+    ic:SetTexture(texPath)
+    b.icon = ic
+
+    b.ApplyTheme = function(self)
+        local p = WF.Theme.Get()
+        local op = math.max(0.65, WF.Theme.GetOpacity())
+        if self._danger then
+            WF.Theme.StyleBox(self, { 0.22, 0.06, 0.07, 0.88 }, p.danger, op * 0.90)
+            self.icon:SetVertexColor(1.0, 0.56, 0.54, 0.95)
+        elseif self._active then
+            WF.Theme.StyleBox(self, { p.accent[1] * 0.24, p.accent[2] * 0.24, p.accent[3] * 0.24, 0.95 }, p.accent, op)
+            self.icon:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 1.0)
+        else
+            WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
+            self.icon:SetVertexColor(p.textDim[1], p.textDim[2], p.textDim[3], 0.95)
+        end
+    end
+
+    b.SetActive = function(self, active)
+        self._active = active and true or false
+        self:ApplyTheme()
+    end
+
+    b:SetScript("OnEnter", function(self)
+        local p = WF.Theme.Get()
+        if self._danger then
+            WF.Theme.StyleBox(self, { 0.36, 0.08, 0.09, 0.96 }, p.danger, 0.98)
+            self.icon:SetVertexColor(1.0, 0.78, 0.76, 1.0)
+        else
+            WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.96)
+            self.icon:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 1.0)
+        end
+    end)
+    b:SetScript("OnLeave", function(self)
+        self:ApplyTheme()
+        GameTooltip:Hide()
+    end)
+
+    b:ApplyTheme()
+    return b
+end
+
+local btnSkip = CreateHudIconBtn(frame, ICON_SKIP, true)
+btnSkip:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -6, -6)
+
+local btnRadar = CreateHudIconBtn(frame, ICON_COMPASS, false)
+btnRadar:SetPoint("RIGHT", btnSkip, "LEFT", -4, 0)
+
+local btnLock = CreateHudIconBtn(frame, ICON_UNLOCK, false)
+btnLock:SetPoint("TOP", btnSkip, "BOTTOM", 0, -4)
+
+local btnExpand = CreateHudIconBtn(frame, ICON_LIST, false)
+btnExpand:SetPoint("TOP", btnRadar, "BOTTOM", 0, -4)
+
+local btnParty = CreateHudIconBtn(frame, ICON_PARTY, false)
+btnParty:SetPoint("TOP", btnLock, "BOTTOM", 0, -4)
+btnParty:SetScript("OnClick", function()
+    if WF.Auto and WF.Auto.AnnounceStepToParty then
+        WF.Auto.AnnounceStepToParty(WF.Nav and WF.Nav.target)
+    end
+end)
+btnParty:HookScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Announce to Party", "Anunciar al grupo"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(WF.L("Sends your current quest and live progress to party chat.",
+                             "Envía tu misión actual y progreso en vivo al chat de grupo."), 0.90, 0.91, 0.94, true)
+    GameTooltip:Show()
+end)
+
+-- Sleek 1-Click Wowhead Forever URL Copy Popup (pre-selected for instant Ctrl+C)
+local whPopup = CreateFrame("Frame", "RunepathWowheadPopup", UIParent, "BackdropTemplate")
+whPopup:SetSize(370, 96)
+whPopup:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
+whPopup:SetFrameStrata("DIALOG")
+whPopup:SetFrameLevel(140)
+whPopup:SetClampedToScreen(true)
+whPopup:SetMovable(true)
+whPopup:EnableMouse(true)
+whPopup:RegisterForDrag("LeftButton")
+whPopup:SetScript("OnDragStart", whPopup.StartMoving)
+whPopup:SetScript("OnDragStop", whPopup.StopMovingOrSizing)
+whPopup:Hide()
+if type(UISpecialFrames) == "table" then
+    table.insert(UISpecialFrames, "RunepathWowheadPopup")
+end
+
+local whTitle = whPopup:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(whTitle, 12.5)
+whTitle:SetPoint("TOPLEFT", whPopup, "TOPLEFT", 12, -10)
+whTitle:SetPoint("RIGHT", whPopup, "RIGHT", -34, 0)
+whTitle:SetJustifyH("LEFT")
+whTitle:SetWordWrap(false)
+
+local whClose = WF.Theme.CreateButton(whPopup, 20, 20, "×")
+whClose:SetPoint("TOPRIGHT", whPopup, "TOPRIGHT", -8, -8)
+whClose:SetScript("OnClick", function() whPopup:Hide() end)
+
+local whEdit = CreateFrame("EditBox", nil, whPopup, "BackdropTemplate")
+whEdit:SetPoint("TOPLEFT", whPopup, "TOPLEFT", 12, -34)
+whEdit:SetPoint("TOPRIGHT", whPopup, "TOPRIGHT", -12, -34)
+whEdit:SetHeight(26)
+whEdit:SetAutoFocus(true)
+whEdit:SetTextInsets(8, 8, 0, 0)
+WF.Theme.SetFont(whEdit, 11.5)
+whEdit:SetScript("OnEscapePressed", function() whPopup:Hide() end)
+whEdit:SetScript("OnEnterPressed", function() whPopup:Hide() end)
+whEdit:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+
+local whHint = whPopup:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(whHint, 10.5)
+whHint:SetPoint("BOTTOMLEFT", whPopup, "BOTTOMLEFT", 12, 10)
+whHint:SetText(WF.L("Press Ctrl+C to copy and paste in your browser (Esc to close).",
+                    "Pulsa Ctrl+C para copiar y pégalo en tu navegador (Esc para cerrar)."))
+
+function WF.ShowWowheadPopup(tgt)
+    if not tgt then return end
+    local url
+    if tgt.questID then
+        url = "https://www.wowhead.com/forever/quest=" .. tostring(tgt.questID)
+    elseif tgt.npcId then
+        url = "https://www.wowhead.com/forever/npc=" .. tostring(tgt.npcId)
+    else
+        WF.Print(WF.L("No Wowhead Forever link for this step.", "No hay enlace de Wowhead Forever para este paso."))
+        return
+    end
+    local p = WF.Theme.Get()
+    WF.Theme.StyleBox(whPopup, p.bg, p.accent, 0.96)
+    WF.Theme.ApplyGlassSheen(whPopup, p.accent, 0.22)
+    WF.Theme.StyleBox(whEdit, p.card, p.border, 0.95)
+    whTitle:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    whTitle:SetText("Wowhead Forever  •  " .. tostring(tgt.title or tgt.npcName or ""))
+    whEdit:SetTextColor(p.text[1], p.text[2], p.text[3])
+    whHint:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    whClose:ApplyTheme()
+    whEdit:SetText(url)
+    whPopup:Show()
+    whEdit:SetFocus()
+    whEdit:HighlightText()
+end
+
+-- 6th symmetrical button in the 2x3 HUD grid: 1-Click Wowhead Forever link
+local btnWowhead = CreateFrame("Button", nil, frame, "BackdropTemplate")
+btnWowhead:SetSize(20, 20)
+btnWowhead:SetPoint("TOP", btnExpand, "BOTTOM", 0, -4)
+local whBtnLbl = btnWowhead:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(whBtnLbl, 11, "OUTLINE")
+whBtnLbl:SetPoint("CENTER", 0, 0)
+whBtnLbl:SetText("W")
+btnWowhead.lbl = whBtnLbl
+btnWowhead.ApplyTheme = function(self)
+    local p = WF.Theme.Get()
+    local op = math.max(0.65, WF.Theme.GetOpacity())
+    WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
+    self.lbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+end
+btnWowhead:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.96)
+    self.lbl:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Open in Wowhead Forever", "Abrir en Wowhead Forever"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(WF.L("Copies the direct Wowhead Forever link for this quest or NPC.",
+                             "Copia el enlace directo de Wowhead Forever para esta misión o NPC."), 0.90, 0.91, 0.94, true)
+    GameTooltip:Show()
+end)
+btnWowhead:SetScript("OnLeave", function(self)
+    self:ApplyTheme()
+    GameTooltip:Hide()
+end)
+btnWowhead:SetScript("OnClick", function()
+    WF.ShowWowheadPopup(WF.Nav and WF.Nav.target)
+end)
+btnWowhead:ApplyTheme()
+
+btnSkip:SetScript("OnClick", function()
+    if WF.Auto and WF.Auto.SkipOrAbandonCurrentStep then
+        WF.Auto.SkipOrAbandonCurrentStep()
+    end
+end)
+btnSkip:HookScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Skip / Abandon Current Step", "Omitir / Abandonar paso actual"), 1.0, 0.55, 0.52)
+    GameTooltip:AddLine(WF.L("Skips this quest in the guide. If it is already active in your log, asks confirmation before abandoning it.",
+                             "Omite esta misión de la guía. Si ya la llevas activa, te pide confirmación antes de abandonarla."), 0.90, 0.91, 0.94, true)
+    GameTooltip:Show()
+end)
+
+btnRadar:SetScript("OnClick", function()
+    if WF.RadarFrame then WF.RadarFrame.Toggle() end
+end)
+btnRadar:HookScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Open Runepath Radar (/rp)", "Abrir Radar Runepath (/rp)"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(WF.L("Switch zones, visual themes, filters, or town services.", "Cambiar de mapa, tema visual, filtros o servicios."), 0.90, 0.91, 0.94, true)
+    GameTooltip:Show()
+end)
+
+btnExpand:SetScript("OnClick", function()
+    if not WF.db then return end
+    WF.db.guideExpanded = not WF.db.guideExpanded
+    GF.Refresh()
+end)
+btnExpand:HookScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Show / Hide next 3 steps", "Mostrar / Ocultar próximos 3 pasos"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(WF.L("Preview your upcoming steps in this zone.", "Despliega una vista previa de tus próximos pasos."), 0.90, 0.91, 0.94, true)
+    GameTooltip:Show()
+end)
+
+local function SyncLockIcon()
+    local locked = WF.db and WF.db.guideLocked == true
+    btnLock.icon:SetTexture(locked and ICON_LOCK or ICON_UNLOCK)
+    btnLock:SetActive(locked)
+end
+
+btnLock:SetScript("OnClick", function()
+    if not WF.db then return end
+    WF.db.guideLocked = not WF.db.guideLocked
+    SyncLockIcon()
+end)
+btnLock:HookScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    local locked = WF.db and WF.db.guideLocked == true
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(locked and WF.L("Unlock HUD Position", "Desbloquear posición del HUD") or WF.L("Lock HUD Position", "Bloquear posición del HUD"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(locked and WF.L("Currently locked. Click to unlock and drag.", "Bloqueado. Haz clic para poder arrastrarlo.")
+                                or WF.L("Currently unlocked. Click to lock in place.", "Desbloqueado. Haz clic para fijarlo en su sitio."), 0.90, 0.91, 0.94, true)
+    GameTooltip:Show()
+end)
+
+-- Center Mission Content
+local zoneMeta = frame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(zoneMeta, 10.5)
+zoneMeta:SetPoint("TOPLEFT", vDiv, "TOPRIGHT", 9, 1)
+zoneMeta:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+zoneMeta:SetJustifyH("LEFT")
+zoneMeta:SetWordWrap(false)
+
+-- 2px Zone Progress Micro-Bar
+local progBg = frame:CreateTexture(nil, "ARTWORK")
+progBg:SetPoint("TOPLEFT", zoneMeta, "BOTTOMLEFT", 0, -4)
+progBg:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+progBg:SetHeight(2)
+progBg:SetColorTexture(0.20, 0.22, 0.28, 0.55)
+
+local progFill = frame:CreateTexture(nil, "OVERLAY")
+progFill:SetPoint("TOPLEFT", progBg, "TOPLEFT", 0, 0)
+progFill:SetHeight(2)
+progFill:SetWidth(2)
+
+local missionTitle = frame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(missionTitle, 14)
+missionTitle:SetPoint("TOPLEFT", progBg, "BOTTOMLEFT", 0, -5)
+missionTitle:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+missionTitle:SetJustifyH("LEFT")
+missionTitle:SetWordWrap(true)
+
+local missionDetail = frame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(missionDetail, 12)
+missionDetail:SetPoint("TOPLEFT", missionTitle, "BOTTOMLEFT", 0, -4)
+missionDetail:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+missionDetail:SetJustifyH("LEFT")
+missionDetail:SetWordWrap(true)
+
+-- Delicate 1px horizontal divider + breathing room separating objectives from summary/spatial hint
+local summaryDiv = frame:CreateTexture(nil, "ARTWORK")
+summaryDiv:SetPoint("TOPLEFT", missionDetail, "BOTTOMLEFT", 0, -6)
+summaryDiv:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+summaryDiv:SetHeight(1)
+summaryDiv:Hide()
+
+local missionSummary = frame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(missionSummary, 11.5)
+missionSummary:SetPoint("TOPLEFT", summaryDiv, "BOTTOMLEFT", 0, -5)
+missionSummary:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+missionSummary:SetJustifyH("LEFT")
+missionSummary:SetWordWrap(true)
+missionSummary:Hide()
+
+-- Dedicated "Also in this area" multi-quest section with elegant 1px gradient dividers
+local MAX_COLOCATED = 3
+local coHeaderDiv = frame:CreateTexture(nil, "ARTWORK")
+coHeaderDiv:SetHeight(1)
+coHeaderDiv:Hide()
+
+local coHeaderLbl = frame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(coHeaderLbl, 10)
+coHeaderLbl:SetPoint("TOPLEFT", coHeaderDiv, "BOTTOMLEFT", 0, -5)
+coHeaderLbl:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+coHeaderLbl:SetJustifyH("LEFT")
+coHeaderLbl:SetWordWrap(false)
+coHeaderLbl:Hide()
+
+local coBlocks = {}
+for i = 1, MAX_COLOCATED do
+    local blk = {}
+    if i > 1 then
+        local d = frame:CreateTexture(nil, "ARTWORK")
+        d:SetHeight(1)
+        d:Hide()
+        blk.div = d
+    end
+    local txt = frame:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(txt, 11.5)
+    txt:SetJustifyH("LEFT")
+    txt:SetWordWrap(true)
+    txt:Hide()
+    blk.txt = txt
+    coBlocks[i] = blk
+end
+
+-- Sleek 1-click Quest Item Button anchored cleanly to bottom-left outside the HUD
+local qItemBtn = CreateFrame("Button", "RunepathQuestItemButton", UIParent, "SecureActionButtonTemplate,BackdropTemplate")
+qItemBtn:SetSize(34, 34)
+qItemBtn:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", -6, 0)
+qItemBtn:SetFrameStrata("MEDIUM")
+qItemBtn:RegisterForClicks("AnyUp", "AnyDown")
+qItemBtn:Hide()
+
+local qItemIcon = qItemBtn:CreateTexture(nil, "ARTWORK")
+qItemIcon:SetPoint("TOPLEFT", qItemBtn, "TOPLEFT", 3, -3)
+qItemIcon:SetPoint("BOTTOMRIGHT", qItemBtn, "BOTTOMRIGHT", -3, 3)
+qItemIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+local qItemCd = CreateFrame("Cooldown", nil, qItemBtn, "CooldownFrameTemplate")
+qItemCd:SetAllPoints(qItemIcon)
+
+qItemBtn:SetScript("OnEnter", function(self)
+    if self._link then
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetHyperlink(self._link)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(WF.L("Runepath: Click to use quest item", "Runepath: Clic para usar objeto de misión"), 0.45, 0.92, 0.60)
+        GameTooltip:Show()
+    end
+end)
+qItemBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+-- Fallback bag scan for custom/Forever quests whose usable quest item isn't flagged in GetQuestLogSpecialItemInfo
+local function FindUsableQuestBagItem(questID)
+    if not (questID and C_Container and C_Container.GetContainerNumSlots) then return nil, nil, nil end
+    local GetSpell = (C_Item and C_Item.GetItemSpell) or _G.GetItemSpell
+    local GetIcon  = (C_Item and C_Item.GetItemIconByID) or _G.GetItemIcon
+    local q = WF.Data and WF.Data.GetQuest and WF.Data.GetQuest(questID)
+    local objItems = nil
+    if q and type(q.objectives) == "table" then
+        for _, o in ipairs(q.objectives) do
+            if o.kind == "item" and o.target then
+                objItems = objItems or {}
+                objItems[o.target] = true
+            end
+        end
+    end
+
+    for bag = 0, 4 do
+        local slots = C_Container.GetContainerNumSlots(bag) or 0
+        for slot = 1, slots do
+            local info = C_Container.GetContainerItemInfo and C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.itemID and info.hyperlink then
+                local qInfo = C_Container.GetContainerItemQuestInfo and C_Container.GetContainerItemQuestInfo(bag, slot)
+                local matchesQuest = (qInfo and qInfo.questID == questID) or (objItems and objItems[info.itemID])
+                if matchesQuest and GetSpell then
+                    local spellName = GetSpell(info.itemID)
+                    if spellName and spellName ~= "" then
+                        local tex = info.iconFileID or (GetIcon and GetIcon(info.itemID))
+                        if tex then
+                            return info.itemID, info.hyperlink, tex
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil, nil, nil
+end
+
+local pendingQItemQuest = nil
+local lastQItemQuest = nil
+local function UpdateQuestItemButton(questID)
+    lastQItemQuest = questID
+    if InCombatLockdown and InCombatLockdown() then
+        pendingQItemQuest = questID or false
+        return
+    end
+    pendingQItemQuest = nil
+
+    if not (questID and WF.Engine.IsOnQuest(questID) and frame:IsShown()) then
+        qItemBtn._link = nil
+        qItemBtn:Hide()
+        return
+    end
+
+    local itemID, link, icon = nil, nil, nil
+    local logIdx = C_QuestLog and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(questID)
+    if logIdx and GetQuestLogSpecialItemInfo then
+        local spLink, spIcon = GetQuestLogSpecialItemInfo(logIdx)
+        if spLink and spIcon then
+            local id = tonumber(spLink:match("item:(%d+)"))
+            if id then
+                itemID, link, icon = id, spLink, spIcon
+            end
+        end
+    end
+
+    if not itemID then
+        itemID, link, icon = FindUsableQuestBagItem(questID)
+    end
+
+    if not (itemID and link and icon) then
+        qItemBtn._link = nil
+        qItemBtn:Hide()
+        return
+    end
+
+    local p = WF.Theme.Get()
+    WF.Theme.StyleBox(qItemBtn, p.header, p.accent, 0.95)
+    qItemIcon:SetTexture(icon)
+    qItemBtn._link = link
+    qItemBtn:SetAttribute("type", "item")
+    qItemBtn:SetAttribute("item", "item:" .. itemID)
+    if logIdx and GetQuestLogSpecialItemCooldown then
+        local start, dur, enable = GetQuestLogSpecialItemCooldown(logIdx)
+        if start and dur and dur > 0 and enable == 1 then
+            qItemCd:SetCooldown(start, dur)
+        end
+    elseif C_Container and C_Container.GetItemCooldown then
+        local start, dur, enable = C_Container.GetItemCooldown(itemID)
+        if start and dur and dur > 0 and enable == 1 then
+            qItemCd:SetCooldown(start, dur)
+        end
+    end
+    qItemBtn:Show()
+end
+
+local qItemRegen = CreateFrame("Frame")
+qItemRegen:RegisterEvent("PLAYER_REGEN_ENABLED")
+qItemRegen:RegisterEvent("BAG_UPDATE_DELAYED")
+qItemRegen:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_REGEN_ENABLED" then
+        if pendingQItemQuest ~= nil then
+            UpdateQuestItemButton(pendingQItemQuest or nil)
+        end
+    elseif event == "BAG_UPDATE_DELAYED" and lastQItemQuest then
+        UpdateQuestItemButton(lastQItemQuest)
+    end
+end)
+
+-- Top floating pill: Manual Focus Return / Flight / Services / Missing Item
+local nearPill = CreateFrame("Button", nil, frame, "BackdropTemplate")
+nearPill:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 0, 4)
+nearPill:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", 0, 4)
+nearPill:SetHeight(23)
+nearPill:Hide()
+
+local nearText = nearPill:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(nearText, 11.5)
+nearText:SetPoint("LEFT", nearPill, "LEFT", 8, 0)
+nearText:SetPoint("RIGHT", nearPill, "RIGHT", -8, 0)
+nearText:SetJustifyH("LEFT")
+nearText:SetWordWrap(false)
+
+nearPill:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+nearPill:SetScript("OnClick", function(self, btn)
+    if WF.Nav and WF.Nav.manualTarget then
+        WF.Nav.ClearManualTarget()
+        WF.Print(WF.L("Returned to automatic route.", "De vuelta a la ruta automática."))
+        GF.Refresh()
+    elseif self._missingItem then
+        if btn == "RightButton" then
+            if WF.Auto then WF.Auto.missingItemAlert = nil end
+            GF.Refresh()
+        elseif WF.Auto and WF.Auto.GuideToQuestGiver then
+            WF.Auto.GuideToQuestGiver(self._missingItem.questID)
+        end
+    elseif self._alert and WF.Services then
+        WF.Services.Go(self._alert.service, self._alert.label)
+    elseif self._travelFlight and WF.Services then
+        if self._travelTarget and WF.Services.GoToPoint then
+            WF.Services.GoToPoint(self._travelTarget)
+        else
+            WF.Services.Go("flight", WF.L("Flight Master", "Maestro Vuelo"))
+        end
+    elseif self._shoppingList then
+        if btn == "RightButton" then
+            self._dismissedShopSig = self._shopSig
+            if GF.HideShoppingPopup then GF.HideShoppingPopup() end
+            GF.Refresh()
+        elseif GF.ToggleShoppingPopup then
+            GF.ToggleShoppingPopup(self._shoppingList)
+        end
+    end
+end)
+nearPill:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    if WF.Nav and WF.Nav.manualTarget then
+        GameTooltip:AddLine(WF.L("Return to Automatic Guide", "Volver a la guía automática"), p.ok[1], p.ok[2], p.ok[3])
+        GameTooltip:AddLine(WF.L("Click to cancel your manual destination and resume your normal quest route.",
+                                 "Haz clic para cancelar el destino manual y volver a tu ruta normal de misiones."), 0.90, 0.91, 0.94, true)
+    elseif self._missingItem then
+        GameTooltip:AddLine(WF.L("Guide to NPC", "Ir al NPC"), 1.0, 0.78, 0.25)
+        if self._missingItem.hint then
+            GameTooltip:AddLine(self._missingItem.hint, 0.82, 0.90, 0.96, true)
+            GameTooltip:AddLine(" ")
+        end
+        GameTooltip:AddLine(string.format(
+            WF.L(
+                "Missing required item \"|cFFFFD100%s|r\". Talk to |cFFFFFFFF%s|r (or abandon & re-accept \"|cFFFFFFFF%s|r\" with free bag space).",
+                "Te falta el objeto \"|cFFFFD100%s|r\". Habla con |cFFFFFFFF%s|r (o abandona y vuelve a aceptar \"|cFFFFFFFF%s|r\" con espacio libre en las bolsas)."
+            ),
+            self._missingItem.itemName or "",
+            self._missingItem.npcName or "NPC",
+            self._missingItem.questTitle or ""
+        ), 0.90, 0.91, 0.94, true)
+    elseif self._alert then
+        GameTooltip:AddLine(WF.L("Helpful Reminder", "Aviso útil"), 1.0, 0.78, 0.25)
+        GameTooltip:AddLine(WF.L("Click to get guided to the nearest NPC for this service. Runepath returns to your guide once you finish.",
+                                 "Haz clic para que te guiemos al NPC más cercano. Al terminar, Runepath vuelve solo a tu guía."), 0.90, 0.91, 0.94, true)
+    elseif self._travelFlight then
+        GameTooltip:AddLine(WF.L("Take a Flight Path", "Tomar un vuelo"), 0.45, 0.85, 1.0)
+        GameTooltip:AddLine(WF.L("Your selected zone is far away. Click to head to the closest Flight Master.",
+                                 "La zona elegida está lejos. Haz clic para ir al Maestro de Vuelo más cercano."), 0.90, 0.91, 0.94, true)
+    elseif self._shoppingList then
+        GameTooltip:AddLine(WF.L("Quest Shopping List", "Lista de compras de misiones"), 1.0, 0.82, 0.30)
+        GameTooltip:AddLine(WF.L("Left-click: Open items list with Go to Vendor / Auction House buttons.",
+                                 "Clic izq: Ver objetos con botones de Ir al Vendedor / Subasta."), 0.90, 0.91, 0.94, true)
+        GameTooltip:AddLine(WF.L("Right-click: Dismiss reminder.", "Clic der: Ocultar aviso."), 0.68, 0.72, 0.78)
+    end
+    GameTooltip:Show()
+end)
+nearPill:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+-- Collapsible Upcoming Steps Drawer (STRICTLY capped at MAX_QUEUE = 3 steps!)
+local drawer = CreateFrame("Frame", nil, frame)
+drawer:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -4)
+drawer:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", 0, -4)
+drawer:SetHeight(1)
+drawer:Hide()
+
+local MAX_QUEUE = 3
+local qRows = {}
+for i = 1, MAX_QUEUE do
+    local row = CreateFrame("Button", nil, drawer, "BackdropTemplate")
+    row:SetHeight(23)
+    row:SetPoint("LEFT", drawer, "LEFT", 0, 0)
+    row:SetPoint("RIGHT", drawer, "RIGHT", 0, 0)
+
+    local bar = row:CreateTexture(nil, "OVERLAY")
+    bar:SetPoint("TOPLEFT", row, "TOPLEFT", 1, -1)
+    bar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 1, 1)
+    bar:SetWidth(2)
+    row.bar = bar
+
+    local title = row:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(title, 11)
+    title:SetPoint("LEFT", row, "LEFT", 9, 0)
+    title:SetPoint("RIGHT", row, "RIGHT", -64, 0)
+    title:SetJustifyH("LEFT")
+    title:SetWordWrap(false)
+    row.title = title
+
+    local qParty = CreateFrame("Button", nil, row, "BackdropTemplate")
+    qParty:SetSize(17, 17)
+    qParty:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+    qParty.icon = qParty:CreateTexture(nil, "OVERLAY")
+    qParty.icon:SetSize(11, 11)
+    qParty.icon:SetPoint("CENTER", 0, 0)
+    qParty.icon:SetTexture(ICON_PARTY)
+    qParty.ApplyTheme = function(self)
+        local p = WF.Theme.Get()
+        local op = math.max(0.60, WF.Theme.GetOpacity())
+        WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
+        self.icon:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 0.92)
+    end
+    qParty:SetScript("OnClick", function()
+        if row._step and WF.Auto and WF.Auto.AnnounceStepToParty then
+            WF.Auto.AnnounceStepToParty(row._step)
+        end
+    end)
+    qParty:SetScript("OnEnter", function(self)
+        local p = WF.Theme.Get()
+        WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.95)
+        self.icon:SetVertexColor(p.text[1], p.text[2], p.text[3], 1.0)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine(WF.L("Announce to Party", "Anunciar al grupo"), p.accent[1], p.accent[2], p.accent[3])
+        GameTooltip:AddLine(WF.L("Sends this quest and its live progress to party chat.",
+                                 "Envía esta misión y su progreso en vivo al chat de grupo."), 0.90, 0.91, 0.94, true)
+        GameTooltip:Show()
+    end)
+    qParty:SetScript("OnLeave", function(self)
+        self:ApplyTheme()
+        GameTooltip:Hide()
+    end)
+    qParty:ApplyTheme()
+    row.btnParty = qParty
+
+    local coord = row:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(coord, 10)
+    coord:SetPoint("RIGHT", qParty, "LEFT", -4, 0)
+    coord:SetWidth(36)
+    coord:SetJustifyH("RIGHT")
+    row.coord = coord
+
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row:SetScript("OnClick", function(self, btn)
+        if not self._step then return end
+        if btn == "RightButton" and self._step.questID and self._step.kind == "accept" then
+            WF.Router.SkipQuest(self._step.questID)
+            WF.Print(WF.L("Skipped: ", "Omitida: ") .. tostring(self._step.title))
+        else
+            WF.Nav.SetManualTarget(self._step)
+            GF.Refresh()
+        end
+    end)
+    row:SetScript("OnEnter", function(self)
+        local p = WF.Theme.Get()
+        WF.Theme.StyleBox(self, p.cardHover, p.accent, math.max(0.55, WF.Theme.GetOpacity()))
+        if self._step then
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:AddLine(self._step.title or "", p.accent[1], p.accent[2], p.accent[3])
+            if self._step.npcName then
+                GameTooltip:AddLine("NPC: " .. self._step.npcName, 0.9, 0.9, 0.9)
+            end
+            GameTooltip:AddLine(WF.L("Left-click: Aim navigation here", "Clic izq: Apuntar navegación aquí"), 0.55, 0.90, 0.65)
+            if self._step.kind == "accept" then
+                GameTooltip:AddLine(WF.L("Right-click: Skip quest", "Clic der: Omitir misión"), 0.72, 0.72, 0.76)
+            end
+            GameTooltip:Show()
+        end
+    end)
+    row:SetScript("OnLeave", function(self)
+        local p = WF.Theme.Get()
+        WF.Theme.StyleBox(self, p.bg, p.border, WF.Theme.GetOpacity())
+        GameTooltip:Hide()
+    end)
+
+    row:Hide()
+    qRows[i] = row
+end
+
+-- Discreet bottom pill: appears ONLY when player carries quests outside the active guide
+local offGuideBtn = CreateFrame("Button", nil, frame, "BackdropTemplate")
+offGuideBtn:SetHeight(19)
+offGuideBtn:Hide()
+
+local offGuideTxt = offGuideBtn:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(offGuideTxt, 10)
+offGuideTxt:SetPoint("LEFT", offGuideBtn, "LEFT", 8, 0)
+offGuideTxt:SetPoint("RIGHT", offGuideBtn, "RIGHT", -8, 0)
+offGuideTxt:SetJustifyH("CENTER")
+offGuideTxt:SetWordWrap(false)
+
+offGuideBtn:SetScript("OnClick", function(self)
+    if self._restoreMapID and WF.Router and WF.Router.ClearSkippedInMap then
+        WF.Router.ClearSkippedInMap(self._restoreMapID)
+        WF.Print(WF.L("Restored skipped quests in this zone.", "Misiones omitidas restauradas en esta zona."))
+    elseif WF.Auto and WF.Auto.PromptAbandonOutsideGuide then
+        WF.Auto.PromptAbandonOutsideGuide()
+    end
+end)
+offGuideBtn:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    if self._restoreMapID then
+        WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.96)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine(WF.L("Restore Skipped Quests", "Restaurar misiones omitidas"), p.accent[1], p.accent[2], p.accent[3])
+        GameTooltip:AddLine(WF.L("Click to unskip all skipped quests in this zone and restart the guide.",
+                                 "Haz clic para recuperar las misiones omitidas de esta zona y volver a empezar la guía."), 0.90, 0.91, 0.94, true)
+        GameTooltip:Show()
+        return
+    end
+    WF.Theme.StyleBox(self, { 0.28, 0.08, 0.09, 0.96 }, p.danger, 0.96)
+    local list = WF.Auto and WF.Auto.GetOutsideGuideQuests and WF.Auto.GetOutsideGuideQuests() or {}
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Off-Guide Quests in Your Log", "Misiones fuera de esta guía"), 1.0, 0.55, 0.52)
+    GameTooltip:AddLine(WF.L("Click to abandon ONLY these quests and keep your log clean for this zone:",
+                             "Haz clic para abandonar SOLO estas misiones y dejar tu registro limpio:"), 0.90, 0.91, 0.94, true)
+    GameTooltip:AddLine(" ")
+    for i = 1, math.min(#list, 8) do
+        local q = list[i]
+        if q.ready then
+            GameTooltip:AddLine("• " .. tostring(q.title) .. " |cFF44FF66(" .. WF.L("Completed!", "¡Completada!") .. ")|r", 0.95, 0.95, 0.95)
+        else
+            GameTooltip:AddLine("• " .. tostring(q.title), 0.85, 0.85, 0.88)
+        end
+    end
+    if #list > 8 then
+        GameTooltip:AddLine(string.format(WF.L("... and %d more", "... y %d más"), #list - 8), 0.65, 0.68, 0.74)
+    end
+    GameTooltip:Show()
+end)
+offGuideBtn:SetScript("OnLeave", function(self)
+    local p = WF.Theme.Get()
+    local op = math.max(0.55, WF.Theme.GetOpacity())
+    if self._restoreMapID then
+        WF.Theme.StyleBox(self, { p.bg[1] * 0.65 + p.accent[1] * 0.16, p.bg[2] * 0.65 + p.accent[2] * 0.16, p.bg[3] * 0.65 + p.accent[3] * 0.16, 0.94 }, p.accent, op)
+    else
+        WF.Theme.StyleBox(self, { p.bg[1] * 0.65 + 0.16, p.bg[2] * 0.65 + 0.03, p.bg[3] * 0.65 + 0.04, 0.92 }, p.danger, op)
+    end
+    GameTooltip:Hide()
+end)
+
+local function GetKindVisual(kind, p)
+    if kind == "corpse" then
+        return p.danger, "+"
+    elseif kind == "service" then
+        return { 0.35, 0.88, 0.96, 1.0 }, "@"
+    elseif kind == "turnin" then
+        return p.ok, "?"
+    elseif kind == "accept" then
+        return p.accent, "!"
+    elseif kind == "objective" then
+        return p.warn, "*"
+    else
+        return p.ok, "OK"
+    end
+end
+
+-- Live yard distance ticker (10 Hz)
+local distAcc = 0
+frame:SetScript("OnUpdate", function(_, dt)
+    distAcc = distAcc + dt
+    if distAcc < 0.12 then return end
+    distAcc = 0
+    local N = WF.Nav
+    if N and N.distance then
+        local dz = N.targetDeltaZ
+        if N.arrived then
+            badgeDist:SetText(WF.L("HERE", "AQUÍ"))
+        elseif dz and math.abs(dz) >= 6 and N.distance <= 28 then
+            local dir = (dz > 0) and WF.L("UP", "SUBE") or WF.L("DN", "BAJA")
+            badgeDist:SetText(string.format("|cFFFFD666%s %dy|r", dir, math.floor(math.abs(dz) + 0.5)))
+        else
+            badgeDist:SetText(string.format("%dy", math.floor(N.distance + 0.5)))
+        end
+    else
+        local t = N and N.target
+        if t and t.x and t.y then
+            badgeDist:SetText(string.format("%.0f,%.0f", t.x, t.y))
+        else
+            badgeDist:SetText("--")
+        end
+    end
+end)
+
+function GF.ApplyTheme()
+    local p = WF.Theme.Get()
+    local op = WF.Theme.GetOpacity()
+    WF.Theme.StyleBox(frame, p.bg, p.border, op)
+    WF.Theme.ApplyArt(bgArt, op)
+    WF.Theme.ApplyGlassSheen(frame, p.accent, 0.22)
+
+    vDiv:SetColorTexture(p.border[1], p.border[2], p.border[3], math.max(0.25, op * 0.55))
+    local function StyleHairline(tex, strong)
+        if CreateColor and tex.SetGradient then
+            local a = strong and math.max(0.24, op * 0.48) or math.max(0.16, op * 0.30)
+            local leftC = CreateColor(p.accent[1], p.accent[2], p.accent[3], a)
+            local rightC = CreateColor(p.border[1], p.border[2], p.border[3], 0.04)
+            tex:SetColorTexture(1, 1, 1, 1)
+            tex:SetGradient("HORIZONTAL", leftC, rightC)
+        else
+            tex:SetColorTexture(p.border[1], p.border[2], p.border[3], strong and math.max(0.22, op * 0.42) or math.max(0.14, op * 0.28))
+        end
+    end
+    StyleHairline(summaryDiv, true)
+    StyleHairline(coHeaderDiv, true)
+    coHeaderLbl:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    for i = 1, MAX_COLOCATED do
+        if coBlocks[i].div then StyleHairline(coBlocks[i].div, false) end
+    end
+    zoneMeta:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    missionTitle:SetTextColor(p.text[1], p.text[2], p.text[3])
+    missionDetail:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    missionSummary:SetTextColor(0.68, 0.74, 0.82)
+    progFill:SetColorTexture(p.accent[1], p.accent[2], p.accent[3], 0.95)
+
+    btnRadar:ApplyTheme()
+    btnExpand:SetActive(WF.db and WF.db.guideExpanded)
+    SyncLockIcon()
+    btnSkip:ApplyTheme()
+    btnParty:ApplyTheme()
+    btnWowhead:ApplyTheme()
+
+    for i = 1, MAX_QUEUE do
+        WF.Theme.StyleBox(qRows[i], p.bg, p.border, op)
+        WF.Theme.ApplyGlassSheen(qRows[i], p.accent, 0.14)
+        qRows[i].title:SetTextColor(p.text[1], p.text[2], p.text[3])
+        qRows[i].coord:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+        if qRows[i].btnParty then qRows[i].btnParty:ApplyTheme() end
+    end
+end
+
+function GF.Refresh()
+    local p = WF.Theme.Get()
+    local R = WF.Router
+    local N = WF.Nav
+
+    if not WF.ZoneIndex.ready then
+        rail:SetColorTexture(p.accent[1], p.accent[2], p.accent[3], 1.0)
+        SetBadgeWashColor(p.accent)
+        badgeGlyph:SetText("»")
+        badgeGlyph:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+        badgeDist:SetText("...")
+        badgeDist:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+        zoneMeta:SetText("RUNEPATH  •  " .. WF.L("STARTING", "INICIANDO"))
+        missionTitle:SetText(WF.L("Loading guide...", "Cargando guía..."))
+        missionDetail:SetText(WF.L("Preparing routes", "Preparando rutas"))
+        summaryDiv:Hide()
+        missionSummary:SetText("")
+        missionSummary:Hide()
+        coHeaderDiv:Hide()
+        coHeaderLbl:Hide()
+        for i = 1, MAX_COLOCATED do
+            if coBlocks[i].div then coBlocks[i].div:Hide() end
+            coBlocks[i].txt:Hide()
+        end
+        local barW = progBg:GetWidth() or 180
+        progFill:SetWidth(math.max(12, math.floor(barW * 0.35)))
+        nearPill:Hide()
+        drawer:Hide()
+        offGuideBtn:Hide()
+        local titleH = math.max(15, missionTitle:GetStringHeight() or 15)
+        local detH = math.max(13, missionDetail:GetStringHeight() or 13)
+        frame:SetHeight(math.max(72, math.ceil(46 + titleH + detH)))
+        return
+    end
+
+    local mapID = R.activeMapID
+    local zName = mapID and WF.Data.GetMapName(mapID) or WF.L("NO ZONE SELECTED", "SIN ZONA ACTIVA")
+    local ev = R.zoneEval
+    local pct = 0
+    if ev and ev.total > 0 then
+        pct = math.floor((ev.done / ev.total) * 100 + 0.5)
+        zoneMeta:SetText(string.format("%s  •  %d/%d (%d%%)  •  %d %s",
+            zName:upper(), ev.done, ev.total, pct, ev.avail, WF.L("left", "disp.")))
+    else
+        zoneMeta:SetText(zName:upper())
+    end
+
+    local barMaxW = math.max(10, (progBg:GetWidth() or 180))
+    progFill:SetWidth(math.max(2, math.floor(barMaxW * (pct / 100))))
+
+    local cur = (N and N.target) or R.steps[1]
+    if cur then
+        local col, glyph = GetKindVisual(cur.kind, p)
+        rail:SetColorTexture(col[1], col[2], col[3], 1.0)
+        SetBadgeWashColor(col)
+        badgeGlyph:SetText(glyph)
+        badgeGlyph:SetTextColor(col[1], col[2], col[3])
+        badgeDist:SetTextColor(p.text[1], p.text[2], p.text[3])
+
+        local lvlTag = cur.level and (" |cFF8E96A4[" .. cur.level .. "]|r") or ""
+        local liveTag = cur.isLive and (" |cFF46DCC8" .. WF.L("LIVE", "VIVO") .. "|r") or ""
+        missionTitle:SetText((cur.title or "") .. lvlTag .. liveTag)
+
+        local lines = {}
+        local subLines = {}
+        if cur.kind == "done" then
+            lines[1] = cur.note or ""
+        elseif cur.kind == "objective" and type(cur.objs) == "table" and #cur.objs > 0 then
+            for _, o in ipairs(cur.objs) do
+                if o.text and o.text ~= "" then
+                    local cHex = o.finished and "55D882" or "E4E8F2"
+                    lines[#lines + 1] = "|cFF" .. cHex .. "• " .. o.text .. "|r"
+                end
+            end
+            if cur.questID and WF.Data and WF.Data.GetQuestSummary then
+                local summary = WF.Data.GetQuestSummary(cur.questID)
+                if summary and summary ~= "" then
+                    if #summary > 165 then
+                        summary = summary:sub(1, 162):gsub("%s+%S*$", "") .. "..."
+                    end
+                    subLines[#subLines + 1] = "|cFFAAB8CC" .. summary .. "|r"
+                end
+            end
+        elseif cur.kind == "corpse" then
+            lines[1] = WF.L("Follow the trail back to your body", "Sigue el rastro de vuelta a tu cuerpo")
+        elseif cur.kind == "service" then
+            if cur.npcName then
+                local locNpc = (WF.Data and WF.Data.GetLocalizedNPCName) and WF.Data.GetLocalizedNPCName(cur.npcId, cur.npcName) or cur.npcName
+                lines[1] = WF.L("Talk to ", "Hablar con ") .. "|cFFFFFFFF" .. locNpc .. "|r"
+            end
+        elseif cur.npcName then
+            local locNpc = (WF.Data and WF.Data.GetLocalizedNPCName) and WF.Data.GetLocalizedNPCName(cur.npcId, cur.npcName) or cur.npcName
+            local verb = (cur.kind == "turnin") and WF.L("Return to ", "Entregar a ") or WF.L("Talk to ", "Hablar con ")
+            lines[1] = verb .. "|cFFFFFFFF" .. locNpc .. "|r"
+        end
+        if cur.kind ~= "done" and WF.LocationNotes and WF.LocationNotes.GetForTarget then
+            local loc = WF.LocationNotes.GetForTarget(cur)
+            if loc and loc.hudLine then
+                subLines[#subLines + 1] = "|cFFFFD666» " .. loc.hudLine .. "|r"
+            end
+        end
+        if #lines == 0 then
+            lines[1] = WF.L("Follow active waypoint", "Sigue el marcador activo")
+        end
+        missionDetail:SetText(table.concat(lines, "\n"))
+        if #subLines > 0 then
+            missionSummary:SetText(table.concat(subLines, "\n"))
+            summaryDiv:Show()
+            missionSummary:Show()
+        else
+            missionSummary:SetText("")
+            summaryDiv:Hide()
+            missionSummary:Hide()
+        end
+
+        -- Multi-quest area section with elegant 1px gradient divider & spacing per quest
+        local coExtraH = 0
+        if (not (N and N.manualTarget)) and R.coLocated and #R.coLocated > 0 and cur.kind ~= "done" then
+            local anchorTo = missionSummary:IsShown() and missionSummary or missionDetail
+            coHeaderDiv:ClearAllPoints()
+            coHeaderDiv:SetPoint("TOPLEFT", anchorTo, "BOTTOMLEFT", 0, -7)
+            coHeaderDiv:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+            coHeaderDiv:Show()
+
+            coHeaderLbl:SetText(WF.L("ALSO IN THIS AREA", "TAMBIÉN EN ESTA ZONA"))
+            coHeaderLbl:Show()
+            coExtraH = coExtraH + 7 + 1 + 5 + math.max(12, coHeaderLbl:GetStringHeight() or 12)
+
+            local prevAnchor = coHeaderLbl
+            local nCo = math.min(#R.coLocated, MAX_COLOCATED)
+            for i = 1, MAX_COLOCATED do
+                local blk = coBlocks[i]
+                if i <= nCo then
+                    local co = R.coLocated[i]
+                    local progTxt = ""
+                    if type(co.objs) == "table" and #co.objs > 0 then
+                        local oparts = {}
+                        for j = 1, math.min(#co.objs, 2) do
+                            local o = co.objs[j]
+                            if o and o.text and o.text ~= "" then
+                                oparts[#oparts + 1] = o.text
+                            end
+                        end
+                        if #oparts > 0 then
+                            progTxt = "\n|cFFAAB8CC• " .. table.concat(oparts, "\n• ") .. "|r"
+                        end
+                    end
+                    if blk.div then
+                        blk.div:ClearAllPoints()
+                        blk.div:SetPoint("TOPLEFT", prevAnchor, "BOTTOMLEFT", 0, -6)
+                        blk.div:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+                        blk.div:Show()
+                        blk.txt:ClearAllPoints()
+                        blk.txt:SetPoint("TOPLEFT", blk.div, "BOTTOMLEFT", 0, -5)
+                        blk.txt:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+                        coExtraH = coExtraH + 12
+                    else
+                        blk.txt:ClearAllPoints()
+                        blk.txt:SetPoint("TOPLEFT", prevAnchor, "BOTTOMLEFT", 0, -4)
+                        blk.txt:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+                        coExtraH = coExtraH + 4
+                    end
+                    blk.txt:SetText("|cFFE6ECF5" .. (co.title or "") .. "|r" .. progTxt)
+                    blk.txt:Show()
+                    coExtraH = coExtraH + math.max(14, blk.txt:GetStringHeight() or 14)
+                    prevAnchor = blk.txt
+                else
+                    if blk.div then blk.div:Hide() end
+                    blk.txt:Hide()
+                end
+            end
+        else
+            coHeaderDiv:Hide()
+            coHeaderLbl:Hide()
+            for i = 1, MAX_COLOCATED do
+                if coBlocks[i].div then coBlocks[i].div:Hide() end
+                coBlocks[i].txt:Hide()
+            end
+        end
+        frame._coExtraH = coExtraH
+    else
+        rail:SetColorTexture(p.accent[1], p.accent[2], p.accent[3], 0.8)
+        SetBadgeWashColor(p.accent)
+        badgeGlyph:SetText("WF")
+        badgeGlyph:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+        missionTitle:SetText(WF.L("Pick a zone in Radar (/rp)", "Elige una zona en el Radar (/rp)"))
+        missionDetail:SetText(WF.L("Click 'WF' on the right to start.", "Pulsa 'WF' a la derecha para empezar."))
+        missionSummary:SetText("")
+        summaryDiv:Hide()
+        missionSummary:Hide()
+        coHeaderDiv:Hide()
+        coHeaderLbl:Hide()
+        for i = 1, MAX_COLOCATED do
+            if coBlocks[i].div then coBlocks[i].div:Hide() end
+            coBlocks[i].txt:Hide()
+        end
+        frame._coExtraH = 0
+    end
+
+    UpdateQuestItemButton(cur and cur.questID or nil)
+
+    local tH = math.max(16, missionTitle:GetStringHeight() or 16)
+    local dH = math.max(14, missionDetail:GetStringHeight() or 14)
+    local sH = missionSummary:IsShown() and (math.max(13, missionSummary:GetStringHeight() or 13) + 12) or 0
+    local cH = frame._coExtraH or 0
+    frame:SetHeight(math.max(82, math.ceil(46 + tH + dH + sH + cH)))
+
+    -- Top floating pill: Manual Focus > Cross-Continent/Long Travel > Repair/Bags Alert > "While you're here"
+    nearPill._alert = nil
+    nearPill._travelFlight = nil
+    local pMap = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local pCont = WF.Data.GetContinentKey(pMap)
+    local tCont = WF.Data.GetContinentKey(mapID)
+    local diffCont = (pCont and tCont and pCont ~= tCont)
+    local flightSavedSec = nil
+    if (not diffCont) and N and N.distance and N.distance >= 900 and cur and cur.mapID and cur.x and cur.y
+        and WF.Services and WF.Services.EvaluateFlightSavings then
+        flightSavedSec = WF.Services.EvaluateFlightSavings(N.distance, cur.mapID, cur.x, cur.y)
+    end
+    local farSameCont = (not diffCont) and ((flightSavedSec ~= nil) or (N and N.distance and N.distance > 1400 and pMap ~= mapID))
+    local alert = WF.Services and WF.Services.GetAlert and WF.Services.GetAlert() or nil
+    local isDead = UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
+
+    local pillOp = math.max(0.45, WF.Theme.GetOpacity())
+    local pillBg = {
+        p.bg[1] * 0.65 + p.accent[1] * 0.16,
+        p.bg[2] * 0.65 + p.accent[2] * 0.16,
+        p.bg[3] * 0.65 + p.accent[3] * 0.16,
+        0.94,
+    }
+    local accHex = WF.Theme.RgbToHex(p.accent)
+    local missAlert = WF.Auto and WF.Auto.missingItemAlert
+    nearPill._missingItem = nil
+    nearPill._alert = nil
+    nearPill._travelFlight = nil
+    nearPill._travelTarget = nil
+    nearPill._shoppingList = nil
+    local shopList = (WF.Router and WF.Router.GetShoppingList) and WF.Router.GetShoppingList() or nil
+    local shopSig = nil
+    if shopList and #shopList > 0 then
+        local sigParts = {}
+        for i = 1, #shopList do
+            sigParts[i] = tostring(shopList[i].itemID) .. ":" .. tostring(shopList[i].have)
+        end
+        shopSig = table.concat(sigParts, ",")
+    end
+    nearPill._shopSig = shopSig
+    if GF.UpdateShoppingPopupIfShown then GF.UpdateShoppingPopupIfShown(shopList) end
+
+    if N and N.manualTarget then
+        WF.Theme.StyleBox(nearPill, pillBg, p.accent, pillOp)
+        nearText:SetTextColor(p.text[1], p.text[2], p.text[3])
+        nearText:SetText("|cFF" .. accHex .. WF.L("MANUAL FOCUS", "FOCO MANUAL") .. "|r  •  " .. WF.L("Click to return", "Clic para volver"))
+        nearPill:Show()
+    elseif diffCont and not isDead then
+        local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
+        local portHint
+        if fac == "Horde" then
+            portHint = (tCont == "KAL")
+                and WF.L("Zeppelin: Undercity/Grom'gol -> Orgrimmar", "Zepelín: Entrañas/Grom'gol -> Orgrimmar")
+                or  WF.L("Zeppelin: Orgrimmar -> Undercity/Grom'gol", "Zepelín: Orgrimmar -> Entrañas/Grom'gol")
+        else
+            portHint = (tCont == "KAL")
+                and WF.L("Boat: Menethil / Booty Bay -> Kalimdor", "Barco: Menethil / Bahía Botín -> Kalimdor")
+                or  WF.L("Boat: Theramore / Auberdine / Ratchet -> EK", "Barco: Theramore / Auberdine / Trinquete -> RE")
+        end
+        WF.Theme.StyleBox(nearPill, pillBg, p.accent, pillOp)
+        nearText:SetTextColor(p.text[1], p.text[2], p.text[3])
+        nearText:SetText("|cFF" .. accHex .. "»|r " .. portHint)
+        nearPill._travelFlight = true
+        nearPill._travelTarget = cur
+        nearPill:Show()
+    elseif missAlert and not isDead then
+        local warnBg = {
+            p.bg[1] * 0.70 + p.warn[1] * 0.16,
+            p.bg[2] * 0.70 + p.warn[2] * 0.16,
+            p.bg[3] * 0.70 + p.warn[3] * 0.16,
+            0.94,
+        }
+        WF.Theme.StyleBox(nearPill, warnBg, p.warn, pillOp)
+        nearText:SetTextColor(p.warn[1], p.warn[2], p.warn[3])
+        nearText:SetText(string.format(
+            "%s: %s  •  %s",
+            WF.L("Guide to NPC", "Ir al NPC"),
+            missAlert.npcName or "NPC",
+            missAlert.itemName or ""
+        ))
+        nearPill._missingItem = missAlert
+        nearPill:Show()
+    elseif farSameCont and not isDead then
+        WF.Theme.StyleBox(nearPill, pillBg, p.accent, pillOp)
+        nearText:SetTextColor(p.text[1], p.text[2], p.text[3])
+        local saveTag = ""
+        if flightSavedSec and flightSavedSec >= 60 then
+            saveTag = string.format(" (-%dm %ds)", math.floor(flightSavedSec / 60), flightSavedSec % 60)
+        elseif flightSavedSec and flightSavedSec > 0 then
+            saveTag = string.format(" (-%ds)", flightSavedSec)
+        end
+        nearText:SetText(string.format(
+            "|cFF%s%s (%d yd)|r  •  %s%s",
+            accHex, WF.L("FAR ZONE", "ZONA LEJANA"), math.floor(N.distance + 0.5), WF.L("Click Flight", "Clic Vuelo"), saveTag
+        ))
+        nearPill._travelFlight = true
+        nearPill._travelTarget = cur
+        nearPill:Show()
+    elseif alert and not isDead then
+        local warnBg = {
+            p.bg[1] * 0.70 + p.warn[1] * 0.16,
+            p.bg[2] * 0.70 + p.warn[2] * 0.16,
+            p.bg[3] * 0.70 + p.warn[3] * 0.16,
+            0.94,
+        }
+        WF.Theme.StyleBox(nearPill, warnBg, p.warn, pillOp)
+        nearText:SetTextColor(p.warn[1], p.warn[2], p.warn[3])
+        nearText:SetText(alert.text)
+        nearPill._alert = alert
+        nearPill:Show()
+    elseif shopList and #shopList > 0 and shopSig ~= nearPill._dismissedShopSig and not isDead then
+        local gold = { 0.96, 0.78, 0.30, 1.0 }
+        local shopBg = {
+            p.bg[1] * 0.72 + gold[1] * 0.14,
+            p.bg[2] * 0.72 + gold[2] * 0.14,
+            p.bg[3] * 0.72 + gold[3] * 0.14,
+            0.94,
+        }
+        WF.Theme.StyleBox(nearPill, shopBg, gold, pillOp)
+        nearText:SetTextColor(1.0, 0.86, 0.42)
+        nearText:SetText(string.format(
+            WF.L("Shopping List: %d %s (AH / Vendor) — Click", "Lista de compras: %d %s (Subasta / Vendedor) — Clic"),
+            #shopList,
+            #shopList == 1 and WF.L("item", "objeto") or WF.L("items", "objetos")
+        ))
+        nearPill._shoppingList = shopList
+        nearPill:Show()
+    else
+        nearPill:Hide()
+    end
+
+    -- Upcoming queue (capped at MAX_QUEUE = 3 steps!)
+    local moreCount = math.max(0, #R.steps - 1)
+    local expanded = WF.db and WF.db.guideExpanded == true
+    btnExpand:SetActive(expanded)
+
+    if expanded and moreCount > 0 then
+        local yOff = 0
+        for i = 1, MAX_QUEUE do
+            local st = R.steps[i + 1]
+            local row = qRows[i]
+            if st and st.kind ~= "done" then
+                row._step = st
+                local col = GetKindVisual(st.kind, p)
+                row.bar:SetColorTexture(col[1], col[2], col[3], 0.95)
+                row.title:SetText(st.title or "")
+                row.coord:SetText((st.x and st.y) and string.format("%.0f,%.0f", st.x, st.y) or "")
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", drawer, "TOPLEFT", 0, -yOff)
+                row:SetPoint("TOPRIGHT", drawer, "TOPRIGHT", 0, -yOff)
+                row:Show()
+                yOff = yOff + 25
+            else
+                row._step = nil
+                row:Hide()
+            end
+        end
+        drawer:SetHeight(math.max(1, yOff))
+        drawer:Show()
+    else
+        drawer:Hide()
+    end
+
+    -- Discreet bottom pill: Restore Skipped Quests (when guide ended due to skips) OR Drop Off-Guide Quests
+    local skippedHere = (mapID and R.CountSkippedInMap) and R.CountSkippedInMap(mapID) or 0
+    local isManualMode = (WF.db and WF.db.guideMode == "manual")
+    local outside = (not isManualMode) and WF.Auto and WF.Auto.GetOutsideGuideQuests and WF.Auto.GetOutsideGuideQuests() or nil
+    offGuideBtn._restoreMapID = nil
+
+    if cur and cur.kind == "done" and skippedHere > 0 then
+        local op = math.max(0.55, WF.Theme.GetOpacity())
+        offGuideBtn._restoreMapID = mapID
+        WF.Theme.StyleBox(offGuideBtn, { p.bg[1] * 0.65 + p.accent[1] * 0.16, p.bg[2] * 0.65 + p.accent[2] * 0.16, p.bg[3] * 0.65 + p.accent[3] * 0.16, 0.94 }, p.accent, op)
+        offGuideTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
+        offGuideTxt:SetText(string.format(
+            WF.L("Restore %d skipped %s", "Restaurar %d %s omitidas"),
+            skippedHere,
+            skippedHere == 1 and WF.L("quest", "misión") or WF.L("quests", "misiones")
+        ))
+        offGuideBtn:ClearAllPoints()
+        offGuideBtn:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -4)
+        offGuideBtn:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", 0, -4)
+        offGuideBtn:Show()
+    elseif outside and #outside > 0 then
+        local op = math.max(0.55, WF.Theme.GetOpacity())
+        WF.Theme.StyleBox(offGuideBtn, { p.bg[1] * 0.65 + 0.16, p.bg[2] * 0.65 + 0.03, p.bg[3] * 0.65 + 0.04, 0.92 }, p.danger, op)
+        offGuideTxt:SetTextColor(1.0, 0.70, 0.68)
+        offGuideTxt:SetText(string.format(
+            WF.L("Drop %d off-guide %s", "Limpiar %d %s fuera de guía"),
+            #outside,
+            #outside == 1 and WF.L("quest", "misión") or WF.L("quests", "misiones")
+        ))
+        offGuideBtn:ClearAllPoints()
+        if drawer:IsShown() then
+            offGuideBtn:SetPoint("TOPLEFT", drawer, "BOTTOMLEFT", 0, -4)
+            offGuideBtn:SetPoint("TOPRIGHT", drawer, "BOTTOMRIGHT", 0, -4)
+        else
+            offGuideBtn:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -4)
+            offGuideBtn:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", 0, -4)
+        end
+        offGuideBtn:Show()
+    else
+        offGuideBtn:Hide()
+    end
+    if GF.UpdateXpStrip then GF.UpdateXpStrip() end
+end
+
+function GF.Toggle()
+    if frame:IsShown() then
+        frame:Hide()
+        if WF.db then WF.db.guideShown = false end
+    else
+        frame:Show()
+        if WF.db then WF.db.guideShown = true end
+        GF.Refresh()
+    end
+end
+
+function GF.ResetPosition()
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -36, -210)
+    if WF.db then WF.db.guidePos = nil end
+end
+
+-- =============================================================================
+-- Discreet XP/h & Time-to-Level Micro-Strip docked cleanly under Guide HUD
+-- =============================================================================
+local xpStartTime = nil
+local xpLastCur = 0
+local xpLastMax = 0
+local xpGained = 0
+
+local xpPill = CreateFrame("Button", nil, frame, "BackdropTemplate")
+xpPill:SetHeight(19)
+xpPill:RegisterForClicks("RightButtonUp")
+xpPill:Hide()
+
+local xpTxt = xpPill:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(xpTxt, 10.5)
+xpTxt:SetPoint("LEFT", xpPill, "LEFT", 6, 0)
+xpTxt:SetPoint("RIGHT", xpPill, "RIGHT", -6, 0)
+xpTxt:SetJustifyH("CENTER")
+xpTxt:SetWordWrap(false)
+
+local function FormatCompactNum(n)
+    if n >= 1000000 then return string.format("%.1fM", n / 1000000)
+    elseif n >= 1000 then return string.format("%.1fk", n / 1000)
+    else return tostring(math.floor(n + 0.5)) end
+end
+
+local function ResetXpSession()
+    xpStartTime = GetTime and GetTime() or 0
+    xpLastCur = UnitXP and UnitXP("player") or 0
+    xpLastMax = UnitXPMax and UnitXPMax("player") or 1
+    xpGained = 0
+end
+
+-- Sleek Services Dock Button anchored right beside the XP/h strip (always 1 click away!)
+local svcDockBtn = CreateFrame("Button", "RunepathServicesDockButton", frame, "BackdropTemplate")
+svcDockBtn:SetSize(74, 19)
+svcDockBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+local svcDockTxt = svcDockBtn:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(svcDockTxt, 10)
+svcDockTxt:SetPoint("CENTER", 0, 0)
+svcDockTxt:SetText(WF.L("Services", "Servicios"))
+
+-- Sleek Segmented Double Pill (Auto | Manual) docked directly beside Services!
+local modePill = CreateFrame("Frame", "RunepathModePill", frame, "BackdropTemplate")
+modePill:SetSize(96, 19)
+
+local modeBtnAuto = CreateFrame("Button", nil, modePill, "BackdropTemplate")
+modeBtnAuto:SetSize(46, 15)
+modeBtnAuto:SetPoint("LEFT", modePill, "LEFT", 2, 0)
+local modeTxtAuto = modeBtnAuto:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(modeTxtAuto, 9.5)
+modeTxtAuto:SetPoint("CENTER", 0, 0)
+modeTxtAuto:SetText(WF.L("Auto", "Auto"))
+
+local modeBtnManual = CreateFrame("Button", nil, modePill, "BackdropTemplate")
+modeBtnManual:SetSize(46, 15)
+modeBtnManual:SetPoint("RIGHT", modePill, "RIGHT", -2, 0)
+local modeTxtManual = modeBtnManual:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(modeTxtManual, 9.5)
+modeTxtManual:SetPoint("CENTER", 0, 0)
+modeTxtManual:SetText(WF.L("Manual", "Manual"))
+
+local function StyleModePill()
+    local p = WF.Theme.Get()
+    local op = math.max(0.55, WF.Theme.GetOpacity() * 0.90)
+    local isManual = (WF.db and WF.db.guideMode == "manual")
+    WF.Theme.StyleBox(modePill, p.header, p.border, op)
+
+    local activeBg = { p.accent[1] * 0.28, p.accent[2] * 0.28, p.accent[3] * 0.28, 0.96 }
+    local idleBg   = { p.bg[1], p.bg[2], p.bg[3], 0.0 }
+    local idleBdr  = { 0, 0, 0, 0 }
+
+    if not isManual then
+        WF.Theme.StyleBox(modeBtnAuto, activeBg, p.accent, 0.96)
+        modeTxtAuto:SetTextColor(p.text[1], p.text[2], p.text[3])
+        WF.Theme.StyleBox(modeBtnManual, idleBg, idleBdr, 0)
+        modeTxtManual:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    else
+        WF.Theme.StyleBox(modeBtnAuto, idleBg, idleBdr, 0)
+        modeTxtAuto:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+        WF.Theme.StyleBox(modeBtnManual, activeBg, p.accent, 0.96)
+        modeTxtManual:SetTextColor(p.text[1], p.text[2], p.text[3])
+    end
+end
+
+local function SetGuideMode(newMode)
+    if not WF.db then return end
+    if WF.db.guideMode == newMode then return end
+    WF.db.guideMode = newMode
+    if newMode == "manual" and WF.Nav and WF.Nav.manualTarget and WF.Nav.manualTarget.kind == "accept" then
+        WF.Nav.manualTarget = nil
+    end
+    StyleModePill()
+    if WF.Router and WF.Router.InvalidateWalkCache then WF.Router.InvalidateWalkCache() end
+    if WF.Router and WF.Router.Rebuild then WF.Router.Rebuild() end
+    if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
+    if WF.Arrow and WF.Arrow.RefreshVisibility then WF.Arrow.RefreshVisibility() end
+    if WF.Waypoint3D and WF.Waypoint3D.Sync then WF.Waypoint3D.Sync(true) end
+    if WF.WorldMapTrail and WF.WorldMapTrail.Draw then WF.WorldMapTrail.Draw() end
+    if WF.MinimapTrail and WF.MinimapTrail.Refresh then WF.MinimapTrail.Refresh() end
+    GF.Refresh()
+    if newMode == "manual" then
+        WF.Print(WF.L("Manual mode: Runepath now routes only the quests you choose to accept.",
+                      "Modo Manual: Runepath ahora optimiza solo las misiones que tú decidas aceptar."))
+    else
+        WF.Print(WF.L("Auto mode: Full dynamic zone guide active.",
+                      "Modo Auto: Guía dinámica completa de zona activada."))
+    end
+end
+
+modeBtnAuto:SetScript("OnClick", function() SetGuideMode("auto") end)
+modeBtnManual:SetScript("OnClick", function() SetGuideMode("manual") end)
+
+local function ShowModeTooltip(anchor)
+    local p = WF.Theme.Get()
+    local isManual = (WF.db and WF.db.guideMode == "manual")
+    GameTooltip:SetOwner(anchor, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Runepath Guide Mode", "Modo de Guía de Runepath"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(
+        (not isManual and "|cFF44FF88> " or "|cFF8892A0  ")
+        .. WF.L("Auto:|r Full dynamic leveling route (accept, complete & turn in).",
+                "Auto:|r Ruta dinámica completa (aceptar, completar y entregar)."),
+        0.92, 0.93, 0.96, true
+    )
+    GameTooltip:AddLine(
+        (isManual and "|cFF44FF88> " or "|cFF8892A0  ")
+        .. WF.L("Manual:|r Pick any quests yourself — Runepath optimizes your accepted quests in 3D.",
+                "Manual:|r Coge las misiones que quieras — Runepath optimiza tus misiones aceptadas en 3D."),
+        0.92, 0.93, 0.96, true
+    )
+    GameTooltip:Show()
+end
+modeBtnAuto:SetScript("OnEnter", ShowModeTooltip)
+modeBtnManual:SetScript("OnEnter", ShowModeTooltip)
+modeBtnAuto:SetScript("OnLeave", function() StyleModePill(); GameTooltip:Hide() end)
+modeBtnManual:SetScript("OnLeave", function() StyleModePill(); GameTooltip:Hide() end)
+
+-- Sleek compact Quick-Services Popover Menu anchored directly under the Guide HUD
+local svcMenu = CreateFrame("Frame", "RunepathQuickServicesMenu", frame, "BackdropTemplate")
+svcMenu:SetSize(348, 118)
+svcMenu:SetFrameStrata("DIALOG")
+svcMenu:SetFrameLevel(90)
+svcMenu:Hide()
+
+local QUICK_SERVICES = {
+    { id = "repair",  en = "Repair",        es = "Reparar" },
+    { id = "vendor",  en = "Vendor",        es = "Vendedor" },
+    { id = "inn",     en = "Innkeeper",     es = "Posadero" },
+    { id = "bank",    en = "Bank",          es = "Banco" },
+    { id = "auction", en = "Auction House", es = "Subasta" },
+    { id = "flight",  en = "Flight Master", es = "Maestro Vuelo" },
+    { id = "class",   en = "Class Trainer", es = "Maestro Clase" },
+    { id = "_all",    en = "All Professions...", es = "Profesiones (/rp)" },
+}
+
+local quickSvcBtns = {}
+for idx, item in ipairs(QUICK_SERVICES) do
+    local col = (idx - 1) % 2
+    local row = math.floor((idx - 1) / 2)
+    local b = WF.Theme.CreateButton(svcMenu, 164, 22, WF.L(item.en, item.es))
+    b:SetPoint("TOPLEFT", svcMenu, "TOPLEFT", 8 + col * 168, -8 - row * 26)
+    b._svc = item
+    b:SetScript("OnClick", function()
+        svcMenu:Hide()
+        if item.id == "_all" then
+            if WF.RadarFrame and WF.RadarFrame.OpenTab then
+                WF.RadarFrame.OpenTab("services")
+            end
+        elseif WF.Services then
+            WF.Services.Go(item.id, WF.L(item.en, item.es))
+        end
+    end)
+    quickSvcBtns[idx] = b
+end
+
+local function StyleServicesDock()
+    local p = WF.Theme.Get()
+    local op = math.max(0.55, WF.Theme.GetOpacity() * 0.90)
+    local open = svcMenu:IsShown()
+    if open then
+        WF.Theme.StyleBox(svcDockBtn, { p.accent[1] * 0.24, p.accent[2] * 0.24, p.accent[3] * 0.24, 0.95 }, p.accent, math.max(0.70, op))
+        svcDockTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
+        svcDockTxt:SetText(WF.L("Services", "Servicios"))
+    else
+        WF.Theme.StyleBox(svcDockBtn, p.header, p.border, op)
+        svcDockTxt:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+        svcDockTxt:SetText(WF.L("Services", "Servicios"))
+    end
+    WF.Theme.StyleBox(svcMenu, p.bg, p.accent, math.max(0.84, WF.Theme.GetOpacity()))
+    WF.Theme.ApplyGlassSheen(svcMenu, p.accent, 0.22)
+    for _, b in ipairs(quickSvcBtns) do
+        local isAll = b._svc and b._svc.id == "_all"
+        b:SetActive(isAll, p.accent)
+    end
+end
+
+svcDockBtn:SetScript("OnClick", function(_, btn)
+    if btn == "RightButton" then
+        svcMenu:Hide()
+        if WF.RadarFrame and WF.RadarFrame.OpenTab then
+            WF.RadarFrame.OpenTab("services")
+        end
+    else
+        if svcMenu:IsShown() then
+            svcMenu:Hide()
+        else
+            svcMenu:ClearAllPoints()
+            svcMenu:SetPoint("TOPRIGHT", svcDockBtn, "BOTTOMRIGHT", 0, -4)
+            svcMenu:Show()
+        end
+    end
+    StyleServicesDock()
+end)
+svcDockBtn:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.95)
+    svcDockTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Quick Services", "Servicios Rápidos"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(WF.L("Left-click: Open quick Services menu (Repair, Flight, Trainer, AH...)",
+                             "Clic izq: Menú rápido de Servicios (Reparar, Vuelo, Instructor, Subasta...)"), 0.90, 0.92, 0.96, true)
+    GameTooltip:AddLine(WF.L("Right-click: Open full Services tab in /rp",
+                             "Clic der: Abrir pestaña completa de Servicios en /rp"), 0.68, 0.72, 0.78, true)
+    GameTooltip:Show()
+end)
+svcDockBtn:SetScript("OnLeave", function()
+    StyleServicesDock()
+    GameTooltip:Hide()
+end)
+
+function GF.UpdateXpStrip()
+    local anchor = offGuideBtn:IsShown() and offGuideBtn or (drawer:IsShown() and drawer or frame)
+    svcDockBtn:ClearAllPoints()
+    svcDockBtn:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -3)
+    svcDockBtn:Show()
+    StyleServicesDock()
+
+    modePill:ClearAllPoints()
+    modePill:SetPoint("RIGHT", svcDockBtn, "LEFT", -4, 0)
+    modePill:Show()
+    StyleModePill()
+
+    local lvl = UnitLevel and UnitLevel("player") or 1
+    local maxLvl = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60
+    local cur = UnitXP and UnitXP("player") or 0
+    local maxXP = UnitXPMax and UnitXPMax("player") or 0
+    if lvl >= maxLvl or maxXP <= 0 then
+        xpPill:Hide()
+        return
+    end
+
+    local p = WF.Theme.Get()
+    local op = math.max(0.45, WF.Theme.GetOpacity() * 0.85)
+    WF.Theme.StyleBox(xpPill, p.header, p.border, op)
+    xpTxt:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+
+    local pct = math.floor((cur / maxXP) * 100 + 0.5)
+    local now = GetTime and GetTime() or 0
+    local elapsed = xpStartTime and (now - xpStartTime) or 0
+    if xpGained > 0 and elapsed >= 5 then
+        local xph = (xpGained / elapsed) * 3600
+        local rem = math.max(0, maxXP - cur)
+        local mins = xph > 0 and math.max(1, math.floor((rem / xph) * 60 + 0.5)) or 0
+        local etaStr = (mins >= 60)
+            and string.format("~%dh%dm", math.floor(mins / 60), mins % 60)
+            or  string.format("~%dm", mins)
+        xpTxt:SetText(string.format("XP %d%% • %s/h • %s", pct, FormatCompactNum(xph), etaStr))
+    else
+        xpTxt:SetText(string.format("XP %d%% • %s/%s • Lv%d", pct, FormatCompactNum(cur), FormatCompactNum(maxXP), lvl))
+    end
+
+    xpPill:ClearAllPoints()
+    xpPill:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -3)
+    xpPill:SetPoint("RIGHT", modePill, "LEFT", -4, 0)
+    xpPill:Show()
+end
+
+xpPill:SetScript("OnClick", function(_, btn)
+    if btn == "RightButton" then
+        ResetXpSession()
+        GF.UpdateXpStrip()
+        WF.Print(WF.L("XP/h session timer reset.", "Contador de XP/h reiniciado."))
+    end
+end)
+xpPill:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    local cur = UnitXP and UnitXP("player") or 0
+    local maxXP = UnitXPMax and UnitXPMax("player") or 1
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Runepath XP/h Tracker", "Rastreador de XP/h de Runepath"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(string.format(WF.L("Remaining XP: %d", "XP restante: %d"), math.max(0, maxXP - cur)), 0.90, 0.92, 0.96)
+    GameTooltip:AddLine(WF.L("Right-click: Reset XP session", "Clic der: Reiniciar sesión de XP"), 0.68, 0.72, 0.78)
+    GameTooltip:Show()
+end)
+xpPill:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+local xpWatcher = CreateFrame("Frame")
+xpWatcher:RegisterEvent("PLAYER_ENTERING_WORLD")
+xpWatcher:RegisterEvent("PLAYER_XP_UPDATE")
+xpWatcher:RegisterEvent("PLAYER_LEVEL_UP")
+xpWatcher:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_ENTERING_WORLD" then
+        if not xpStartTime then ResetXpSession() end
+        C_Timer.After(0.4, GF.UpdateXpStrip)
+    elseif event == "PLAYER_XP_UPDATE" or event == "PLAYER_LEVEL_UP" then
+        local cur = UnitXP and UnitXP("player") or 0
+        local maxXP = UnitXPMax and UnitXPMax("player") or 1
+        if not xpStartTime then
+            ResetXpSession()
+        else
+            local diff = cur - xpLastCur
+            if diff < 0 and xpLastMax > 0 then
+                diff = (xpLastMax - xpLastCur) + cur
+            end
+            if diff > 0 then
+                xpGained = xpGained + diff
+            end
+            xpLastCur = cur
+            xpLastMax = maxXP
+        end
+        GF.UpdateXpStrip()
+    end
+end)
+
+WF.On("OPTIONS_CHANGED", function() GF.UpdateXpStrip() end)
+WF.On("THEME_CHANGED",   function() GF.UpdateXpStrip() end)
+
+WF.On("DB_READY", function()
+    if WF.db and WF.db.guidePos then
+        local gp = WF.db.guidePos
+        frame:ClearAllPoints()
+        frame:SetPoint(gp.pt or "TOPRIGHT", UIParent, gp.relPt or "TOPRIGHT", gp.x or -36, gp.y or -210)
+    end
+    if WF.db and WF.db.guideShown == false then
+        frame:Hide()
+    else
+        frame:Show()
+    end
+    GF.ApplyTheme()
+    GF.Refresh()
+end)
+
+WF.On("THEME_CHANGED", function()
+    GF.ApplyTheme()
+    GF.Refresh()
+end)
+
+-- =============================================================================
+-- Epic Zone Completion Celebration Banner
+-- =============================================================================
+local celebFrame = CreateFrame("Frame", "RunepathCelebrationBanner", UIParent, "BackdropTemplate")
+celebFrame:SetSize(370, 118)
+celebFrame:SetPoint("TOP", UIParent, "TOP", 0, -140)
+celebFrame:SetFrameStrata("DIALOG")
+celebFrame:Hide()
+
+local celebArt = celebFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
+celebArt:SetPoint("TOPLEFT", celebFrame, "TOPLEFT", 3, -3)
+celebArt:SetPoint("BOTTOMRIGHT", celebFrame, "BOTTOMRIGHT", -3, 3)
+celebArt:SetTexCoord(0, 1, 0.2, 0.8)
+
+local celebTop = celebFrame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(celebTop, 11)
+celebTop:SetPoint("TOP", celebFrame, "TOP", 0, -12)
+celebTop:SetText(WF.L("ZONE MASTERED", "¡MAPA COMPLETADO!"))
+
+local celebTitle = celebFrame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(celebTitle, 17, "OUTLINE")
+celebTitle:SetPoint("TOP", celebTop, "BOTTOM", 0, -4)
+
+local celebSub = celebFrame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(celebSub, 11)
+celebSub:SetPoint("TOP", celebTitle, "BOTTOM", 0, -5)
+celebSub:SetWidth(340)
+celebSub:SetJustifyH("CENTER")
+
+local celebNotes = celebFrame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(celebNotes, 10)
+celebNotes:SetPoint("TOP", celebSub, "BOTTOM", 0, -6)
+celebNotes:SetWidth(344)
+celebNotes:SetJustifyH("CENTER")
+celebNotes:SetWordWrap(true)
+
+local btnNextZone = WF.Theme.CreateButton(celebFrame, 190, 24, WF.L("Pick Next Zone (/rp)", "Elegir Siguiente Mapa (/rp)"))
+btnNextZone:SetPoint("BOTTOM", celebFrame, "BOTTOM", -32, 12)
+btnNextZone:SetScript("OnClick", function()
+    celebFrame:Hide()
+    if WF.RadarFrame then WF.RadarFrame.Toggle() end
+end)
+
+local btnDismissCeleb = WF.Theme.CreateButton(celebFrame, 64, 24, WF.L("Close", "Cerrar"))
+btnDismissCeleb:SetPoint("LEFT", btnNextZone, "RIGHT", 8, 0)
+btnDismissCeleb:SetScript("OnClick", function() celebFrame:Hide() end)
+
+local hadWorkOnMap = {}
+local celebratedMap = {}
+
+local function CheckZoneCelebration()
+    if WF.db and WF.db.guideMode == "manual" then return end
+    local R = WF.Router
+    local mapID = R and R.activeMapID
+    local ev = R and R.zoneEval
+    if not (mapID and ev) then return end
+
+    local remaining = (ev.avail or 0) + (ev.active or 0)
+    local skippedHere = (R.CountSkippedInMap and R.CountSkippedInMap(mapID)) or 0
+    if remaining > 0 then
+        hadWorkOnMap[mapID] = true
+        celebratedMap[mapID] = nil
+    elseif hadWorkOnMap[mapID] and not celebratedMap[mapID] and (ev.done or 0) > 0 and skippedHere == 0 then
+        celebratedMap[mapID] = true
+        local p = WF.Theme.Get()
+        WF.Theme.StyleBox(celebFrame, p.bg, p.accent, 0.96)
+        WF.Theme.ApplyArt(celebArt, 0.92)
+        celebTop:SetTextColor(p.ok[1], p.ok[2], p.ok[3])
+        celebTitle:SetText(WF.Data.GetMapName(mapID))
+        celebTitle:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+        celebSub:SetText(string.format(
+            WF.L("All available quests completed (%d/%d). Ready for your next adventure!",
+                 "¡Todas las misiones completadas (%d/%d)! Listo para tu siguiente zona."),
+            ev.done or 0, ev.total or 0
+        ))
+        celebSub:SetTextColor(p.text[1], p.text[2], p.text[3])
+
+        -- Smart End-of-Zone Summary: ready turn-ins & pre-farmed items to keep
+        local notes = {}
+        if WF.Auto and WF.Auto.GetZoneCompletionSummary then
+            local readyQ, pfItems = WF.Auto.GetZoneCompletionSummary(mapID)
+            if #readyQ > 0 then
+                local qList = table.concat(readyQ, ", ", 1, math.min(#readyQ, 2))
+                if #readyQ > 2 then qList = qList .. " (+" .. (#readyQ - 2) .. ")" end
+                notes[#notes + 1] = "|cFF44FF66" .. WF.L("Ready to turn in: ", "Listas para entregar: ") .. qList .. "|r"
+            end
+            if #pfItems > 0 then
+                local parts = {}
+                for k = 1, math.min(#pfItems, 3) do
+                    parts[#parts + 1] = string.format("%dx %s", pfItems[k].have, pfItems[k].name)
+                end
+                if #pfItems > 3 then parts[#parts + 1] = "(+" .. (#pfItems - 3) .. ")" end
+                notes[#notes + 1] = "|cFFFFD040" .. WF.L("Keep pre-farmed items: ", "Guarda ítems pre-farmeados: ") .. table.concat(parts, ", ") .. "|r"
+            end
+        end
+        if #notes > 0 then
+            celebNotes:SetText(table.concat(notes, "\n"))
+            celebNotes:Show()
+            celebFrame:SetHeight(124 + (#notes * 20))
+        else
+            celebNotes:SetText("")
+            celebNotes:Hide()
+            celebFrame:SetHeight(118)
+        end
+
+        btnNextZone:SetActive(true, p.accent)
+        btnDismissCeleb:ApplyTheme()
+        celebFrame:Show()
+        if PlaySound and SOUNDKIT and SOUNDKIT.UI_EPICLOOT_TOAST then
+            pcall(PlaySound, SOUNDKIT.UI_EPICLOOT_TOAST)
+        elseif PlaySound and SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_COMPLETE then
+            pcall(PlaySound, SOUNDKIT.IG_QUEST_LIST_COMPLETE)
+        end
+    end
+end
+
+-- =============================================================================
+-- Themed Capital / Empty-Zone Recommender Popup (once per session, zero spam)
+-- =============================================================================
+local zoneSuggestFrame = CreateFrame("Frame", "RunepathZoneSuggestPopup", UIParent, "BackdropTemplate")
+zoneSuggestFrame:SetSize(356, 224)
+zoneSuggestFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 70)
+zoneSuggestFrame:SetFrameStrata("DIALOG")
+zoneSuggestFrame:SetFrameLevel(95)
+zoneSuggestFrame:SetMovable(true)
+zoneSuggestFrame:EnableMouse(true)
+zoneSuggestFrame:RegisterForDrag("LeftButton")
+zoneSuggestFrame:SetScript("OnDragStart", zoneSuggestFrame.StartMoving)
+zoneSuggestFrame:SetScript("OnDragStop", zoneSuggestFrame.StopMovingOrSizing)
+zoneSuggestFrame:Hide()
+
+local zsArt = zoneSuggestFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
+zsArt:SetPoint("TOPLEFT", zoneSuggestFrame, "TOPLEFT", 3, -3)
+zsArt:SetPoint("BOTTOMRIGHT", zoneSuggestFrame, "BOTTOMRIGHT", -3, 3)
+zsArt:SetTexCoord(0, 1, 0.15, 0.85)
+
+local zsTop = zoneSuggestFrame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(zsTop, 10)
+zsTop:SetPoint("TOP", zoneSuggestFrame, "TOP", 0, -12)
+
+local zsTitle = zoneSuggestFrame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(zsTitle, 15, "OUTLINE")
+zsTitle:SetPoint("TOP", zsTop, "BOTTOM", 0, -3)
+zsTitle:SetText(WF.L("Where to next?", "¿A qué zona vamos?"))
+
+local zsSub = zoneSuggestFrame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(zsSub, 10.5)
+zsSub:SetPoint("TOP", zsTitle, "BOTTOM", 0, -4)
+zsSub:SetWidth(328)
+zsSub:SetJustifyH("CENTER")
+zsSub:SetWordWrap(true)
+
+local zsRows = {}
+for i = 1, 3 do
+    local b = CreateFrame("Button", nil, zoneSuggestFrame, "BackdropTemplate")
+    b:SetSize(328, 30)
+    b:SetPoint("TOP", zoneSuggestFrame, "TOP", 0, -68 - (i - 1) * 35)
+    local nameLbl = b:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(nameLbl, 11.5)
+    nameLbl:SetPoint("LEFT", b, "LEFT", 10, 0)
+    nameLbl:SetJustifyH("LEFT")
+    local metaLbl = b:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(metaLbl, 10)
+    metaLbl:SetPoint("RIGHT", b, "RIGHT", -10, 0)
+    metaLbl:SetJustifyH("RIGHT")
+    b.nameLbl = nameLbl
+    b.metaLbl = metaLbl
+    b:SetScript("OnClick", function(self)
+        zoneSuggestFrame:Hide()
+        if self._mapID and WF.Router and WF.Router.SetActiveZone then
+            WF.Router.SetActiveZone(self._mapID)
+        end
+    end)
+    b:SetScript("OnEnter", function(self)
+        local p = WF.Theme.Get()
+        WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.96)
+    end)
+    b:SetScript("OnLeave", function(self)
+        local p = WF.Theme.Get()
+        WF.Theme.StyleBox(self, p.header, p.border, 0.90)
+    end)
+    b:Hide()
+    zsRows[i] = b
+end
+
+local zsBtnManual = WF.Theme.CreateButton(zoneSuggestFrame, 158, 24, WF.L("Switch to Manual", "Cambiar a Manual"))
+zsBtnManual:SetPoint("BOTTOMLEFT", zoneSuggestFrame, "BOTTOMLEFT", 14, 12)
+zsBtnManual:SetScript("OnClick", function()
+    zoneSuggestFrame:Hide()
+    SetGuideMode("manual")
+end)
+
+local zsBtnLater = WF.Theme.CreateButton(zoneSuggestFrame, 158, 24, WF.L("Not Now", "Ahora no"))
+zsBtnLater:SetPoint("BOTTOMRIGHT", zoneSuggestFrame, "BOTTOMRIGHT", -14, 12)
+zsBtnLater:SetScript("OnClick", function()
+    zoneSuggestFrame:Hide()
+end)
+
+local zoneSuggestShownThisSession = false
+local function StyleZoneSuggestPopup()
+    if not zoneSuggestFrame:IsShown() then return end
+    local p = WF.Theme.Get()
+    local op = math.max(0.86, WF.Theme.GetOpacity())
+    WF.Theme.StyleBox(zoneSuggestFrame, p.bg, p.accent, op)
+    WF.Theme.ApplyArt(zsArt, op * 0.95)
+    WF.Theme.ApplyGlassSheen(zoneSuggestFrame, p.accent, 0.22)
+    zsTop:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    zsTitle:SetTextColor(p.text[1], p.text[2], p.text[3])
+    zsSub:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    for i = 1, 3 do
+        local b = zsRows[i]
+        WF.Theme.StyleBox(b, p.header, p.border, 0.90)
+        b.nameLbl:SetTextColor(p.text[1], p.text[2], p.text[3])
+    end
+    zsBtnManual:ApplyTheme()
+    zsBtnLater:ApplyTheme()
+end
+
+local function MaybeShowCapitalSuggest()
+    if zoneSuggestShownThisSession then return end
+    if not (WF.ZoneIndex and WF.ZoneIndex.ready) then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    if WF.db and WF.db.guideMode == "manual" then return end
+    if WF.WelcomeFrame and WF.WelcomeFrame.IsShown and WF.WelcomeFrame.IsShown() then return end
+    local R = WF.Router
+    local s1 = R and R.steps and R.steps[1]
+    if not (s1 and s1.kind == "done" and s1.isCapitalEmpty) then return end
+    if not (WF.Engine and WF.Engine.GetRecommendedZones) then return end
+
+    local recs, totalActive = WF.Engine.GetRecommendedZones(3)
+    if not recs or #recs == 0 then return end
+
+    zoneSuggestShownThisSession = true
+    local curName = WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(s1.mapID) or WF.L("Capital City", "Capital")
+    zsTop:SetText(string.upper(tostring(curName)))
+    if (s1.otherActive or totalActive or 0) > 0 then
+        zsSub:SetText(string.format(
+            WF.L("No active quests here, but you have %d quests in other zones. Pick a zone to guide:",
+                 "No tienes misiones aquí, pero llevas %d en otras zonas. Elige zona para guiar:"),
+            s1.otherActive or totalActive
+        ))
+    else
+        zsSub:SetText(WF.L("No active quests here. Pick a recommended zone for your level:",
+                           "No tienes misiones aquí. Elige una zona recomendada para tu nivel:"))
+    end
+
+    local p = WF.Theme.Get()
+    local shown = 0
+    for i = 1, 3 do
+        local rec = recs[i]
+        local b = zsRows[i]
+        if rec then
+            shown = shown + 1
+            b._mapID = rec.mapID
+            local lvlTag = (rec.minLvl and rec.maxLvl) and string.format(" [%d-%d]", rec.minLvl, rec.maxLvl) or ""
+            b.nameLbl:SetText((rec.name or "?") .. "|cFF8A94A6" .. lvlTag .. "|r")
+            local metaParts = {}
+            if rec.active and rec.active > 0 then
+                metaParts[#metaParts + 1] = string.format("|cFF44EE88%d %s|r", rec.active, WF.L("act", "act"))
+            end
+            if rec.avail and rec.avail > 0 then
+                metaParts[#metaParts + 1] = string.format("|cFFE0B450%d %s|r", rec.avail, WF.L("left", "disp."))
+            end
+            b.metaLbl:SetText(table.concat(metaParts, " · "))
+            b:Show()
+        else
+            b._mapID = nil
+            b:Hide()
+        end
+    end
+
+    zoneSuggestFrame:SetHeight(114 + shown * 35)
+    zoneSuggestFrame:Show()
+    StyleZoneSuggestPopup()
+    if p then return end
+end
+
+-- =============================================================================
+-- Themed Quest Shopping List Card (Vendor / Auction House with 1-click Go!)
+-- =============================================================================
+local shopPopup = CreateFrame("Frame", "RunepathShoppingPopup", frame, "BackdropTemplate")
+shopPopup:SetSize(348, 120)
+shopPopup:SetFrameStrata("DIALOG")
+shopPopup:SetFrameLevel(92)
+shopPopup:SetMovable(true)
+shopPopup:EnableMouse(true)
+shopPopup:RegisterForDrag("LeftButton")
+shopPopup:SetScript("OnDragStart", shopPopup.StartMoving)
+shopPopup:SetScript("OnDragStop", shopPopup.StopMovingOrSizing)
+shopPopup:Hide()
+
+local shopArt = shopPopup:CreateTexture(nil, "BACKGROUND", nil, 1)
+shopArt:SetPoint("TOPLEFT", shopPopup, "TOPLEFT", 3, -3)
+shopArt:SetPoint("BOTTOMRIGHT", shopPopup, "BOTTOMRIGHT", -3, 3)
+shopArt:SetTexCoord(0, 1, 0.15, 0.85)
+
+local shopHeader = shopPopup:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(shopHeader, 12, "OUTLINE")
+shopHeader:SetPoint("TOPLEFT", shopPopup, "TOPLEFT", 12, -10)
+shopHeader:SetText(WF.L("Quest Shopping List", "Lista de compras de misiones"))
+
+local shopClose = WF.Theme.CreateButton(shopPopup, 20, 18, "x")
+shopClose:SetPoint("TOPRIGHT", shopPopup, "TOPRIGHT", -8, -8)
+shopClose:SetScript("OnClick", function() shopPopup:Hide() end)
+
+local MAX_SHOP_ROWS = 6
+local shopRows = {}
+for i = 1, MAX_SHOP_ROWS do
+    local row = CreateFrame("Frame", nil, shopPopup, "BackdropTemplate")
+    row:SetSize(326, 36)
+    row:SetPoint("TOPLEFT", shopPopup, "TOPLEFT", 11, -32 - (i - 1) * 40)
+
+    local lbl = row:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(lbl, 11)
+    lbl:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -4)
+    lbl:SetPoint("RIGHT", row, "RIGHT", -84, 0)
+    lbl:SetJustifyH("LEFT")
+    lbl:SetWordWrap(false)
+
+    local sub = row:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(sub, 9.5)
+    sub:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 8, 4)
+    sub:SetPoint("RIGHT", row, "RIGHT", -84, 0)
+    sub:SetJustifyH("LEFT")
+    sub:SetWordWrap(false)
+
+    local goBtn = WF.Theme.CreateButton(row, 72, 22, WF.L("Go", "Ir"))
+    goBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+    goBtn:SetScript("OnClick", function()
+        local it = row._item
+        if not it then return end
+        shopPopup:Hide()
+        if it.sourceKind == "vendor" and it.vendor then
+            local v = it.vendor
+            local vStep = {
+                kind    = "service",
+                service = "vendor",
+                title   = WF.L("Buy", "Comprar") .. ": " .. (it.itemName or ""),
+                npcName = v.npcName,
+                mapID   = v.mapID,
+                x       = v.x,
+                y       = v.y,
+                note    = (v.mapName and v.mapName ~= "") and (v.npcName .. " (" .. v.mapName .. ")") or v.npcName,
+            }
+            if WF.Services and WF.Services.GoToPoint then
+                WF.Services.GoToPoint(vStep)
+            elseif WF.Nav and WF.Nav.SetManualTarget then
+                WF.Nav.SetManualTarget(vStep)
+            end
+            WF.Print(string.format(
+                WF.L("Guiding to vendor |cFFFFFFFF%s|r for |cFFFFD100%s|r.",
+                     "Guiando al vendedor |cFFFFFFFF%s|r para |cFFFFD100%s|r."),
+                v.npcName or "Vendor", it.itemName or ""
+            ))
+        elseif WF.Services and WF.Services.Go then
+            WF.Services.Go("auction", WF.L("Auction House", "Subasta"))
+        end
+    end)
+
+    row.lbl = lbl
+    row.sub = sub
+    row.goBtn = goBtn
+    row:Hide()
+    shopRows[i] = row
+end
+
+local function PopulateShoppingPopup(list)
+    if not list or #list == 0 then
+        shopPopup:Hide()
+        return
+    end
+    local p = WF.Theme.Get()
+    local op = math.max(0.86, WF.Theme.GetOpacity())
+    WF.Theme.StyleBox(shopPopup, p.bg, { 0.96, 0.78, 0.30, 1.0 }, op)
+    WF.Theme.ApplyArt(shopArt, op * 0.92)
+    WF.Theme.ApplyGlassSheen(shopPopup, p.accent, 0.20)
+    shopHeader:SetTextColor(1.0, 0.86, 0.42)
+    shopClose:ApplyTheme()
+
+    local shown = math.min(#list, MAX_SHOP_ROWS)
+    for i = 1, MAX_SHOP_ROWS do
+        local row = shopRows[i]
+        local it = list[i]
+        if it then
+            row._item = it
+            WF.Theme.StyleBox(row, p.header, p.border, 0.90)
+            row.lbl:SetText(string.format("|cFFFFFFFF%d/%d %s|r", it.have or 0, it.need or 1, it.itemName or ""))
+            if it.sourceKind == "vendor" and it.vendor then
+                local vLoc = (it.vendor.mapName and it.vendor.mapName ~= "") and (" (" .. it.vendor.mapName .. ")") or ""
+                row.sub:SetText("|cFF45E6C8" .. WF.L("Vendor", "Vendedor") .. ":|r " .. (it.vendor.npcName or "") .. vLoc)
+                row.goBtn.label:SetText(WF.L("Go", "Ir"))
+                row.goBtn:SetActive(true, p.ok)
+            else
+                row.sub:SetText("|cFFFFD050" .. WF.L("Auction House / Craft", "Subasta / Profesión") .. "|r · " .. (it.questTitle or ""))
+                row.goBtn.label:SetText(WF.L("AH", "Subasta"))
+                row.goBtn:SetActive(true, p.accent)
+            end
+            row:Show()
+        else
+            row._item = nil
+            row:Hide()
+        end
+    end
+    shopPopup:SetHeight(40 + shown * 40)
+end
+
+function GF.HideShoppingPopup()
+    shopPopup:Hide()
+end
+
+function GF.UpdateShoppingPopupIfShown(list)
+    if shopPopup:IsShown() then
+        PopulateShoppingPopup(list)
+    end
+end
+
+function GF.ToggleShoppingPopup(list)
+    if shopPopup:IsShown() then
+        shopPopup:Hide()
+        return
+    end
+    if not list or #list == 0 then return end
+    shopPopup:ClearAllPoints()
+    shopPopup:SetPoint("TOPRIGHT", frame, "TOPLEFT", -8, 0)
+    PopulateShoppingPopup(list)
+    shopPopup:Show()
+end
+
+WF.On("THEME_CHANGED", function()
+    StyleZoneSuggestPopup()
+    if shopPopup:IsShown() and WF.Router and WF.Router.GetShoppingList then
+        PopulateShoppingPopup(WF.Router.GetShoppingList())
+    end
+end)
+
+WF.On("ROUTE_UPDATED", function()
+    GF.Refresh()
+    CheckZoneCelebration()
+    MaybeShowCapitalSuggest()
+end)
+
+WF.On("NAV_TARGET_CHANGED", function()
+    GF.Refresh()
+end)

@@ -1,0 +1,715 @@
+-- =============================================================================
+-- Runepath // Engine
+-- Live player state evaluation: quest status, difficulty colors, reachable
+-- prereq chains, safe-level mob spawn filtering, and live unknown-quest scan.
+-- =============================================================================
+
+local _, WF = ...
+
+local Engine = {}
+WF.Engine = Engine
+
+function Engine.IsEliteOrGroupQuest(q)
+    if not q then return false end
+    local qt = tonumber(q.type) or 0
+    return (qt == 1 or qt == 62 or qt == 81)
+end
+
+-- Curated Classic/Forever escort quests + event-objective escort heuristic
+local ESCORT_QUEST_IDS = {
+    [155]=1,[219]=1,[309]=1,[435]=1,[516]=1,[648]=1,[660]=1,[665]=1,[731]=1,[836]=1,
+    [863]=1,[898]=1,[938]=1,[994]=1,[995]=1,[1222]=1,[1270]=1,[1324]=1,[1440]=1,[1560]=1,
+    [1878]=1,[2742]=1,[2767]=1,[2845]=1,[3367]=1,[3382]=1,[3525]=1,[4245]=1,[4261]=1,[4322]=1,
+    [4770]=1,[4901]=1,[4904]=1,[5203]=1,[5321]=1,[5821]=1,[5943]=1,[5944]=1,[6132]=1,[6403]=1,
+    [6482]=1,[6523]=1,[6544]=1,[6641]=1,
+}
+
+function Engine.IsEscortQuest(q)
+    if not q then return false end
+    if q.id and ESCORT_QUEST_IDS[q.id] then return true end
+    local hasEvent = false
+    if type(q.objectives) == "table" then
+        for _, obj in ipairs(q.objectives) do
+            if obj.kind == "event" and not obj.target then
+                hasEvent = true
+                break
+            end
+        end
+    end
+    if not hasEvent then return false end
+    local nm = type(q.name) == "string" and q.name:lower() or ""
+    if nm:find("escort", 1, true) or nm:find("rescue", 1, true) or nm:find("escape", 1, true)
+        or nm:find("protect", 1, true) or nm:find("oox%-") or nm:find("free from", 1, true) then
+        return true
+    end
+    return false
+end
+
+-- Classic / WoW Forever grey cutoff (matches Blizzard quest difficulty colors)
+function Engine.GetGreyMaxLevel(playerLvl)
+    playerLvl = tonumber(playerLvl) or 1
+    if playerLvl <= 5 then return 0
+    elseif playerLvl <= 39 then return playerLvl - math.floor(playerLvl / 10) - 5
+    elseif playerLvl <= 59 then return playerLvl - math.floor(playerLvl / 5) - 1
+    else return 51 end
+end
+
+function Engine.GetDifficultyColor(qlvl, playerLvl)
+    if not qlvl then return "yellow" end
+    local greyMax = Engine.GetGreyMaxLevel(playerLvl)
+    if qlvl > (playerLvl + 4) then
+        return "red"
+    elseif qlvl > (playerLvl + 2) then
+        return "orange"
+    elseif qlvl >= (playerLvl - 2) then
+        return "yellow"
+    elseif qlvl > greyMax then
+        return "green"
+    else
+        return "grey"
+    end
+end
+
+function Engine.IsQuestInMode(qlvl, playerLvl, mode)
+    if not qlvl then return true end
+    local greyMax = Engine.GetGreyMaxLevel(playerLvl)
+    if mode == "all" then
+        return qlvl <= (playerLvl + 4)
+    elseif mode == "orange" then
+        return (qlvl > greyMax) and (qlvl <= (playerLvl + 4))
+    else
+        -- "normal": strictly Green + Yellow
+        return (qlvl > greyMax) and (qlvl <= (playerLvl + 2))
+    end
+end
+
+function Engine.IsCompleted(questID)
+    if not questID then return false end
+    if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        local ok, res = pcall(C_QuestLog.IsQuestFlaggedCompleted, questID)
+        if ok then return res == true end
+    end
+    return false
+end
+
+function Engine.IsOnQuest(questID)
+    if not questID then return false end
+    if C_QuestLog and C_QuestLog.IsOnQuest then
+        local ok, res = pcall(C_QuestLog.IsOnQuest, questID)
+        if ok then return res == true end
+    end
+    return false
+end
+
+function Engine.IsQuestReadyToTurnIn(questID)
+    if not Engine.IsOnQuest(questID) then return false end
+
+    local apiReady = false
+    if C_QuestLog then
+        if C_QuestLog.ReadyForTurnIn then
+            local ok, r = pcall(C_QuestLog.ReadyForTurnIn, questID)
+            if ok and r == true then apiReady = true end
+        end
+        if not apiReady and C_QuestLog.IsComplete then
+            local ok, c = pcall(C_QuestLog.IsComplete, questID)
+            if ok and c == true then apiReady = true end
+        end
+    end
+    if not apiReady then return false end
+
+    -- Classic/Forever quirk: material turn-in quests (e.g. "20x Mageweave Cloth") often report
+    -- ReadyForTurnIn/IsComplete == true even when the player does not have the required items in bags!
+    local q = WF.Data and WF.Data.GetQuest and WF.Data.GetQuest(questID)
+    if q and type(q.objectives) == "table" then
+        for _, obj in ipairs(q.objectives) do
+            if obj.kind == "item" and obj.target and obj.target > 0 then
+                local need = tonumber(obj.count) or 1
+                -- Must be in bags (includeBank = false) to actually hand in to the NPC
+                local have = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(obj.target, false))
+                    or (GetItemCount and GetItemCount(obj.target, false)) or 0
+                if have < need then
+                    return false
+                end
+            end
+        end
+    end
+
+    -- Also double-check live WoW objectives (if any objective is explicitly not finished, not ready!)
+    local live = WF.Data and WF.Data.GetLiveObjectives and WF.Data.GetLiveObjectives(questID)
+    if type(live) == "table" and #live > 0 then
+        for _, lo in ipairs(live) do
+            if lo.finished == false then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+function Engine.GetPlayerPosition()
+    if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then
+        return nil, nil, nil
+    end
+    local mapID = C_Map.GetBestMapForUnit("player")
+    if not mapID or WF.IsSecret(mapID) then return nil, nil, nil end
+    local pos = C_Map.GetPlayerMapPosition(mapID, "player")
+    if not pos then return mapID, nil, nil end
+    local x, y = pos:GetXY()
+    if not x or not y or WF.IsSecret(x) or WF.IsSecret(y) then return mapID, nil, nil end
+    return mapID, x * 100, y * 100
+end
+
+-- Check whether a quest's prerequisites are satisfied (supports "all" and "any" modes)
+function Engine.ArePrereqsMet(prereqs, extraReachable)
+    if type(prereqs) ~= "table" or #prereqs == 0 then return true end
+    local hasAnyGroup = false
+    local anySatisfied = false
+
+    for _, p in ipairs(prereqs) do
+        local pid = p.quest
+        if pid then
+            -- For immediate acceptance (extraReachable == nil), prerequisite MUST be COMPLETED, not merely active!
+            local met = Engine.IsCompleted(pid) or (extraReachable and (Engine.IsOnQuest(pid) or extraReachable[pid]))
+            if p.mode == "any" then
+                hasAnyGroup = true
+                if met then anySatisfied = true end
+            else
+                -- "all" mode (ignore optional breadcrumbs if another prereq isn't needed)
+                if not met and not p.breadcrumb then
+                    return false
+                end
+            end
+        end
+    end
+    if hasAnyGroup and not anySatisfied then
+        return false
+    end
+    return true
+end
+
+-- Check if a breadcrumb quest is permanently obsolete because its follow-up is already active or completed
+function Engine.IsBreadcrumbObsolete(questID)
+    local blockers = WF.ZoneIndex and WF.ZoneIndex.breadcrumbBlockedBy and WF.ZoneIndex.breadcrumbBlockedBy[questID]
+    if not blockers then return false end
+    for i = 1, #blockers do
+        local fid = blockers[i]
+        if Engine.IsOnQuest(fid) or Engine.IsCompleted(fid) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Evaluate a zone's live quest counts (for Map Radar)
+function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscorts)
+    if includeEscorts == nil then
+        includeEscorts = (not WF.db) or (WF.db.escorts ~= false)
+    end
+    local candidates = {}
+    local activeCount = 0
+    local readyCount  = 0
+    local doneCount   = 0
+    local hiddenOpt, hiddenHigh, hiddenGrey, hiddenPre = 0, 0, 0, 0
+
+    local greyMax = Engine.GetGreyMaxLevel(playerLvl)
+
+    for _, entry in ipairs(zone.quests) do
+        local qId = entry.id
+        if Engine.IsCompleted(qId) or Engine.IsBreadcrumbObsolete(qId) then
+            doneCount = doneCount + 1
+        elseif Engine.IsOnQuest(qId) then
+            activeCount = activeCount + 1
+            if Engine.IsQuestReadyToTurnIn(qId) then
+                readyCount = readyCount + 1
+            end
+        else
+            local skipped = WF.char and WF.char.skippedQuests and WF.char.skippedQuests[qId]
+            if not skipped and entry.startPt then
+                local ql = entry.level
+                if entry.isGroup and not includeElites then
+                    hiddenOpt = hiddenOpt + 1
+                elseif entry.isEscort and not includeEscorts then
+                    hiddenOpt = hiddenOpt + 1
+                elseif entry.minLevel and entry.minLevel > playerLvl then
+                    hiddenHigh = hiddenHigh + 1
+                elseif not Engine.IsQuestInMode(ql, playerLvl, mode) then
+                    if ql <= greyMax then
+                        hiddenGrey = hiddenGrey + 1
+                    else
+                        hiddenHigh = hiddenHigh + 1
+                    end
+                else
+                    candidates[#candidates + 1] = entry
+                end
+            end
+        end
+    end
+
+    -- Iterative reachability pass (handles chains inside the same zone)
+    local reachable = {}
+    local changed = true
+    while changed do
+        changed = false
+        for _, entry in ipairs(candidates) do
+            if not reachable[entry.id] and Engine.ArePrereqsMet(entry.prereqs, reachable) then
+                reachable[entry.id] = entry
+                changed = true
+            end
+        end
+    end
+
+    local orange, yellow, green, grey = 0, 0, 0, 0
+    for _, entry in ipairs(candidates) do
+        if reachable[entry.id] then
+            local col = Engine.GetDifficultyColor(entry.level, playerLvl)
+            if col == "orange" then orange = orange + 1
+            elseif col == "yellow" then yellow = yellow + 1
+            elseif col == "green" then green = green + 1
+            else grey = grey + 1 end
+        else
+            hiddenPre = hiddenPre + 1
+        end
+    end
+
+    local avail = orange + yellow + green + grey
+    return {
+        zone        = zone,
+        avail       = avail,
+        active      = activeCount,
+        ready       = readyCount,
+        done        = doneCount,
+        total       = #zone.quests,
+        orange      = orange,
+        yellow      = yellow,
+        green       = green,
+        grey        = grey,
+        hiddenOpt   = hiddenOpt,
+        hiddenHigh  = hiddenHigh,
+        hiddenGrey  = hiddenGrey,
+        hiddenPre   = hiddenPre,
+        reachable   = reachable,
+    }
+end
+
+-- Safe-mob hazard detection: checks elite rank, mob level, zone quest-NPC elites/high-levels,
+-- and live-observed hostile elites/over-level mobs in the field.
+local DANGER_RADIUS_SQ = 4.2 * 4.2
+local liveDangerSpots = {}    -- [mapID] = { { x, y, reason }, ... }
+local zoneDangerCache = {}    -- [mapID .. ":" .. maxLvl] = { { x, y, reason }, ... }
+
+function Engine.IsMobUnsafe(rec, maxMobLvl)
+    if not rec then return false end
+    local r = tonumber(rec.rank) or 0
+    if r == 1 or r == 2 or r == 3 then
+        return true, "elite"
+    end
+    local mobMax = rec.maxLevel or rec.minLevel
+    if mobMax and maxMobLvl and mobMax > maxMobLvl then
+        return true, "level"
+    end
+    return false, nil
+end
+
+function Engine.MarkDangerSpot(mapID, x, y, reason)
+    if not (mapID and x and y) then return false end
+    local list = liveDangerSpots[mapID]
+    if not list then
+        list = {}
+        liveDangerSpots[mapID] = list
+    end
+    for i = 1, #list do
+        local dx, dy = list[i].x - x, list[i].y - y
+        if (dx * dx + dy * dy) < (3.0 * 3.0) then
+            return false
+        end
+    end
+    list[#list + 1] = { x = x, y = y, reason = reason or "danger" }
+    return true
+end
+
+local function GetZoneDangerSpots(mapID, maxMobLvl)
+    if not (mapID and maxMobLvl) then return nil end
+    local key = mapID .. ":" .. maxMobLvl
+    if zoneDangerCache[key] then return zoneDangerCache[key] end
+
+    local spots = {}
+    local zone = WF.ZoneIndex and WF.ZoneIndex.zones and WF.ZoneIndex.zones[mapID]
+    local DB = WF.Data
+    if zone and DB and type(zone.quests) == "table" then
+        local seenNpc = {}
+        for _, entry in ipairs(zone.quests) do
+            local q = DB.GetQuest(entry.id)
+            if q and type(q.objectives) == "table" then
+                for _, obj in ipairs(q.objectives) do
+                    local npcIds = nil
+                    if obj.kind == "kill" and obj.target then
+                        npcIds = { obj.target }
+                    elseif obj.kind == "item" and obj.target then
+                        local it = DB.GetItem(obj.target)
+                        if it and type(it.sources) == "table" then
+                            npcIds = {}
+                            for _, src in ipairs(it.sources) do
+                                if src.kind == "npc" and src.id then
+                                    npcIds[#npcIds + 1] = src.id
+                                end
+                            end
+                        end
+                    end
+                    if npcIds then
+                        for _, nid in ipairs(npcIds) do
+                            if not seenNpc[nid] then
+                                seenNpc[nid] = true
+                                local rec = DB.GetNPC(nid)
+                                local unsafe, reason = Engine.IsMobUnsafe(rec, maxMobLvl)
+                                if unsafe and rec.spawns and type(rec.spawns[mapID]) == "table" then
+                                    local sp = rec.spawns[mapID]
+                                    for k = 1, #sp - 1, 2 do
+                                        local sx, sy = sp[k], sp[k + 1]
+                                        if sx and sy then
+                                            local merged = false
+                                            for j = 1, #spots do
+                                                local dx, dy = spots[j].x - sx, spots[j].y - sy
+                                                if (dx * dx + dy * dy) < (3.0 * 3.0) then
+                                                    merged = true
+                                                    break
+                                                end
+                                            end
+                                            if not merged then
+                                                spots[#spots + 1] = { x = sx, y = sy, reason = reason }
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    zoneDangerCache[key] = spots
+    return spots
+end
+
+function Engine.IsNearDangerSpot(mapID, x, y, maxMobLvl)
+    if not (mapID and x and y) then return false, nil end
+    local live = liveDangerSpots[mapID]
+    if live then
+        for i = 1, #live do
+            local dx, dy = live[i].x - x, live[i].y - y
+            if (dx * dx + dy * dy) <= DANGER_RADIUS_SQ then
+                return true, live[i].reason
+            end
+        end
+    end
+    local zSpots = GetZoneDangerSpots(mapID, maxMobLvl)
+    if zSpots then
+        for i = 1, #zSpots do
+            local dx, dy = zSpots[i].x - x, zSpots[i].y - y
+            if (dx * dx + dy * dy) <= DANGER_RADIUS_SQ then
+                return true, zSpots[i].reason
+            end
+        end
+    end
+    return false, nil
+end
+
+-- Pick the CLOSEST safe spawn point on `targetMapID` for a quest's incomplete objectives
+-- Respects "Mobs de mi nivel" (`safeMobs`: checks level, elite rank & nearby danger camps)
+-- and falls back to live WoW API (`GetNextWaypoint`)!
+function Engine.ResolveObjectivePoint(questID, targetMapID, playerLvl, mode, safeMobs)
+    local DB = WF.Data
+    local q = DB.GetQuest(questID)
+    local maxMobLvl = (mode == "normal") and (playerLvl + 2) or (playerLvl + 4)
+    local pMap, px, py = Engine.GetPlayerPosition()
+    local refX = (pMap == targetMapID and px) or 50
+    local refY = (pMap == targetMapID and py) or 50
+
+    if q and type(q.objectives) == "table" and #q.objectives > 0 then
+        local liveObjs = DB.GetLiveObjectives(questID)
+        local bestSafe, bestSafeDist = nil, 1e12
+        local bestAny,  bestAnyDist  = nil, 1e12
+
+        for idx, obj in ipairs(q.objectives) do
+            local isFinished = liveObjs and liveObjs[idx] and liveObjs[idx].finished
+            if not isFinished then
+                local candidates = {}
+                if obj.kind == "kill" or obj.kind == "talk" then
+                    local npc = DB.GetNPC(obj.target)
+                    if npc then candidates[#candidates + 1] = { rec = npc, kind = "npc" } end
+                elseif obj.kind == "object" then
+                    local o = DB.GetObject(obj.target)
+                    if o then candidates[#candidates + 1] = { rec = o, kind = "object" } end
+                elseif obj.kind == "item" then
+                    local it = DB.GetItem(obj.target)
+                    if it and type(it.sources) == "table" then
+                        for _, src in ipairs(it.sources) do
+                            if src.kind == "npc" then
+                                local npc = DB.GetNPC(src.id)
+                                if npc then candidates[#candidates + 1] = { rec = npc, kind = "npc", chance = src.chance } end
+                            elseif src.kind == "object" then
+                                local o = DB.GetObject(src.id)
+                                if o then candidates[#candidates + 1] = { rec = o, kind = "object", chance = src.chance } end
+                            end
+                        end
+                    end
+                    if #candidates == 0 and it and it.name and targetMapID and DB.FindMatchingZoneMobs then
+                        local matched = DB.FindMatchingZoneMobs(it.name, targetMapID)
+                        if matched then
+                            for _, npc in ipairs(matched) do
+                                candidates[#candidates + 1] = { rec = npc, kind = "npc" }
+                            end
+                        end
+                    end
+                end
+
+                for _, c in ipairs(candidates) do
+                    local rec = c.rec
+                    local sp = rec.spawns and rec.spawns[targetMapID]
+                    if type(sp) == "table" and #sp >= 2 then
+                        local mobUnsafe = safeMobs and Engine.IsMobUnsafe(rec, maxMobLvl)
+                        -- Evaluate EVERY spawn pair on this map to pick the genuinely closest safe camp!
+                        for k = 1, #sp - 1, 2 do
+                            local sx, sy = sp[k], sp[k + 1]
+                            if sx and sy then
+                                local dSq = (sx - refX) ^ 2 + (sy - refY) ^ 2
+                                local spotSafe = (not safeMobs) or ((not mobUnsafe) and not Engine.IsNearDangerSpot(targetMapID, sx, sy, maxMobLvl))
+                                if dSq < bestAnyDist then
+                                    bestAnyDist = dSq
+                                    bestAny = {
+                                        mapID  = targetMapID,
+                                        x      = sx,
+                                        y      = sy,
+                                        name   = rec.name,
+                                        kind   = c.kind,
+                                        id     = rec.id,
+                                        minLvl = rec.minLevel,
+                                        maxLvl = rec.maxLevel,
+                                    }
+                                end
+                                if spotSafe and dSq < bestSafeDist then
+                                    bestSafeDist = dSq
+                                    bestSafe = {
+                                        mapID  = targetMapID,
+                                        x      = sx,
+                                        y      = sy,
+                                        name   = rec.name,
+                                        kind   = c.kind,
+                                        id     = rec.id,
+                                        minLvl = rec.minLevel,
+                                        maxLvl = rec.maxLevel,
+                                    }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        if bestSafe then return bestSafe end
+        if bestAny then return bestAny end
+    end
+
+    -- Layer 2 fallback: ask WoW Forever directly! (Works for newly patched quests!)
+    local live = DB.GetLiveWaypoint(questID)
+    if live then
+        return live
+    end
+    return nil
+end
+
+-- Scan player's Quest Log for ANY active quests on `mapID` (including newly patched quests not in DB!)
+function Engine.GetActiveQuestsForMap(mapID)
+    local result = {}
+    local seen = {}
+    local zone = WF.ZoneIndex.zones[mapID]
+
+    -- 1. Active quests known to belong to this zone from ZoneIndex
+    if zone then
+        for _, entry in ipairs(zone.quests) do
+            if Engine.IsOnQuest(entry.id) then
+                seen[entry.id] = true
+                result[#result + 1] = {
+                    id      = entry.id,
+                    level   = entry.level,
+                    entry   = entry,
+                    ready   = Engine.IsQuestReadyToTurnIn(entry.id),
+                    inDB    = true,
+                }
+            end
+        end
+    end
+
+    -- 2. Live Quest Log scan (catches brand-new Blizzard quests not yet in DB!)
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        local num = C_QuestLog.GetNumQuestLogEntries() or 0
+        for i = 1, num do
+            local info = C_QuestLog.GetInfo(i)
+            if info and not info.isHeader and not info.isHidden and info.questID and not seen[info.questID] then
+                local qId = info.questID
+                local liveWp = WF.Data.GetLiveWaypoint(qId)
+                if liveWp and liveWp.mapID == mapID then
+                    seen[qId] = true
+                    result[#result + 1] = {
+                        id      = qId,
+                        level   = info.level or UnitLevel("player") or 1,
+                        entry   = nil,
+                        ready   = Engine.IsQuestReadyToTurnIn(qId),
+                        inDB    = false,
+                        liveWp  = liveWp,
+                    }
+                end
+            end
+        end
+    end
+
+    return result
+end
+
+-- Check whether the player's Quest Log is currently full (no room to accept new quests)
+function Engine.IsQuestLogFull()
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries) then
+        return false, 0, 20
+    end
+    local _, numQuests = C_QuestLog.GetNumQuestLogEntries()
+    numQuests = tonumber(numQuests) or 0
+    local maxQuests = (C_QuestLog.GetMaxNumQuestsCanAccept and tonumber(C_QuestLog.GetMaxNumQuestsCanAccept()))
+        or (C_QuestLog.GetMaxNumQuests and tonumber(C_QuestLog.GetMaxNumQuests()))
+        or 20
+    if maxQuests <= 0 then maxQuests = 20 end
+    return (numQuests >= maxQuests), numQuests, maxQuests
+end
+
+-- Count total non-hidden quests currently in the player's Quest Log
+function Engine.CountTotalActiveQuests()
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries) then return 0 end
+    local _, numQuests = C_QuestLog.GetNumQuestLogEntries()
+    return tonumber(numQuests) or 0
+end
+
+-- Rank the best leveling zones for the player's level (prioritizing zones with active quests!)
+-- Returns (topList, totalActiveInZones)
+function Engine.GetRecommendedZones(limit)
+    limit = limit or 3
+    if not (WF.ZoneIndex and WF.ZoneIndex.ready and WF.ZoneIndex.zones) then
+        return {}, 0
+    end
+    local cfg = WF.db or {}
+    local playerLvl = UnitLevel("player") or 1
+    local mode = cfg.mode or "normal"
+    local elites = cfg.elites == true
+    local pMap = Engine.GetPlayerPosition()
+    local pCont = (pMap and WF.Data and WF.Data.GetContinent) and WF.Data.GetContinent(pMap) or nil
+
+    local scored = {}
+    local totalActive = 0
+    for mapID, zone in pairs(WF.ZoneIndex.zones) do
+        local ev = Engine.EvaluateZone(zone, playerLvl, mode, elites)
+        if ev then
+            local act = ev.active or 0
+            local avail = ev.avail or 0
+            totalActive = totalActive + act
+            if act > 0 or avail > 0 then
+                local cont = (WF.Data and WF.Data.GetContinent) and WF.Data.GetContinent(mapID) or nil
+                local sameCont = (pCont and cont and pCont == cont) and 1 or 0
+                -- Score strongly favors zones where player ALREADY has active quests, then rich same-continent zones
+                local score = (act * 45) + math.min(avail, 25) * 3 + (sameCont * 35)
+                if zone.minLvl and zone.maxLvl then
+                    local mid = (zone.minLvl + zone.maxLvl) * 0.5
+                    score = score - math.abs(playerLvl - mid) * 2.5
+                end
+                scored[#scored + 1] = {
+                    mapID  = mapID,
+                    name   = WF.Data.GetMapName(mapID),
+                    active = act,
+                    avail  = avail,
+                    done   = ev.done or 0,
+                    total  = ev.total or 0,
+                    minLvl = zone.minLvl,
+                    maxLvl = zone.maxLvl,
+                    score  = score,
+                }
+            end
+        end
+    end
+
+    table.sort(scored, function(a, b)
+        if a.score ~= b.score then return a.score > b.score end
+        return (a.name or "") < (b.name or "")
+    end)
+
+    local out = {}
+    for i = 1, math.min(limit, #scored) do
+        out[i] = scored[i]
+    end
+    return out, totalActive
+end
+
+-- Event watcher that notifies UI/Router whenever player state changes
+local watcher = CreateFrame("Frame")
+watcher:RegisterEvent("QUEST_LOG_UPDATE")
+pcall(watcher.RegisterEvent, watcher, "QUEST_POI_UPDATE")
+watcher:RegisterEvent("QUEST_ACCEPTED")
+watcher:RegisterEvent("QUEST_TURNED_IN")
+watcher:RegisterEvent("PLAYER_LEVEL_UP")
+watcher:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+watcher:RegisterEvent("BAG_UPDATE_DELAYED")
+watcher:RegisterEvent("PLAYER_TARGET_CHANGED")
+watcher:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+
+local function InspectUnitForDanger(unit)
+    if IsInInstance and select(1, IsInInstance()) then return end
+    local okE, exists = pcall(UnitExists, unit)
+    if not okE or not exists then return end
+    local okP, isPl = pcall(UnitIsPlayer, unit)
+    if not okP or isPl then return end
+    local okD, isDead = pcall(UnitIsDeadOrGhost, unit)
+    if not okD or isDead then return end
+    local okA, canAtk = pcall(UnitCanAttack, "player", unit)
+    if not okA or not canAtk then return end
+
+    local okC, cls = pcall(UnitClassification, unit)
+    local okL, lvl = pcall(UnitLevel, unit)
+    if (not okC) or (not okL) or WF.IsSecret(cls) or WF.IsSecret(lvl) then return end
+
+    local pLvl = UnitLevel("player") or 1
+    local mode = (WF.db and WF.db.mode) or "normal"
+    local maxMobLvl = (mode == "normal") and (pLvl + 2) or (pLvl + 4)
+
+    local isElite = (cls == "elite" or cls == "rareelite" or cls == "worldboss")
+    local isOver = (type(lvl) == "number") and (lvl < 0 or lvl > maxMobLvl)
+    if not isElite and not isOver then return end
+
+    local pMap, px, py = Engine.GetPlayerPosition()
+    if pMap and px and py then
+        if Engine.MarkDangerSpot(pMap, px, py, isElite and "elite" or "level") then
+            local okN, uName = pcall(UnitName, unit)
+            WF.Log("DANGER", string.format("map=%d (%.1f,%.1f) reason=%s unit=%s Lv%s",
+                pMap, px, py, isElite and "elite" or "level",
+                (okN and not WF.IsSecret(uName) and tostring(uName)) or "?", tostring(lvl)))
+            WF.Emit("STATE_CHANGED")
+        end
+    end
+end
+
+local pendingRefresh = false
+watcher:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_TARGET_CHANGED" then
+        InspectUnitForDanger("target")
+        return
+    elseif event == "UPDATE_MOUSEOVER_UNIT" then
+        InspectUnitForDanger("mouseover")
+        return
+    elseif event == "ZONE_CHANGED_NEW_AREA" then
+        WF.Emit("ZONE_CHANGED")
+    end
+    if not pendingRefresh then
+        pendingRefresh = true
+        C_Timer.After(0.35, function()
+            pendingRefresh = false
+            WF.Emit("STATE_CHANGED")
+        end)
+    end
+end)

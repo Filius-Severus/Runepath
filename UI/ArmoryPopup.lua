@@ -1,0 +1,166 @@
+-- =============================================================================
+-- Runepath // ArmoryPopup
+-- Compact, theme-reactive floating card for newly discovered gear upgrades.
+-- =============================================================================
+
+local _, WF = ...
+
+local Popup = {}
+WF.ArmoryPopup = Popup
+
+local currentEntry = nil
+
+local frame = CreateFrame("Frame", "RunepathArmoryPopup", UIParent, "BackdropTemplate")
+frame:SetSize(282, 108)
+frame:SetFrameStrata("MEDIUM")
+frame:SetFrameLevel(45)
+frame:SetClampedToScreen(true)
+frame:EnableMouse(true)
+frame:Hide()
+
+local function AnchorToGuide()
+    frame:ClearAllPoints()
+    local gf = _G.RunepathGuideFrame
+    if gf and gf:IsShown() then
+        frame:SetPoint("TOPRIGHT", gf, "TOPLEFT", -8, 0)
+    else
+        frame:SetPoint("BOTTOM", UIParent, "BOTTOM", 210, 155)
+    end
+end
+
+local bgArt = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
+bgArt:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -2)
+bgArt:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
+
+local SKIP_ICON = "Interface\\AddOns\\Runepath\\Media\\icon_skip.png"
+
+-- Top header row
+local hdrLbl = frame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(hdrLbl, 9.5)
+hdrLbl:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -8)
+hdrLbl:SetText(WF.L("ARMORY LENS  •  UPGRADE", "ARMORY LENS  •  MEJORA"))
+
+local pctLbl = frame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(pctLbl, 10, "OUTLINE")
+pctLbl:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -7)
+
+-- Item icon button (hover shows full WoW item + comparison tooltip)
+local iconBtn = CreateFrame("Button", nil, frame, "BackdropTemplate")
+iconBtn:SetSize(38, 38)
+iconBtn:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -26)
+local iconTex = iconBtn:CreateTexture(nil, "ARTWORK")
+iconTex:SetPoint("TOPLEFT", 2, -2)
+iconTex:SetPoint("BOTTOMRIGHT", -2, 2)
+iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+iconBtn:SetScript("OnEnter", function(self)
+    if not currentEntry then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    if currentEntry.bag and currentEntry.slot and GameTooltip.SetBagItem then
+        GameTooltip:SetBagItem(currentEntry.bag, currentEntry.slot)
+    elseif currentEntry.link and GameTooltip.SetHyperlink then
+        GameTooltip:SetHyperlink(currentEntry.link)
+    end
+    GameTooltip:Show()
+end)
+iconBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+local nameLbl = frame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(nameLbl, 11.5)
+nameLbl:SetPoint("TOPLEFT", iconBtn, "TOPRIGHT", 9, -2)
+nameLbl:SetPoint("RIGHT", frame, "RIGHT", -10, 0)
+nameLbl:SetJustifyH("LEFT")
+nameLbl:SetWordWrap(false)
+
+local subLbl = frame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(subLbl, 9.5)
+subLbl:SetPoint("TOPLEFT", nameLbl, "BOTTOMLEFT", 0, -4)
+subLbl:SetPoint("RIGHT", frame, "RIGHT", -10, 0)
+subLbl:SetJustifyH("LEFT")
+subLbl:SetWordWrap(false)
+
+-- Action buttons: Equip (primary) & Red X Dismiss (matches GuideFrame red X style)
+local btnEquip = WF.Theme.CreateButton(frame, 228, 24, WF.L("Equip", "Equipar"))
+btnEquip:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 10, 9)
+btnEquip:SetScript("OnClick", function()
+    if WF.ArmoryLens then WF.ArmoryLens.EquipCurrent() end
+end)
+
+local btnDismiss = CreateFrame("Button", nil, frame, "BackdropTemplate")
+btnDismiss:SetSize(28, 24)
+btnDismiss:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -10, 9)
+btnDismiss.icon = btnDismiss:CreateTexture(nil, "OVERLAY")
+btnDismiss.icon:SetSize(13, 13)
+btnDismiss.icon:SetPoint("CENTER", 0, 0)
+btnDismiss.icon:SetTexture(SKIP_ICON)
+btnDismiss.ApplyTheme = function(self)
+    local p = WF.Theme.Get()
+    local op = math.max(0.65, WF.Theme.GetOpacity())
+    WF.Theme.StyleBox(self, { 0.22, 0.06, 0.07, 0.88 }, p.danger, op * 0.90)
+    self.icon:SetVertexColor(1.0, 0.56, 0.54, 0.95)
+end
+btnDismiss:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    WF.Theme.StyleBox(self, { 0.36, 0.08, 0.09, 0.96 }, p.danger, 0.98)
+    self.icon:SetVertexColor(1.0, 0.78, 0.76, 1.0)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine(WF.L("Dismiss", "Descartar"), p.danger[1], p.danger[2], p.danger[3])
+    GameTooltip:Show()
+end)
+btnDismiss:SetScript("OnLeave", function(self)
+    self:ApplyTheme()
+    GameTooltip:Hide()
+end)
+btnDismiss:SetScript("OnClick", function()
+    if currentEntry and WF.ArmoryLens then
+        WF.ArmoryLens.DismissItem(currentEntry.itemID)
+    else
+        frame:Hide()
+    end
+end)
+
+function Popup.ApplyTheme()
+    local p = WF.Theme.Get()
+    local op = math.max(0.84, WF.Theme.GetOpacity())
+    WF.Theme.StyleBox(frame, p.bg, p.accent, op)
+    WF.Theme.ApplyArt(bgArt, op)
+    hdrLbl:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    pctLbl:SetTextColor(p.ok[1], p.ok[2], p.ok[3])
+    subLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    btnEquip:SetActive(true, p.ok)
+    btnDismiss:ApplyTheme()
+end
+
+function Popup.ShowEntry(entry, queueCount)
+    if not entry then frame:Hide(); return end
+    currentEntry = entry
+    AnchorToGuide()
+    Popup.ApplyTheme()
+
+    iconTex:SetTexture(entry.icon or 134400)
+    local r, g, b = 1, 1, 1
+    if GetItemQualityColor and entry.quality then
+        r, g, b = GetItemQualityColor(entry.quality)
+    end
+    WF.Theme.StyleBox(iconBtn, { 0.04, 0.05, 0.07, 0.95 }, { r, g, b, 0.95 }, 0.98)
+
+    nameLbl:SetText(entry.name or "")
+    nameLbl:SetTextColor(r, g, b)
+
+    local slotTxt = (entry.equipLoc and _G[entry.equipLoc]) or ""
+    local boeTxt = entry.isBoE and ("  •  |cFFFFB844" .. WF.L("Binds on Equip", "Se liga al equipar") .. "|r") or ""
+    local qTxt = (queueCount and queueCount > 1) and string.format("  (1/%d)", queueCount) or ""
+    subLbl:SetText(slotTxt .. boeTxt .. qTxt)
+
+    pctLbl:SetText(entry.pct and entry.pct >= 100 and WF.L("NEW", "NUEVO") or string.format("+%d%%", entry.pct or 0))
+    frame:Show()
+end
+
+function Popup.Hide()
+    currentEntry = nil
+    frame:Hide()
+end
+
+WF.On("THEME_CHANGED", function()
+    Popup.ApplyTheme()
+end)

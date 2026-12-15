@@ -1,0 +1,875 @@
+-- =============================================================================
+-- Runepath // MinimapTrail + Minimap Atlas Lens
+--   * 4 Signature Minimap Route Styles (Chevrons, Laser Ribbon, Diamonds, Dashes)
+--   * Minimap Atlas Lens: compact theme-colored quest pins (!, ?, kill, loot,
+--     object, talk) with interactive hover tooltips + Left-click reroute
+--   * Real Spawn Micro-Pings: subtle dots at actual mob/object spawn spots when
+--     you enter a quest area (disappear automatically as you complete it)
+--   * Animated Radar Arrival Pulse + Edge Directional Pointer when out of range
+-- =============================================================================
+
+local _, WF = ...
+
+local Trail = {}
+WF.MinimapTrail = Trail
+
+local TEX_CHEVRON = "Interface\\AddOns\\Runepath\\Media\\trail_chevron.png"
+local TEX_DIAMOND = "Interface\\AddOns\\Runepath\\Media\\trail_diamond.png"
+local TEX_DASH    = "Interface\\AddOns\\Runepath\\Media\\trail_dash.png"
+local TEX_ORB     = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask"
+local TEX_RING    = "Interface\\AddOns\\Runepath\\Media\\lens_zone_border.png"
+local PIN_ACCEPT  = "Interface\\AddOns\\Runepath\\Media\\pin_accept.png"
+local PIN_TURNIN  = "Interface\\AddOns\\Runepath\\Media\\pin_turnin.png"
+local PIN_CORPSE  = "Interface\\AddOns\\Runepath\\Media\\pin_corpse.png"
+local LENS_KILL   = "Interface\\AddOns\\Runepath\\Media\\lens_kill.png"
+local LENS_LOOT   = "Interface\\AddOns\\Runepath\\Media\\lens_loot.png"
+local LENS_OBJECT = "Interface\\AddOns\\Runepath\\Media\\lens_object.png"
+local LENS_TALK   = "Interface\\AddOns\\Runepath\\Media\\lens_talk.png"
+local MM_KILL     = "Interface\\AddOns\\Runepath\\Media\\mm_kill.png"
+
+local LENS_ICON_BY_KIND = {
+    kill   = LENS_KILL,
+    item   = LENS_LOOT,
+    object = LENS_OBJECT,
+    talk   = LENS_TALK,
+}
+
+local SPAWN_ICON_BY_KIND = {
+    kill   = MM_KILL,
+    item   = LENS_LOOT,
+    object = LENS_OBJECT,
+    talk   = LENS_TALK,
+}
+
+local OUTDOOR_RADII = { [0] = 233.33, [1] = 200.0, [2] = 166.67, [3] = 133.33, [4] = 100.0, [5] = 66.67 }
+local INDOOR_RADII  = { [0] = 150.0,  [1] = 120.0, [2] = 90.0,   [3] = 60.0,   [4] = 40.0,  [5] = 25.0  }
+
+local function GetMinimapRadiusYards()
+    local zoom = Minimap:GetZoom() or 0
+    local isIndoor = (GetCVar and GetCVar("minimapZoom") ~= GetCVar("minimapInsideZoom")) and IsIndoors and IsIndoors()
+    local tbl = isIndoor and INDOOR_RADII or OUTDOOR_RADII
+    return tbl[zoom] or 133.33
+end
+
+local function IsSquareMinimap()
+    if _G.GetMinimapShape then
+        local shape = _G.GetMinimapShape()
+        if shape == "SQUARE" then return true end
+    end
+    return false
+end
+
+local overlay = CreateFrame("Frame", "RunepathMinimapTrailOverlay", Minimap)
+overlay:SetAllPoints(Minimap)
+overlay:SetFrameLevel(Minimap:GetFrameLevel() + 4)
+
+-- Marker pool (shared by chevron, diamond, dash)
+local MAX_MARKERS = 28
+local markers = {}
+for i = 1, MAX_MARKERS do
+    local shadow = overlay:CreateTexture(nil, "ARTWORK")
+    shadow:Hide()
+    local core = overlay:CreateTexture(nil, "OVERLAY")
+    core:Hide()
+    markers[i] = { shadow = shadow, core = core }
+end
+
+-- Ribbon vector line pool (for "ribbon" Laser Ribbon style)
+local MAX_SEGS = 24
+local lines = {}
+for i = 1, MAX_SEGS do
+    local bgLine = overlay:CreateLine(nil, "ARTWORK")
+    bgLine:SetThickness(4.2)
+    bgLine:SetColorTexture(0, 0, 0, 0.72)
+    bgLine:Hide()
+
+    local fgLine = overlay:CreateLine(nil, "OVERLAY")
+    fgLine:SetThickness(2.2)
+    fgLine:Hide()
+
+    lines[i] = { bg = bgLine, fg = fgLine }
+end
+
+-- Traveling bright pulse spark for Laser Ribbon
+local pulseHalo = overlay:CreateTexture(nil, "OVERLAY", nil, 1)
+pulseHalo:SetSize(13, 13)
+pulseHalo:SetTexture(TEX_ORB)
+pulseHalo:Hide()
+
+local pulseCore = overlay:CreateTexture(nil, "OVERLAY", nil, 2)
+pulseCore:SetSize(6, 6)
+pulseCore:SetTexture(TEX_ORB)
+pulseCore:SetVertexColor(1, 1, 1, 0.98)
+pulseCore:Hide()
+
+-- Tooltip + click handler for Minimap Atlas Lens & primary target pins
+local function ShowMinimapPinTooltip(anchor, step)
+    if not step then return end
+    local p = WF.Theme.Get()
+    GameTooltip:SetOwner(anchor, "ANCHOR_LEFT")
+
+    local lvlStr = step.level and ("  |cFF9AA0AA[" .. step.level .. "]|r") or ""
+    GameTooltip:SetText((step.title or WF.L("Quest", "Misión")) .. lvlStr, 1, 1, 1)
+
+    if step.kind == "turnin" then
+        GameTooltip:AddLine(WF.L("Ready to Turn In", "Lista para entregar"), p.ok[1], p.ok[2], p.ok[3])
+        if step.npcName then
+            GameTooltip:AddLine("  " .. step.npcName, 0.90, 0.90, 0.94)
+        end
+    elseif step.kind == "accept" then
+        GameTooltip:AddLine(WF.L("Available Quest", "Misión disponible"), p.accent[1], p.accent[2], p.accent[3])
+        if step.npcName then
+            GameTooltip:AddLine("  " .. step.npcName, 0.90, 0.90, 0.94)
+        end
+    elseif step.kind == "corpse" then
+        GameTooltip:AddLine(WF.L("Your Corpse", "Tu cadáver"), p.danger[1], p.danger[2], p.danger[3])
+    else
+        if step.isPreFarm then
+            GameTooltip:AddLine(WF.L("Pre-farmable Drop", "Botín Pre-farmeable"), 1.00, 0.82, 0.28)
+        else
+            GameTooltip:AddLine(WF.L("Active Objective", "Objetivo Activo"), p.warn[1], p.warn[2], p.warn[3])
+        end
+        if step.objText and step.objText ~= "" then
+            GameTooltip:AddLine("  • " .. step.objText, 0.94, 0.94, 0.96)
+        elseif type(step.objs) == "table" and #step.objs > 0 then
+            for _, o in ipairs(step.objs) do
+                if o.text and o.text ~= "" then
+                    if o.finished then
+                        GameTooltip:AddLine("  • " .. o.text, 0.35, 0.86, 0.52)
+                    else
+                        GameTooltip:AddLine("  • " .. o.text, 0.92, 0.92, 0.95)
+                    end
+                end
+            end
+        elseif step.npcName then
+            GameTooltip:AddLine("  • " .. step.npcName, 0.92, 0.92, 0.95)
+        end
+        if type(step.sources) == "table" and #step.sources > 0 then
+            local shown = math.min(#step.sources, 3)
+            for si = 1, shown do
+                local src = step.sources[si]
+                local lvlTag = ""
+                if src.minLvl then
+                    if src.maxLvl and src.maxLvl > src.minLvl then
+                        lvlTag = string.format("  |cFF9AA0AA[%d-%d]|r", src.minLvl, src.maxLvl)
+                    else
+                        lvlTag = string.format("  |cFF9AA0AA[%d]|r", src.minLvl)
+                    end
+                end
+                local pctTag = src.chance and string.format("  |cFF7EE0A3(%.0f%%)|r", src.chance) or ""
+                GameTooltip:AddLine("    " .. (src.name or "?") .. lvlTag .. pctTag, 0.80, 0.84, 0.90)
+            end
+        end
+        if step.isHighLevel then
+            local warnTxt = (step.dangerReason == "elite")
+                and WF.L("Elite enemies nearby — caution!", "Enemigos élite en esta zona — ¡precaución!")
+                or  WF.L("High-level enemies nearby — caution!", "Enemigos de nivel alto — ¡precaución!")
+            GameTooltip:AddLine(warnTxt, p.danger[1], p.danger[2], p.danger[3])
+        end
+    end
+    GameTooltip:AddLine(WF.L("Left-click: Guide me here", "Clic izq: Llévame aquí"), 0.45, 0.92, 0.58)
+    GameTooltip:Show()
+end
+
+-- Real Spawn Micro-Icons pool (crisp skull / loot / object / talk icons at actual spawn spots)
+local MAX_MM_SPAWNS = 64
+local mmSpawns = {}
+for i = 1, MAX_MM_SPAWNS do
+    local btn = CreateFrame("Frame", nil, overlay)
+    btn:SetSize(11, 11)
+    btn:EnableMouse(true)
+    btn:SetFrameLevel(overlay:GetFrameLevel() + 1)
+    btn:SetScript("OnEnter", function(self)
+        if self._step then ShowMinimapPinTooltip(self, self._step) end
+    end)
+    btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    btn:SetScript("OnMouseUp", function(self, mouseBtn)
+        if not self._step then return end
+        if mouseBtn == "LeftButton" and WF.Nav then
+            local st = self._step
+            if st.kind == "objective" and st.questID and WF.Engine and WF.Engine.IsOnQuest and WF.Engine.IsOnQuest(st.questID)
+                and WF.Router and WF.Router.SetLiveFocusQuest then
+                if WF.Nav.manualTarget then WF.Nav.ClearManualTarget() end
+                WF.Router.SetLiveFocusQuest(st.questID)
+            else
+                WF.Nav.SetManualTarget(st)
+            end
+            if WF.GuideFrame then WF.GuideFrame.Refresh() end
+        end
+    end)
+    btn:Hide()
+
+    local sh = btn:CreateTexture(nil, "ARTWORK", nil, 0)
+    sh:SetTexture(TEX_ORB)
+    sh:SetVertexColor(0.02, 0.03, 0.05, 0.78)
+    sh:SetPoint("CENTER")
+
+    local icon = btn:CreateTexture(nil, "OVERLAY", nil, 1)
+    icon:SetPoint("CENTER")
+
+    mmSpawns[i] = { btn = btn, sh = sh, icon = icon }
+end
+
+-- Minimap Atlas Lens interactive pins pool
+local MAX_MM_PINS = 26
+local mmPins = {}
+for i = 1, MAX_MM_PINS do
+    local btn = CreateFrame("Frame", nil, overlay)
+    btn:SetSize(13, 13)
+    btn:EnableMouse(true)
+    btn:SetFrameLevel(overlay:GetFrameLevel() + 2)
+    btn:SetScript("OnEnter", function(self)
+        if self._step then ShowMinimapPinTooltip(self, self._step) end
+    end)
+    btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    btn:SetScript("OnMouseUp", function(self, mouseBtn)
+        if not self._step then return end
+        if mouseBtn == "LeftButton" and WF.Nav then
+            local st = self._step
+            if st.kind == "objective" and st.questID and WF.Engine and WF.Engine.IsOnQuest and WF.Engine.IsOnQuest(st.questID)
+                and WF.Router and WF.Router.SetLiveFocusQuest then
+                if WF.Nav.manualTarget then WF.Nav.ClearManualTarget() end
+                WF.Router.SetLiveFocusQuest(st.questID)
+            else
+                WF.Nav.SetManualTarget(st)
+            end
+            if WF.GuideFrame then WF.GuideFrame.Refresh() end
+            WF.Print(WF.L("Guiding to: |cFFFFFFFF", "Llevándote a: |cFFFFFFFF") .. tostring(st.title) .. "|r")
+        elseif mouseBtn == "RightButton" and WF.Nav and WF.Nav.manualTarget then
+            WF.Nav.ClearManualTarget()
+            if WF.GuideFrame then WF.GuideFrame.Refresh() end
+            WF.Print(WF.L("Returned to automatic route.", "De vuelta a la ruta automática."))
+        end
+    end)
+    btn:Hide()
+
+    local ring = btn:CreateTexture(nil, "ARTWORK", nil, 0)
+    ring:SetTexture(TEX_ORB)
+    ring:SetPoint("CENTER")
+
+    local bg = btn:CreateTexture(nil, "ARTWORK", nil, 1)
+    bg:SetTexture(TEX_ORB)
+    bg:SetPoint("CENTER")
+
+    local icon = btn:CreateTexture(nil, "OVERLAY", nil, 1)
+    icon:SetPoint("CENTER")
+
+    mmPins[i] = { btn = btn, ring = ring, bg = bg, icon = icon }
+end
+
+-- Primary target interactive badge (sits above Blizzard's generic 'Map Pin' so our real tooltip wins!)
+local radarRing = overlay:CreateTexture(nil, "ARTWORK", nil, 0)
+radarRing:SetTexture(TEX_RING)
+radarRing:SetBlendMode("ADD")
+radarRing:Hide()
+
+local endBtn = CreateFrame("Frame", nil, overlay)
+endBtn:SetSize(18, 18)
+endBtn:EnableMouse(true)
+endBtn:SetFrameLevel(overlay:GetFrameLevel() + 14)
+endBtn:SetScript("OnEnter", function(self)
+    if self._step then ShowMinimapPinTooltip(self, self._step) end
+end)
+endBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+endBtn:SetScript("OnMouseUp", function(_, mouseBtn)
+    if mouseBtn == "RightButton" and WF.Nav and WF.Nav.manualTarget then
+        WF.Nav.ClearManualTarget()
+        if WF.GuideFrame then WF.GuideFrame.Refresh() end
+        WF.Print(WF.L("Returned to automatic route.", "De vuelta a la ruta automática."))
+    end
+end)
+endBtn:Hide()
+
+local endRing = endBtn:CreateTexture(nil, "ARTWORK", nil, 2)
+endRing:SetTexture(TEX_ORB)
+endRing:SetSize(16, 16)
+endRing:SetPoint("CENTER")
+
+local endBg = endBtn:CreateTexture(nil, "ARTWORK", nil, 3)
+endBg:SetTexture(TEX_ORB)
+endBg:SetSize(13, 13)
+endBg:SetVertexColor(0.03, 0.04, 0.06, 0.94)
+endBg:SetPoint("CENTER")
+
+local endIcon = endBtn:CreateTexture(nil, "OVERLAY", nil, 3)
+endIcon:SetSize(11, 11)
+endIcon:SetPoint("CENTER")
+
+local edgeShadow = overlay:CreateTexture(nil, "OVERLAY", nil, 1)
+edgeShadow:SetTexture(TEX_CHEVRON)
+edgeShadow:SetSize(13, 13)
+edgeShadow:SetVertexColor(0, 0, 0, 0.85)
+edgeShadow:Hide()
+
+local edgeArrow = overlay:CreateTexture(nil, "OVERLAY", nil, 2)
+edgeArrow:SetTexture(TEX_CHEVRON)
+edgeArrow:SetSize(10, 10)
+edgeArrow:Hide()
+
+-- Pre-projected world-yard cache for Atlas Lens minimap markers & micro-spawns
+local cachedMapID = nil
+local cachedPins  = {}
+local cachedSpawns = {}
+local cacheDirty  = true
+
+local function RebuildMinimapLensCache(mapID, pInst)
+    wipe(cachedPins)
+    wipe(cachedSpawns)
+    cachedMapID = mapID
+    cacheDirty = false
+
+    if not (mapID and pInst and WF.db and WF.db.atlasLens and WF.AtlasLens and WF.Nav and WF.Nav.MapToWorld) then
+        return
+    end
+
+    local lens = WF.AtlasLens.GetMarkers(mapID)
+    if type(lens) ~= "table" then return end
+
+    for i = 1, #lens do
+        local m = lens[i]
+        if m and m.mapID == mapID and m.x and m.y then
+            local inst, wx, wy = WF.Nav.MapToWorld(mapID, m.x, m.y)
+            if inst == pInst and wx and wy then
+                cachedPins[#cachedPins + 1] = {
+                    wx   = wx,
+                    wy   = wy,
+                    step = m,
+                }
+            end
+            if m.kind == "objective" and type(m.rawPts) == "table" and #m.rawPts >= 2 then
+                for k = 1, #m.rawPts - 1, 2 do
+                    local sInst, swx, swy = WF.Nav.MapToWorld(mapID, m.rawPts[k], m.rawPts[k + 1])
+                    if sInst == pInst and swx and swy then
+                        cachedSpawns[#cachedSpawns + 1] = {
+                            wx          = swx,
+                            wy          = swy,
+                            questID     = m.questID,
+                            objKind     = m.objKind,
+                            isPreFarm   = m.isPreFarm,
+                            isHighLevel = m.isHighLevel,
+                            step        = m,
+                        }
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function HideMarkers()
+    for i = 1, MAX_MARKERS do
+        markers[i].shadow:Hide()
+        markers[i].core:Hide()
+    end
+end
+
+local function HideRibbon()
+    for i = 1, MAX_SEGS do
+        lines[i].bg:Hide()
+        lines[i].fg:Hide()
+    end
+    pulseHalo:Hide()
+    pulseCore:Hide()
+end
+
+local function HideEndpoint()
+    radarRing:Hide()
+    endBtn._step = nil
+    endBtn:Hide()
+    edgeShadow:Hide()
+    edgeArrow:Hide()
+end
+
+local function HideLens()
+    for i = 1, MAX_MM_SPAWNS do
+        mmSpawns[i].btn._step = nil
+        mmSpawns[i].btn:Hide()
+    end
+    for i = 1, MAX_MM_PINS do
+        mmPins[i].btn._step = nil
+        mmPins[i].btn:Hide()
+    end
+end
+
+local function HideAll()
+    HideMarkers()
+    HideRibbon()
+    HideEndpoint()
+    HideLens()
+end
+
+local function IsInsideMinimap(x, y, halfW, halfH, isSq)
+    local inset = 7
+    if isSq then
+        return math.abs(x) <= (halfW - inset) and math.abs(y) <= (halfH - inset)
+    else
+        local r = math.min(halfW, halfH) - inset
+        return (x * x + y * y) <= (r * r)
+    end
+end
+
+-- Project a point onto the minimap's outer edge for the directional edge pointer
+local function ClampToEdge(x, y, halfW, halfH, isSq)
+    local inset = 7
+    if isSq then
+        local limX = halfW - inset
+        local limY = halfH - inset
+        local sx = (math.abs(x) > 0.001) and (limX / math.abs(x)) or 9999
+        local sy = (math.abs(y) > 0.001) and (limY / math.abs(y)) or 9999
+        local s = math.min(sx, sy)
+        return x * s, y * s
+    else
+        local r = math.min(halfW, halfH) - inset
+        local len = math.sqrt(x * x + y * y)
+        if len < 0.001 then return 0, r end
+        return (x / len) * r, (y / len) * r
+    end
+end
+
+-- Clamp segment (x1,y1)->(x2,y2) to minimap face (returns nil if completely outside)
+local function ClipSegmentToFace(x1, y1, x2, y2, halfW, halfH, isSq)
+    local in1 = IsInsideMinimap(x1, y1, halfW, halfH, isSq)
+    local in2 = IsInsideMinimap(x2, y2, halfW, halfH, isSq)
+    if in1 and in2 then return x1, y1, x2, y2 end
+    if not in1 and not in2 then return nil end
+
+    local lo, hi = 0.0, 1.0
+    for _ = 1, 8 do
+        local mid = (lo + hi) * 0.5
+        local mx = x1 + (x2 - x1) * mid
+        local my = y1 + (y2 - y1) * mid
+        if IsInsideMinimap(mx, my, halfW, halfH, isSq) == in1 then
+            lo = mid
+        else
+            hi = mid
+        end
+    end
+    local cx = x1 + (x2 - x1) * lo
+    local cy = y1 + (y2 - y1) * lo
+    if in1 then
+        return x1, y1, cx, cy
+    else
+        return cx, cy, x2, y2
+    end
+end
+
+local function GetPinColor(step, p)
+    if step.kind == "turnin" then return p.ok end
+    if step.kind == "corpse" then return p.danger end
+    if step.kind == "accept" then return p.accent end
+    if step.isHighLevel then return p.danger end
+    if step.isPreFarm then return { 1.00, 0.82, 0.28 } end
+    if step.objKind == "kill" then return p.warn end
+    if step.objKind == "talk" then return p.ok end
+    return p.accent
+end
+
+local flowPhase = 0
+local waveT = 0
+local radarT = 0
+local acc = 0
+local appliedStyle = nil
+
+overlay:SetScript("OnUpdate", function(_, dt)
+    local showTrail = WF.db and WF.db.minimapDots
+    local showLens  = WF.db and WF.db.atlasLens
+    if not showTrail and not showLens then
+        HideAll()
+        return
+    end
+
+    acc = acc + dt
+    if acc < 0.065 then return end -- silky 15 Hz, zero stutter
+    local stepDt = acc
+    acc = 0
+
+    local N = WF.Nav
+    if not (N and N.GetPlayerWorldPos) then
+        HideAll()
+        return
+    end
+
+    local pInst, pwx, pwy = N.GetPlayerWorldPos()
+    if not (pInst and pwx and pwy) then
+        HideAll()
+        return
+    end
+
+    local rotateMM = (GetCVar and GetCVar("rotateMinimap") == "1")
+    local cosF, sinF = 1, 0
+    if rotateMM then
+        local facing = GetPlayerFacing and GetPlayerFacing() or 0
+        if not WF.IsSecret(facing) then
+            cosF, sinF = math.cos(facing), math.sin(facing)
+        end
+    end
+
+    local halfW = (Minimap:GetWidth() or 140) * 0.5
+    local halfH = (Minimap:GetHeight() or 140) * 0.5
+    local mmRadiusYd = GetMinimapRadiusYards()
+    local pxPerYard = halfW / mmRadiusYd
+    local isSq = IsSquareMinimap()
+
+    local function WorldToPx(wx, wy)
+        local dNorth = wx - pwx
+        local dEast  = -(wy - pwy)
+        if rotateMM then
+            local rx = dEast * cosF - dNorth * sinF
+            local ry = dEast * sinF + dNorth * cosF
+            dEast, dNorth = rx, ry
+        end
+        return dEast * pxPerYard, dNorth * pxPerYard
+    end
+
+    local p = WF.Theme.Get()
+    local t = N.target
+    local pts = N.polyline
+    waveT = waveT + stepDt * 5.0
+    radarT = (radarT + stepDt * 0.85) % 1.0
+
+    -- =========================================================================
+    -- 1. Minimap Atlas Lens: Real Spawn Micro-Pings + Compact Quest Pins
+    -- =========================================================================
+    local curMap = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    if showLens and curMap then
+        if cacheDirty or cachedMapID ~= curMap then
+            RebuildMinimapLensCache(curMap, pInst)
+        end
+
+        -- 1A. Real Spawn Micro-Icons (crisp skull / loot / object / talk icons inside minimap)
+        local sIdx = 0
+        local maxSpawnRangeSq = (mmRadiusYd * 1.15) ^ 2
+        for i = 1, #cachedSpawns do
+            if sIdx >= MAX_MM_SPAWNS then break end
+            local sp = cachedSpawns[i]
+            local dwx = sp.wx - pwx
+            local dwy = sp.wy - pwy
+            if (dwx * dwx + dwy * dwy) <= maxSpawnRangeSq then
+                local sx, sy = WorldToPx(sp.wx, sp.wy)
+                if IsInsideMinimap(sx, sy, halfW, halfH, isSq) then
+                    sIdx = sIdx + 1
+                    local slot = mmSpawns[sIdx]
+                    local isObj = (sp.objKind == "object")
+                    local isTgt = (t and t.questID == sp.questID)
+                    local iconSz = isTgt and 9.5 or 8.2
+                    local shSz   = iconSz + 2.6
+                    local sc = p.accent
+                    if sp.isHighLevel then
+                        sc = p.danger
+                    elseif sp.isPreFarm then
+                        sc = { 1.00, 0.82, 0.28 }
+                    elseif isObj then
+                        sc = { 0.40, 0.96, 1.00 }
+                    elseif sp.objKind == "kill" then
+                        sc = p.warn
+                    elseif sp.objKind == "talk" then
+                        sc = p.ok
+                    end
+
+                    slot.btn._step = sp.step
+                    slot.btn:SetSize(shSz, shSz)
+                    slot.btn:ClearAllPoints()
+                    slot.btn:SetPoint("CENTER", overlay, "CENTER", sx, sy)
+
+                    slot.sh:SetSize(shSz, shSz)
+                    slot.sh:Show()
+
+                    local sTex = SPAWN_ICON_BY_KIND[sp.objKind] or MM_KILL
+                    slot.icon:SetTexture(sTex)
+                    slot.icon:SetSize(iconSz, iconSz)
+                    slot.icon:SetVertexColor(sc[1], sc[2], sc[3], isTgt and 0.96 or 0.80)
+                    slot.icon:Show()
+                    slot.btn:Show()
+                end
+            end
+        end
+        for i = sIdx + 1, MAX_MM_SPAWNS do
+            mmSpawns[i].btn._step = nil
+            mmSpawns[i].btn:Hide()
+        end
+
+        -- 1B. Compact Atlas Lens Quest Pins (!, ?, kill, loot, object, talk)
+        local pIdx = 0
+        for i = 1, #cachedPins do
+            if pIdx >= MAX_MM_PINS then break end
+            local cp = cachedPins[i]
+            local st = cp.step
+            -- Skip primary target duplicate so the radar-pulsed main badge shines cleanly
+            local isSameAsTarget = (t and t.questID == st.questID and t.kind == st.kind and st.kind ~= "objective")
+            if not isSameAsTarget then
+                local px, py = WorldToPx(cp.wx, cp.wy)
+                if IsInsideMinimap(px, py, halfW, halfH, isSq) then
+                    pIdx = pIdx + 1
+                    local slot = mmPins[pIdx]
+                    slot.btn._step = st
+                    slot.btn:ClearAllPoints()
+                    slot.btn:SetPoint("CENTER", overlay, "CENTER", px, py)
+
+                    local c = GetPinColor(st, p)
+                    if st.kind == "objective" and st.objKind and LENS_ICON_BY_KIND[st.objKind] then
+                        slot.btn:SetSize(14, 14)
+                        slot.ring:SetTexture(TEX_ORB)
+                        slot.ring:SetSize(14, 14)
+                        slot.ring:SetVertexColor(c[1], c[2], c[3], 0.55)
+                        slot.ring:Show()
+
+                        slot.bg:SetSize(11.5, 11.5)
+                        slot.bg:SetVertexColor(0.03, 0.04, 0.06, 0.92)
+                        slot.bg:Show()
+
+                        slot.icon:SetTexture(LENS_ICON_BY_KIND[st.objKind])
+                        slot.icon:SetSize(9, 9)
+                        slot.icon:SetVertexColor(c[1], c[2], c[3], 1.0)
+                        slot.icon:Show()
+                    else
+                        local tex = (st.kind == "turnin") and PIN_TURNIN or PIN_ACCEPT
+                        slot.btn:SetSize(13, 13)
+                        slot.ring:SetTexture(tex)
+                        slot.ring:SetSize(13, 13)
+                        slot.ring:SetVertexColor(c[1], c[2], c[3], 0.96)
+                        slot.ring:Show()
+                        slot.bg:Hide()
+                        slot.icon:Hide()
+                    end
+                    slot.btn:Show()
+                end
+            end
+        end
+        for i = pIdx + 1, MAX_MM_PINS do
+            mmPins[i].btn._step = nil
+            mmPins[i].btn:Hide()
+        end
+    else
+        HideLens()
+    end
+
+    -- =========================================================================
+    -- 2. Curved Route Trail (only while traveling > 12 yd)
+    -- =========================================================================
+    if not (showTrail and t and pts and #pts >= 2) then
+        HideMarkers()
+        HideRibbon()
+        HideEndpoint()
+        return
+    end
+
+    local col = (t.kind == "turnin") and p.ok or ((t.kind == "corpse") and p.danger or p.accent)
+    local style = (WF.db and WF.db.trailStyle) or "chevron"
+    local showRouteLine = (N.distance and N.distance > 12)
+
+    if showRouteLine then
+        if style == "ribbon" then
+            HideMarkers()
+            local segIdx = 0
+            local visSegs = {}
+            local totalVisLen = 0
+
+            for i = 1, #pts - 1 do
+                local x1, y1 = WorldToPx(pts[i].wx, pts[i].wy)
+                local x2, y2 = WorldToPx(pts[i + 1].wx, pts[i + 1].wy)
+                local cx1, cy1, cx2, cy2 = ClipSegmentToFace(x1, y1, x2, y2, halfW, halfH, isSq)
+                if cx1 and segIdx < MAX_SEGS then
+                    local len = math.sqrt((cx2 - cx1) ^ 2 + (cy2 - cy1) ^ 2)
+                    if len > 1.5 then
+                        segIdx = segIdx + 1
+                        local l = lines[segIdx]
+                        l.bg:SetStartPoint("CENTER", overlay, cx1, cy1)
+                        l.bg:SetEndPoint("CENTER", overlay, cx2, cy2)
+                        l.bg:Show()
+
+                        l.fg:SetStartPoint("CENTER", overlay, cx1, cy1)
+                        l.fg:SetEndPoint("CENTER", overlay, cx2, cy2)
+                        l.fg:SetColorTexture(col[1], col[2], col[3], 0.92)
+                        l.fg:Show()
+
+                        visSegs[segIdx] = { x1 = cx1, y1 = cy1, x2 = cx2, y2 = cy2, len = len }
+                        totalVisLen = totalVisLen + len
+                    end
+                end
+            end
+            for i = segIdx + 1, MAX_SEGS do
+                lines[i].bg:Hide()
+                lines[i].fg:Hide()
+            end
+
+            if totalVisLen > 12 then
+                flowPhase = (flowPhase + stepDt * 62) % totalVisLen
+                local rem = flowPhase
+                local px, py = nil, nil
+                for i = 1, segIdx do
+                    local s = visSegs[i]
+                    if rem <= s.len then
+                        local f = rem / math.max(0.01, s.len)
+                        px = s.x1 + (s.x2 - s.x1) * f
+                        py = s.y1 + (s.y2 - s.y1) * f
+                        break
+                    end
+                    rem = rem - s.len
+                end
+                if px and py then
+                    pulseHalo:ClearAllPoints()
+                    pulseHalo:SetPoint("CENTER", overlay, "CENTER", px, py)
+                    pulseHalo:SetVertexColor(col[1], col[2], col[3], 0.55)
+                    pulseHalo:Show()
+
+                    pulseCore:ClearAllPoints()
+                    pulseCore:SetPoint("CENTER", overlay, "CENTER", px, py)
+                    pulseCore:Show()
+                else
+                    pulseHalo:Hide()
+                    pulseCore:Hide()
+                end
+            else
+                pulseHalo:Hide()
+                pulseCore:Hide()
+            end
+        else
+            HideRibbon()
+            local tex, sz, shSz, spacing, useRot
+            if style == "diamond" then
+                tex, sz, shSz, spacing, useRot = TEX_DIAMOND, 7.5, 10.5, 11, false
+            elseif style == "dash" then
+                tex, sz, shSz, spacing, useRot = TEX_DASH, 8.5, 11.0, 12, true
+            else
+                tex, sz, shSz, spacing, useRot = TEX_CHEVRON, 9.0, 11.5, 11, true
+            end
+
+            if appliedStyle ~= style then
+                appliedStyle = style
+                for k = 1, MAX_MARKERS do
+                    markers[k].shadow:SetTexture(tex)
+                    markers[k].shadow:SetSize(shSz, shSz)
+                    markers[k].core:SetTexture(tex)
+                    markers[k].core:SetSize(sz, sz)
+                end
+            end
+
+            flowPhase = (flowPhase + stepDt * 20) % spacing
+            local mIdx = 0
+            local carry = 12 + flowPhase
+
+            for i = 1, #pts - 1 do
+                local x1, y1 = WorldToPx(pts[i].wx, pts[i].wy)
+                local x2, y2 = WorldToPx(pts[i + 1].wx, pts[i + 1].wy)
+                local dx, dy = x2 - x1, y2 - y1
+                local segLen = math.sqrt(dx * dx + dy * dy)
+
+                if segLen > 0.5 then
+                    local dirX, dirY = dx / segLen, dy / segLen
+                    local rot = useRot and math.atan2(-dirX, dirY) or 0
+                    local pos = carry
+                    while pos <= segLen and mIdx < MAX_MARKERS do
+                        local px = x1 + dirX * pos
+                        local py = y1 + dirY * pos
+                        if IsInsideMinimap(px, py, halfW, halfH, isSq) then
+                            mIdx = mIdx + 1
+                            local m = markers[mIdx]
+                            local wave = 0.68 + 0.32 * math.sin(waveT - mIdx * 0.65)
+
+                            m.shadow:SetRotation(rot)
+                            m.shadow:SetPoint("CENTER", overlay, "CENTER", px, py)
+                            m.shadow:SetVertexColor(0, 0, 0, 0.72 * wave)
+                            m.shadow:Show()
+
+                            m.core:SetRotation(rot)
+                            m.core:SetPoint("CENTER", overlay, "CENTER", px, py)
+                            m.core:SetVertexColor(col[1], col[2], col[3], wave)
+                            m.core:Show()
+                        end
+                        pos = pos + spacing
+                    end
+                    carry = pos - segLen
+                end
+                if mIdx >= MAX_MARKERS then break end
+            end
+
+            for i = mIdx + 1, MAX_MARKERS do
+                markers[i].shadow:Hide()
+                markers[i].core:Hide()
+            end
+        end
+    else
+        HideMarkers()
+        HideRibbon()
+    end
+
+    -- =========================================================================
+    -- 3. Primary Target Badge + Radar Arrival Pulse (or Edge Directional Pointer)
+    -- =========================================================================
+    local gx, gy = WorldToPx(pts[#pts].wx, pts[#pts].wy)
+    if IsInsideMinimap(gx, gy, halfW, halfH, isSq) then
+        edgeShadow:Hide()
+        edgeArrow:Hide()
+
+        -- Expanding radar arrival pulse ring
+        local pulseSz = 16 + radarT * 22
+        local pulseA = (1.0 - radarT) * 0.72
+        radarRing:SetSize(pulseSz, pulseSz)
+        radarRing:ClearAllPoints()
+        radarRing:SetPoint("CENTER", overlay, "CENTER", gx, gy)
+        radarRing:SetVertexColor(col[1], col[2], col[3], pulseA)
+        radarRing:Show()
+
+        -- Interactive primary target badge (replaces Blizzard's generic 'Map Pin' tooltip!)
+        endBtn._step = t
+        endBtn:ClearAllPoints()
+        endBtn:SetPoint("CENTER", overlay, "CENTER", gx, gy)
+
+        if t.kind == "objective" then
+            endRing:SetTexture(TEX_ORB)
+            endRing:SetSize(16, 16)
+            endRing:SetVertexColor(col[1], col[2], col[3], 0.90)
+            endRing:Show()
+            endBg:Show()
+
+            local oTex = (t.objKind and SPAWN_ICON_BY_KIND[t.objKind]) or MM_KILL
+            endIcon:SetTexture(oTex)
+            endIcon:SetSize(10.5, 10.5)
+            endIcon:SetVertexColor(col[1], col[2], col[3], 1.0)
+            endIcon:Show()
+        else
+            local bTex = (t.kind == "turnin") and PIN_TURNIN or ((t.kind == "corpse") and PIN_CORPSE or PIN_ACCEPT)
+            endRing:SetTexture(bTex)
+            endRing:SetSize(16, 16)
+            endRing:SetVertexColor(col[1], col[2], col[3], 1.0)
+            endRing:Show()
+            endBg:Hide()
+            endIcon:Hide()
+        end
+        endBtn:Show()
+    else
+        -- Target is outside minimap radius: sleek directional edge pointer
+        radarRing:Hide()
+        endBtn._step = nil
+        endBtn:Hide()
+
+        local ex, ey = ClampToEdge(gx, gy, halfW, halfH, isSq)
+        local rot = math.atan2(-gx, gy)
+        edgeShadow:SetRotation(rot)
+        edgeShadow:ClearAllPoints()
+        edgeShadow:SetPoint("CENTER", overlay, "CENTER", ex, ey)
+        edgeShadow:Show()
+
+        edgeArrow:SetRotation(rot)
+        edgeArrow:ClearAllPoints()
+        edgeArrow:SetPoint("CENTER", overlay, "CENTER", ex, ey)
+        edgeArrow:SetVertexColor(col[1], col[2], col[3], 0.98)
+        edgeArrow:Show()
+    end
+end)
+
+function Trail.Invalidate()
+    cacheDirty = true
+end
+
+function Trail.Refresh()
+    cacheDirty = true
+    if not (WF.db and (WF.db.minimapDots or WF.db.atlasLens)) then
+        HideAll()
+    end
+end
+
+WF.On("ROUTE_UPDATED", function() cacheDirty = true end)
+WF.On("STATE_CHANGED", function() cacheDirty = true end)
+WF.On("OPTIONS_CHANGED", function() cacheDirty = true end)
+WF.On("ZONE_CHANGED", function() cacheDirty = true end)

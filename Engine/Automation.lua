@@ -1,0 +1,1595 @@
+-- =============================================================================
+-- Runepath // Automation, Tracker Guard, Abandon Zone & Mob Tooltips
+--   * Auto-Accept / Auto-TurnIn for In-Site zone quests (hold Shift to pause,
+--     never auto-picks multi-choice rewards)
+--   * Safe Blizzard Objective Tracker hiding (combat-safe, conflict-aware)
+--   * Confirmable "Abandon Zone" action
+--   * Mouseover mob tooltip for active zone objectives & drops (by NPC ID)
+-- =============================================================================
+
+local _, WF = ...
+
+local Auto = {}
+WF.Auto = Auto
+
+-- =============================================================================
+-- 1. Quest Automation (hold Shift to pause)
+-- =============================================================================
+local function ShouldAutomate()
+    if IsShiftKeyDown and IsShiftKeyDown() then return false end
+    return true
+end
+
+local function IsManualGuideMode()
+    if WF.db and WF.db.guideMode == "manual" then return true end
+    if WF.Engine and WF.Engine.IsQuestLogFull and WF.Engine.IsQuestLogFull() then return true end
+    return false
+end
+
+local function IsQuestInActiveRoute(questID)
+    if not questID then return false end
+    if WF.char and WF.char.skippedQuests and WF.char.skippedQuests[questID] then
+        return false
+    end
+
+    local pLvl = UnitLevel("player") or 1
+    local mode = (WF.db and WF.db.mode) or "normal"
+    local q = WF.Data.GetQuest(questID)
+    if q then
+        local qlvl = tonumber(q.level)
+        if qlvl and not WF.Engine.IsQuestInMode(qlvl, pLvl, mode) then
+            return false
+        end
+        if q.minLevel and q.minLevel > pLvl then
+            return false
+        end
+        local isElite = WF.Engine.IsEliteOrGroupQuest and WF.Engine.IsEliteOrGroupQuest(q)
+        if isElite and not (WF.db and WF.db.elites) then
+            return false
+        end
+        local isEscort = WF.Engine.IsEscortQuest and WF.Engine.IsEscortQuest(q)
+        if isEscort and WF.db and WF.db.escorts == false then
+            return false
+        end
+    end
+
+    local R = WF.Router
+    if R and R.steps then
+        for _, s in ipairs(R.steps) do
+            if s.questID == questID then return true end
+        end
+    end
+    if R and R.zoneEval and R.zoneEval.reachable and R.zoneEval.reachable[questID] then
+        return true
+    end
+    if R and R.activeMapID and WF.ZoneIndex.zones[R.activeMapID] then
+        local z = WF.ZoneIndex.zones[R.activeMapID]
+        if z.questById and z.questById[questID] then return true end
+        -- Also allow newly unlocked chain/zone quests when physically standing in the active guide zone
+        local curMap = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+        if curMap and curMap == R.activeMapID then
+            return true
+        end
+    end
+    return false
+end
+
+local function TryAcceptQuestSafe(expectedQuestID)
+    if not ShouldAutomate() then return end
+    if not (QuestFrame and QuestFrame:IsShown()) then return end
+    local curId = GetQuestID and GetQuestID()
+    if curId and not WF.IsSecret(curId) and expectedQuestID and curId ~= expectedQuestID then return end
+    if AcceptQuest then
+        pcall(AcceptQuest)
+    end
+end
+
+StaticPopupDialogs["RUNEPATH_HIGH_LEVEL_CONFIRM"] = {
+    text = "%s",
+    button1 = WF.L("Accept anyway", "Aceptar igual"),
+    button2 = WF.L("Decline", "No, rechazar"),
+    OnAccept = function(self, data)
+        if not (data and data.questID) then return end
+        if QuestFrame and QuestFrame:IsShown() then
+            local curId = GetQuestID and GetQuestID()
+            if (not curId) or WF.IsSecret(curId) or curId == data.questID then
+                if AcceptQuest then pcall(AcceptQuest) end
+            end
+        end
+    end,
+    OnCancel = function()
+        if QuestFrame and QuestFrame:IsShown() then
+            if DeclineQuest then pcall(DeclineQuest) end
+        end
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+local qFrame = CreateFrame("Frame")
+qFrame:RegisterEvent("GOSSIP_SHOW")
+qFrame:RegisterEvent("QUEST_GREETING")
+qFrame:RegisterEvent("QUEST_DETAIL")
+qFrame:RegisterEvent("QUEST_FINISHED")
+qFrame:RegisterEvent("QUEST_PROGRESS")
+qFrame:RegisterEvent("QUEST_COMPLETE")
+
+local function CheckSilentMissingAccept(offeredSet)
+    local cur = WF.Nav and WF.Nav.target
+    if not (cur and cur.kind == "accept" and cur.questID and cur.npcId) then return end
+    local okG, guid = pcall(UnitGUID, "npc")
+    if not okG or not guid or WF.IsSecret(guid) or type(guid) ~= "string" then return end
+    local uType, _, _, _, _, npcId = strsplit("-", guid)
+    if (uType == "Creature" or uType == "Vehicle") and tonumber(npcId) == cur.npcId then
+        if not offeredSet[cur.questID] and not WF.Engine.IsOnQuest(cur.questID) and not WF.Engine.IsCompleted(cur.questID) then
+            WF.Router.SkipQuest(cur.questID)
+        end
+    end
+end
+
+qFrame:SetScript("OnEvent", function(_, event)
+    if event == "GOSSIP_SHOW" and C_GossipInfo then
+        local avail = C_GossipInfo.GetAvailableQuests and C_GossipInfo.GetAvailableQuests() or {}
+        local offered = {}
+        for _, q in ipairs(avail) do
+            if q.questID and not WF.IsSecret(q.questID) then offered[q.questID] = true end
+        end
+        CheckSilentMissingAccept(offered)
+        if not ShouldAutomate() then return end
+
+        local active = C_GossipInfo.GetActiveQuests and C_GossipInfo.GetActiveQuests() or {}
+        for _, q in ipairs(active) do
+            if q.isComplete and q.questID and not WF.IsSecret(q.questID) and WF.Engine.IsQuestReadyToTurnIn(q.questID) then
+                C_GossipInfo.SelectActiveQuest(q.questID)
+                return
+            end
+        end
+        if not IsManualGuideMode() then
+            for _, q in ipairs(avail) do
+                if q.questID and not WF.IsSecret(q.questID) and IsQuestInActiveRoute(q.questID) then
+                    C_GossipInfo.SelectAvailableQuest(q.questID)
+                    return
+                end
+            end
+        end
+
+    elseif event == "QUEST_GREETING" then
+        local nAvail = GetNumAvailableQuests and GetNumAvailableQuests() or 0
+        local offered = {}
+        for i = 1, nAvail do
+            local qId = GetAvailableQuestInfo and select(5, GetAvailableQuestInfo(i))
+            if qId and not WF.IsSecret(qId) then offered[qId] = true end
+        end
+        CheckSilentMissingAccept(offered)
+        if not ShouldAutomate() then return end
+
+        local nAct = GetNumActiveQuests and GetNumActiveQuests() or 0
+        for i = 1, nAct do
+            local _, isComplete = GetActiveTitle(i)
+            local qId = GetActiveQuestID and GetActiveQuestID(i)
+            if isComplete and ((not qId) or WF.IsSecret(qId) or WF.Engine.IsQuestReadyToTurnIn(qId)) then
+                SelectActiveQuest(i)
+                return
+            end
+        end
+        if not IsManualGuideMode() then
+            for i = 1, nAvail do
+                local qId = GetAvailableQuestInfo and select(5, GetAvailableQuestInfo(i))
+                if qId and not WF.IsSecret(qId) and IsQuestInActiveRoute(qId) then
+                    SelectAvailableQuest(i)
+                    return
+                end
+            end
+        end
+
+    elseif event == "QUEST_FINISHED" then
+        if StaticPopup_Hide then
+            pcall(StaticPopup_Hide, "RUNEPATH_HIGH_LEVEL_CONFIRM")
+        end
+
+    elseif event == "QUEST_DETAIL" then
+        if StaticPopup_Hide then
+            pcall(StaticPopup_Hide, "RUNEPATH_HIGH_LEVEL_CONFIRM")
+        end
+        local qId = GetQuestID and GetQuestID()
+        if qId and not WF.IsSecret(qId) then
+            -- Difficulty guard for quests outside the player's selected Runepath mode (e.g. starter items / high-level quests)
+            local q = WF.Data.GetQuest(qId)
+            local qlvl = q and tonumber(q.level) or nil
+            local pLvl = UnitLevel("player") or 1
+            local mode = (WF.db and WF.db.mode) or "normal"
+            if qlvl and not WF.Engine.IsQuestInMode(qlvl, pLvl, mode) and qlvl > (pLvl + 2) then
+                local qTitle = WF.Data.GetQuestTitle(qId) or (GetTitleText and GetTitleText()) or ("Quest #" .. qId)
+                local warnMsg = string.format(
+                    WF.L("Warning: This quest is level %d (you are level %d) — outside your current filter!",
+                         "¡Aviso! Esta misión es de nivel %d (eres nivel %d) y supera tu filtro actual."),
+                    qlvl, pLvl
+                )
+                WF.Log("AUTO", string.format("BLOCK_HIGH_LVL q=%d '%s' qlvl=%d pLvl=%d mode=%s",
+                    qId, tostring(qTitle), qlvl, pLvl, tostring(mode)))
+                WF.Print("|cFFFFCC44" .. warnMsg .. "|r")
+                local popMsg = string.format(
+                    WF.L(
+                        "This quest is above your current filter!\n\n|cFFFFD040%s|r  |cFFFF6050[Lv %d]|r\nYour level: |cFFFFFFFF%d|r\n\nDo you still want to accept it?",
+                        "¡Esta misión supera tu filtro actual de Runepath!\n\n|cFFFFD040%s|r  |cFFFF6050[Nv %d]|r\nTu nivel actual: |cFFFFFFFF%d|r\n\n¿Seguro que quieres aceptarla?"
+                    ),
+                    qTitle, qlvl, pLvl
+                )
+                if StaticPopup_Show then
+                    local dlg = StaticPopup_Show("RUNEPATH_HIGH_LEVEL_CONFIRM", popMsg)
+                    if dlg then
+                        dlg.data = { questID = qId }
+                    end
+                end
+                return -- Never auto-accept an over-level quest; ask first!
+            end
+            if (not IsManualGuideMode()) and ShouldAutomate() and IsQuestInActiveRoute(qId) then
+                WF.Log("AUTO", string.format("AUTO_ACCEPT q=%d", qId))
+                -- Slight 0.08s delay + 0.24s safety retry prevents WoW 16001 from ignoring instant same-frame AcceptQuest()
+                C_Timer.After(0.08, function() TryAcceptQuestSafe(qId) end)
+                C_Timer.After(0.24, function() TryAcceptQuestSafe(qId) end)
+            end
+        end
+
+    elseif event == "QUEST_PROGRESS" then
+        if not ShouldAutomate() then return end
+        C_Timer.After(0.08, function()
+            if not ShouldAutomate() then return end
+            if QuestFrame and QuestFrame:IsShown() and IsQuestCompletable and IsQuestCompletable() and CompleteQuest then
+                pcall(CompleteQuest)
+            end
+        end)
+
+    elseif event == "QUEST_COMPLETE" then
+        local numChoices = GetNumQuestChoices and GetNumQuestChoices() or 0
+        if numChoices > 1 then
+            -- Highlight the highest vendor-value reward (+Gold) & best gear upgrade (+XX% via Armory Lens)
+            C_Timer.After(0.05, function()
+                if Auto.HighlightBestRewardValue then Auto.HighlightBestRewardValue(numChoices) end
+                if WF.ArmoryLens and WF.ArmoryLens.HighlightQuestRewards then
+                    WF.ArmoryLens.HighlightQuestRewards(numChoices)
+                end
+            end)
+        elseif ShouldAutomate() and numChoices <= 1 and GetQuestReward then
+            C_Timer.After(0.08, function()
+                if not ShouldAutomate() then return end
+                if QuestFrame and QuestFrame:IsShown() then
+                    local nc = GetNumQuestChoices and GetNumQuestChoices() or 0
+                    if nc <= 1 then pcall(GetQuestReward, nc == 1 and 1 or nil) end
+                end
+            end)
+        end
+    end
+end)
+
+-- =============================================================================
+-- 2. Blizzard Objective Tracker Guard (combat-safe)
+-- =============================================================================
+local pendingTrackerShow = false
+
+local function IsAddonLoadedSafe(name)
+    if C_AddOns and C_AddOns.IsAddOnLoaded then
+        return C_AddOns.IsAddOnLoaded(name) == true
+    elseif IsAddOnLoaded then
+        return IsAddOnLoaded(name) == true
+    end
+    return false
+end
+
+function Auto.GetBlizzTrackerConflict()
+    if IsAddonLoadedSafe("HideQuestTracker") then
+        return "HideQuestTracker",
+            WF.L("HideQuestTracker addon is enabled and hides Blizzard's tracker.",
+                 "El addon HideQuestTracker está activo y oculta el rastreador de Blizzard.")
+    end
+    if IsAddonLoadedSafe("!KalielsTracker") or IsAddonLoadedSafe("KalielsTracker") then
+        return "Kaliel's Tracker",
+            WF.L("Kaliel's Tracker is enabled and manages the quest tracker.",
+                 "Kaliel's Tracker está activo y gestiona el rastreador de misiones.")
+    end
+    if IsAddonLoadedSafe("MonkeyQuest") then
+        return "MonkeyQuest",
+            WF.L("MonkeyQuest is enabled and replaces Blizzard's quest tracker.",
+                 "MonkeyQuest está activo y sustituye al rastreador de Blizzard.")
+    end
+    if IsAddonLoadedSafe("SorhaQuestLog") then
+        return "Sorha Quest Log",
+            WF.L("Sorha Quest Log is enabled and replaces Blizzard's quest tracker.",
+                 "Sorha Quest Log está activo y sustituye al rastreador de Blizzard.")
+    end
+    if IsAddonLoadedSafe("ButterQuestTracker") then
+        return "Butter Quest Tracker",
+            WF.L("Butter Quest Tracker is enabled and manages the quest tracker.",
+                 "Butter Quest Tracker está activo y gestiona el rastreador de misiones.")
+    end
+    if IsAddonLoadedSafe("Questie") and type(_G.Questie) == "table" and type(_G.Questie.db) == "table"
+        and type(_G.Questie.db.profile) == "table" and _G.Questie.db.profile.trackerEnabled == true then
+        return "Questie",
+            WF.L("Questie's tracker is enabled and replaces Blizzard's tracker.",
+                 "El rastreador de Questie está activo y sustituye al de Blizzard.")
+    end
+    if IsAddonLoadedSafe("Polestar") and type(_G.PolestarDB) == "table" then
+        local psQolHide = type(_G.PolestarDB.settings) == "table"
+            and type(_G.PolestarDB.settings.qol) == "table"
+            and _G.PolestarDB.settings.qol.hideQuestTracker == true
+        if psQolHide or _G.PolestarDB.hideQuestTracker or _G.PolestarDB.hideBlizzTracker then
+            return "Polestar",
+                WF.L("Polestar already has 'Hide the game's quest tracker' enabled.",
+                     "Polestar ya tiene activado 'Ocultar el rastreador de misiones del juego'.")
+        end
+    end
+    return nil, nil
+end
+
+function Auto.GetBlizzTrackerConflictInfo()
+    local name, detail = Auto.GetBlizzTrackerConflict()
+    if not name then return nil, nil end
+    if type(detail) ~= "string" or detail == "" then
+        detail = string.format(
+            WF.L("%s is managing the quest tracker.", "%s está gestionando el rastreador de misiones."),
+            tostring(name)
+        )
+    end
+    return tostring(name), detail
+end
+
+local function GetTrackerFrames()
+    local list = {}
+    if _G.ObjectiveTrackerFrame then list[#list + 1] = _G.ObjectiveTrackerFrame end
+    if _G.QuestWatchFrame then list[#list + 1] = _G.QuestWatchFrame end
+    return list
+end
+
+function Auto.ApplyHideBlizzTracker(showRequested)
+    if Auto.GetBlizzTrackerConflict() then return end
+    local hide = WF.db and WF.db.hideBlizzTracker == true
+    local inCombat = InCombatLockdown and InCombatLockdown()
+
+    for _, f in ipairs(GetTrackerFrames()) do
+        if hide then
+            if not f._wfHooked then
+                f._wfHooked = true
+                hooksecurefunc(f, "Show", function(self)
+                    if WF.db and WF.db.hideBlizzTracker then
+                        if InCombatLockdown and InCombatLockdown() then
+                            self:SetAlpha(0)
+                        else
+                            pcall(self.Hide, self)
+                        end
+                    end
+                end)
+            end
+            if inCombat then
+                f:SetAlpha(0)
+            else
+                pcall(f.Hide, f)
+                f:SetAlpha(1)
+            end
+        else
+            f:SetAlpha(1)
+            if showRequested then
+                if inCombat then
+                    pendingTrackerShow = true
+                else
+                    pcall(f.Show, f)
+                end
+            end
+        end
+    end
+    if hide or not inCombat then
+        pendingTrackerShow = false
+    end
+end
+
+local trkEv = CreateFrame("Frame")
+trkEv:RegisterEvent("PLAYER_REGEN_ENABLED")
+trkEv:RegisterEvent("PLAYER_ENTERING_WORLD")
+trkEv:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_REGEN_ENABLED" then
+        if (WF.db and WF.db.hideBlizzTracker) or pendingTrackerShow then
+            Auto.ApplyHideBlizzTracker(pendingTrackerShow)
+        end
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        C_Timer.After(1.2, function() Auto.ApplyHideBlizzTracker(false) end)
+    end
+end)
+
+-- =============================================================================
+-- 3. Abandon All Active Quests in Current Zone (with confirmation popup)
+-- =============================================================================
+StaticPopupDialogs["RUNEPATH_ABANDON_ZONE"] = {
+    text = "%s",
+    button1 = ACCEPT or "Yes",
+    button2 = CANCEL or "Cancel",
+    OnAccept = function(self, data)
+        if not (data and data.questIDs) then return end
+        local count = 0
+        for _, qId in ipairs(data.questIDs) do
+            if C_QuestLog and C_QuestLog.SetSelectedQuest and C_QuestLog.SetAbandonQuest and C_QuestLog.AbandonQuest then
+                pcall(C_QuestLog.SetSelectedQuest, qId)
+                pcall(C_QuestLog.SetAbandonQuest)
+                pcall(C_QuestLog.AbandonQuest)
+                count = count + 1
+            end
+        end
+        WF.Print(string.format(
+            WF.L("Abandoned %d quests in %s.", "Abandonadas %d misiones en %s."),
+            count, tostring(data.zoneName or "")
+        ))
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+function Auto.PromptAbandonActiveZone()
+    local mapID = WF.Router and WF.Router.activeMapID
+    if not mapID then return end
+    local active = WF.Engine.GetActiveQuestsForMap(mapID)
+    if #active == 0 then
+        WF.Print(WF.L("No active quests to abandon in this zone.", "No hay misiones activas que abandonar en esta zona."))
+        return
+    end
+    local ids = {}
+    for _, aq in ipairs(active) do ids[#ids + 1] = aq.id end
+    local zName = WF.Data.GetMapName(mapID)
+    local msg = string.format(
+        WF.L("Abandon all %d active quests in |cFFE0B450%s|r?", "¿Abandonar las %d misiones activas de |cFFE0B450%s|r?"),
+        #ids, zName
+    )
+    local dlg = StaticPopup_Show("RUNEPATH_ABANDON_ZONE", msg)
+    if dlg then
+        dlg.data = { questIDs = ids, zoneName = zName }
+    end
+end
+
+-- =============================================================================
+-- 3B. Detect & Abandon ONLY Quests Outside the Current Active Guide
+-- =============================================================================
+function Auto.GetOutsideGuideQuests()
+    local out = {}
+    local R = WF.Router
+    local mapID = R and R.activeMapID
+    if not mapID then return out end
+    local z = WF.ZoneIndex and WF.ZoneIndex.zones and WF.ZoneIndex.zones[mapID]
+    local inGuide = {}
+    if z and z.questById then
+        for qId in pairs(z.questById) do inGuide[qId] = true end
+    end
+    if R.steps then
+        for _, s in ipairs(R.steps) do
+            if s.questID then inGuide[s.questID] = true end
+        end
+    end
+
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        local n = C_QuestLog.GetNumQuestLogEntries() or 0
+        for i = 1, n do
+            local info = C_QuestLog.GetInfo(i)
+            if info and not info.isHeader and not info.isHidden and info.questID and not WF.IsSecret(info.questID) then
+                local qId = info.questID
+                if not inGuide[qId] then
+                    out[#out + 1] = {
+                        id    = qId,
+                        title = (info.title and not WF.IsSecret(info.title)) and info.title or WF.Data.GetQuestTitle(qId),
+                        ready = WF.Engine.IsQuestReadyToTurnIn(qId),
+                    }
+                end
+            end
+        end
+    end
+    return out
+end
+
+function Auto.PromptAbandonOutsideGuide()
+    local outside = Auto.GetOutsideGuideQuests()
+    if #outside == 0 then
+        WF.Print(WF.L("All your active quests belong to the current guide.", "Todas tus misiones activas pertenecen a la guía actual."))
+        return
+    end
+    local ids = {}
+    local names = {}
+    for i, q in ipairs(outside) do
+        ids[#ids + 1] = q.id
+        if i <= 4 then
+            local tag = q.ready and (" |cFF44FF66(" .. WF.L("Done", "Lista") .. ")|r") or ""
+            names[#names + 1] = "• " .. tostring(q.title) .. tag
+        end
+    end
+    if #outside > 4 then
+        names[#names + 1] = string.format(WF.L("... and %d more", "... y %d más"), #outside - 4)
+    end
+    local msg = string.format(
+        WF.L("Abandon %d quests NOT in your current guide?\n\n%s\n\n|cFF90E0A8(Your current zone quests will NOT be touched)|r",
+             "¿Abandonar %d misiones que NO son de tu guía actual?\n\n%s\n\n|cFF90E0A8(Las misiones de tu zona actual NO se tocarán)|r"),
+        #ids, table.concat(names, "\n")
+    )
+    local dlg = StaticPopup_Show("RUNEPATH_ABANDON_ZONE", msg)
+    if dlg then
+        dlg.data = {
+            questIDs = ids,
+            zoneName = WF.L("off-guide quests", "misiones fuera de guía"),
+        }
+    end
+end
+
+-- =============================================================================
+-- 3C. Skip or Abandon the Current Single Step / Quest from the HUD
+-- =============================================================================
+StaticPopupDialogs["RUNEPATH_ABANDON_SINGLE"] = {
+    text = "%s",
+    button1 = ACCEPT or "Yes",
+    button2 = CANCEL or "Cancel",
+    OnAccept = function(self, data)
+        if not (data and data.questID) then return end
+        local qId = data.questID
+        if C_QuestLog and C_QuestLog.SetSelectedQuest and C_QuestLog.SetAbandonQuest and C_QuestLog.AbandonQuest then
+            pcall(C_QuestLog.SetSelectedQuest, qId)
+            pcall(C_QuestLog.SetAbandonQuest)
+            pcall(C_QuestLog.AbandonQuest)
+        end
+        if WF.Router and WF.Router.SkipQuest then
+            WF.Router.SkipQuest(qId)
+        end
+        WF.Print(string.format(
+            WF.L("Abandoned and skipped: |cFFFFFFFF%s|r", "Abandonada y omitida: |cFFFFFFFF%s|r"),
+            tostring(data.title or ("Quest #" .. qId))
+        ))
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+function Auto.SkipOrAbandonCurrentStep()
+    if WF.Nav and WF.Nav.manualTarget then
+        WF.Nav.ClearManualTarget()
+        if WF.GuideFrame then WF.GuideFrame.Refresh() end
+        WF.Print(WF.L("Cancelled manual focus; returned to automatic route.", "Foco manual cancelado; de vuelta a la ruta automática."))
+        return
+    end
+    local cur = (WF.Nav and WF.Nav.target) or (WF.Router and WF.Router.steps and WF.Router.steps[1])
+    if not (cur and cur.questID) then
+        WF.Print(WF.L("No active step to skip right now.", "No hay ningún paso activo que omitir ahora."))
+        return
+    end
+    local qId = cur.questID
+    local title = cur.title or WF.Data.GetQuestTitle(qId)
+    if WF.Engine.IsOnQuest(qId) then
+        local msg = string.format(
+            WF.L("Abandon and skip |cFFE0B450%s|r?\n\nThis will abandon the quest from your log and hide it from this guide.",
+                 "¿Abandonar y omitir |cFFE0B450%s|r?\n\nLa abandonará de tu registro de misiones y la ocultará de esta guía."),
+            tostring(title)
+        )
+        local dlg = StaticPopup_Show("RUNEPATH_ABANDON_SINGLE", msg)
+        if dlg then
+            dlg.data = { questID = qId, title = title }
+        end
+    else
+        WF.Router.SkipQuest(qId)
+        WF.Print(string.format(
+            WF.L("Skipped step: |cFFFFFFFF%s|r", "Paso omitido: |cFFFFFFFF%s|r"),
+            tostring(title)
+        ))
+    end
+end
+
+-- =============================================================================
+-- 4. Active Objective Mob Tooltip (by numeric NPC ID — works in any language!)
+-- =============================================================================
+local targetNpcs = {} -- [npcID] = { quest, line, isPreFarm, have, need, chance }
+
+local function IsTradeablePreFarmItem(itemID)
+    return WF.Data.IsTradeablePreFarmItem(itemID)
+end
+
+local function RebuildMobCache()
+    wipe(targetNpcs)
+    local R = WF.Router
+    if not (R and R.activeMapID) then return end
+
+    -- 1. Active quests in this zone (BOTH kill & loot objectives count!)
+    local active = WF.Engine.GetActiveQuestsForMap(R.activeMapID)
+    for _, aq in ipairs(active) do
+        if not aq.ready then
+            local q = WF.Data.GetQuest(aq.id)
+            local qTitle = WF.Data.GetQuestTitle(aq.id)
+            local liveObjs = WF.Data.GetLiveObjectives(aq.id)
+            if q and type(q.objectives) == "table" then
+                for idx, obj in ipairs(q.objectives) do
+                    local done = liveObjs and liveObjs[idx] and liveObjs[idx].finished
+                    if not done then
+                        local line = (liveObjs and liveObjs[idx] and liveObjs[idx].text) or qTitle
+                        local prog = type(line) == "string" and line:match("(%d+/%d+)") or nil
+                        if obj.kind == "kill" and obj.target then
+                            targetNpcs[obj.target] = {
+                                questID   = aq.id,
+                                quest     = qTitle,
+                                line      = line,
+                                isPreFarm = false,
+                                kind      = "kill",
+                                prog      = prog,
+                            }
+                        elseif obj.kind == "item" and obj.target then
+                            local it = WF.Data.GetItem(obj.target)
+                            if it and type(it.sources) == "table" then
+                                for _, src in ipairs(it.sources) do
+                                    if src.kind == "npc" and src.id then
+                                        targetNpcs[src.id] = {
+                                            questID   = aq.id,
+                                            quest     = qTitle,
+                                            line      = line,
+                                            isPreFarm = false,
+                                            kind      = "loot",
+                                            prog      = prog,
+                                        }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 2. Unaccepted reachable quests in this zone -> TRUE PRE-FARM ONLY (tradeable loot drops, NEVER kills!)
+    if R.zoneEval and R.zoneEval.reachable then
+        for qId in pairs(R.zoneEval.reachable) do
+            local q = WF.Data.GetQuest(qId)
+            if q and type(q.objectives) == "table" then
+                local qTitle = WF.Data.GetQuestTitle(qId)
+                for _, obj in ipairs(q.objectives) do
+                    if obj.kind == "item" and obj.target then
+                        local okPF, itRec = IsTradeablePreFarmItem(obj.target)
+                        if okPF and itRec and type(itRec.sources) == "table" then
+                            local need = tonumber(obj.count) or 1
+                            local have = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(obj.target, true))
+                                or (GetItemCount and GetItemCount(obj.target, true)) or 0
+                            if have < need then
+                                local itemName = (C_Item and C_Item.GetItemInfo and C_Item.GetItemInfo(obj.target))
+                                    or (GetItemInfo and GetItemInfo(obj.target))
+                                    or itRec.name or ("Item #" .. obj.target)
+                                for _, src in ipairs(itRec.sources) do
+                                    if src.kind == "npc" and src.id and not targetNpcs[src.id] then
+                                        targetNpcs[src.id] = {
+                                            quest     = qTitle,
+                                            line      = itemName,
+                                            isPreFarm = true,
+                                            kind      = "loot",
+                                            have      = have,
+                                            need      = need,
+                                            prog      = string.format("%d/%d", have, need),
+                                            chance    = tonumber(src.chance),
+                                        }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local activeQuestHints = {}
+
+local function RebuildActiveQuestHints()
+    wipe(activeQuestHints)
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo and WF.Data and WF.Data.GetQuestSummary) then
+        return
+    end
+    local num = C_QuestLog.GetNumQuestLogEntries() or 0
+    for i = 1, num do
+        local info = C_QuestLog.GetInfo(i)
+        if info and not info.isHeader and not info.isHidden and info.questID and not WF.IsSecret(info.questID) then
+            local qId = info.questID
+            if not WF.Engine.IsQuestReadyToTurnIn(qId) then
+                local summary = WF.Data.GetQuestSummary(qId)
+                if summary and #summary >= 8 then
+                    local liveObjs = WF.Data.GetLiveObjectives and WF.Data.GetLiveObjectives(qId)
+                    local line = nil
+                    if type(liveObjs) == "table" then
+                        for _, o in ipairs(liveObjs) do
+                            if o and not o.finished and o.text and o.text ~= "" then
+                                line = o.text
+                                break
+                            end
+                        end
+                    end
+                    activeQuestHints[#activeQuestHints + 1] = {
+                        questID      = qId,
+                        quest        = info.title or WF.Data.GetQuestTitle(qId) or ("Quest #" .. qId),
+                        summaryLower = summary:lower(),
+                        line         = line or summary,
+                    }
+                end
+            end
+        end
+    end
+end
+
+local function MatchQuestHintByUnitName(unit)
+    if #activeQuestHints == 0 then return nil end
+    local okA, canAtk = pcall(UnitCanAttack, "player", unit)
+    if not okA or WF.IsSecret(canAtk) or not canAtk then return nil end
+    local okN, name = pcall(UnitName, unit)
+    if not okN or type(name) ~= "string" or WF.IsSecret(name) or #name < 5 then return nil end
+    local low = name:lower()
+    local stem = low:gsub("s$", "")
+    for i = 1, #activeQuestHints do
+        local h = activeQuestHints[i]
+        if h.summaryLower:find(low, 1, true) or (#stem >= 5 and h.summaryLower:find(stem, 1, true)) then
+            return h
+        end
+    end
+    return nil
+end
+
+function Auto.GetTargetNpcInfo() return nil end -- reserved
+
+local function AppendMobTooltip(tooltip)
+    if not tooltip or tooltip ~= GameTooltip then return end
+    if not next(targetNpcs) and #activeQuestHints == 0 then return end
+    if IsInInstance and select(1, IsInInstance()) then return end -- 100% safe inside dungeons/raids!
+    local okU, _, unit = pcall(tooltip.GetUnit, tooltip)
+    if not okU or WF.IsSecret(unit) or type(unit) ~= "string" then unit = "mouseover" end
+    local okE, exists = pcall(UnitExists, unit)
+    if not okE or not exists or WF.IsSecret(exists) then return end
+    local okP, isPl = pcall(UnitIsPlayer, unit)
+    if not okP or WF.IsSecret(isPl) or isPl then return end
+    local okG, guid = pcall(UnitGUID, unit)
+    if not okG or not guid or WF.IsSecret(guid) or type(guid) ~= "string" then return end
+    local uType, _, _, _, _, npcId = strsplit("-", guid)
+    if uType ~= "Creature" and uType ~= "Vehicle" then return end
+    local info = targetNpcs[tonumber(npcId)] or MatchQuestHintByUnitName(unit)
+    if not info then return end
+
+    local p = WF.Theme.Get()
+    tooltip:AddLine(" ")
+    if info.isPreFarm then
+        tooltip:AddLine(WF.L("|cFFFFD040[Runepath — Pre-farm]|r ", "|cFFFFD040[Runepath — Pre-farmeo]|r ") .. tostring(info.quest))
+        local ch = (info.chance and info.chance > 0 and info.chance < 100) and string.format(" (%.0f%%)", info.chance) or ""
+        tooltip:AddLine(string.format(
+            WF.L("  Drops: %s (%d/%d)%s", "  Dropea: %s (%d/%d)%s"),
+            tostring(info.line), info.have or 0, info.need or 1, ch
+        ), 0.95, 0.91, 0.82)
+    else
+        tooltip:AddLine("|cFF" .. WF.Theme.RgbToHex(p.accent) .. "[Runepath]|r " .. tostring(info.quest))
+        if info.line and info.line ~= info.quest then
+            tooltip:AddLine("  • " .. tostring(info.line), 0.92, 0.92, 0.94)
+        end
+    end
+end
+
+if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, AppendMobTooltip)
+elseif GameTooltip and GameTooltip.HookScript then
+    GameTooltip:HookScript("OnTooltipSetUnit", AppendMobTooltip)
+end
+
+-- =============================================================================
+-- 5. Optional Plater Nameplate Highlight for Active Objective / Dropper Mobs
+-- =============================================================================
+local function TintPlaterPlate(unit)
+    if not (_G.Plater and Plater.SetNameplateColor) then return end
+    if not next(targetNpcs) then return end
+    if IsInInstance and select(1, IsInInstance()) then return end
+    if not unit or WF.IsSecret(unit) then return end
+    local okG, guid = pcall(UnitGUID, unit)
+    if not okG or not guid or WF.IsSecret(guid) or type(guid) ~= "string" then return end
+    local uType, _, _, _, _, npcId = strsplit("-", guid)
+    if (uType ~= "Creature" and uType ~= "Vehicle") or not targetNpcs[tonumber(npcId)] then return end
+    local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit)
+    if plate and plate.unitFrame then
+        local p = WF.Theme.Get()
+        pcall(Plater.SetNameplateColor, plate.unitFrame, { p.accent[1], p.accent[2], p.accent[3], 1 })
+    end
+end
+
+local plateEv = CreateFrame("Frame")
+plateEv:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+plateEv:RegisterEvent("PLAYER_TARGET_CHANGED")
+plateEv:SetScript("OnEvent", function(_, event, unit)
+    if event == "NAME_PLATE_UNIT_ADDED" then
+        C_Timer.After(0.05, function() TintPlaterPlate(unit) end)
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        if WF.Nav and WF.Nav.manualTarget then return end
+        if IsInInstance and select(1, IsInInstance()) then return end
+        if not next(targetNpcs) and #activeQuestHints == 0 then return end
+        local okE, exists = pcall(UnitExists, "target")
+        if not okE or not exists or WF.IsSecret(exists) then return end
+        local okP, isPl = pcall(UnitIsPlayer, "target")
+        if not okP or isPl or WF.IsSecret(isPl) then return end
+        local okG, guid = pcall(UnitGUID, "target")
+        if not okG or not guid or WF.IsSecret(guid) or type(guid) ~= "string" then return end
+        local uType, _, _, _, _, npcId = strsplit("-", guid)
+        if uType ~= "Creature" and uType ~= "Vehicle" then return end
+        local info = targetNpcs[tonumber(npcId)] or MatchQuestHintByUnitName("target")
+        if info and info.questID and not info.isPreFarm and WF.Router and WF.Router.SetLiveFocusQuest then
+            WF.Router.SetLiveFocusQuest(info.questID)
+        end
+    end
+end)
+
+-- =============================================================================
+-- 6. Suggested Auction House Buys for a Zone (tradeable quest items only)
+-- =============================================================================
+local function IsPlayerSelfFound()
+    if C_GameRules and C_GameRules.IsSelfFound and C_GameRules.IsSelfFound() then
+        return true
+    end
+    if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
+        local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, 431567) -- Self-Found Adventurer
+        if ok and aura then return true end
+    end
+    return false
+end
+
+local function IsItemSoldByVendor(itRec)
+    if not itRec then return false end
+    if itRec.vendor == true then return true end
+    if type(itRec.vendors) == "table" and next(itRec.vendors) ~= nil then return true end
+    if type(itRec.sources) == "table" then
+        for _, src in ipairs(itRec.sources) do
+            if src.kind == "vendor" then return true end
+        end
+    end
+    return false
+end
+
+function Auto.GetZoneAuctionBuys(ev)
+    if not (ev and ev.zone) then return nil end
+    if IsPlayerSelfFound() then return nil end
+    local needed = {} -- [itemID] = { id, name, need, have }
+
+    local function ScanQuest(qId)
+        local q = WF.Data.GetQuest(qId)
+        if not (q and type(q.objectives) == "table") then return end
+        for _, obj in ipairs(q.objectives) do
+            if obj.kind == "item" and obj.target and obj.target > 0 then
+                local itemID = obj.target
+                local classID = (C_Item and C_Item.GetItemInfoInstant and select(6, C_Item.GetItemInfoInstant(itemID)))
+                    or (GetItemInfoInstant and select(6, GetItemInfoInstant(itemID)))
+                local bindType = (C_Item and C_Item.GetItemInfo and select(14, C_Item.GetItemInfo(itemID)))
+                    or (GetItemInfo and select(14, GetItemInfo(itemID)))
+                -- Exclude Quest items (classID 12), BoP (1), Quest-bound (4), and NPC vendor items
+                if classID and classID ~= 12 and bindType ~= 1 and bindType ~= 4 then
+                    local itRec = WF.Data.GetItem(itemID)
+                    if not (itRec and itRec.questItem) and not IsItemSoldByVendor(itRec) then
+                        local qty = tonumber(obj.count) or 1
+                        local e = needed[itemID]
+                        if not e then
+                            local have = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID, true))
+                                or (GetItemCount and GetItemCount(itemID, true)) or 0
+                            local name = (C_Item and C_Item.GetItemInfo and C_Item.GetItemInfo(itemID))
+                                or (GetItemInfo and GetItemInfo(itemID))
+                                or (itRec and itRec.name) or ("Item #" .. itemID)
+                            e = { id = itemID, name = name, need = 0, have = have }
+                            needed[itemID] = e
+                        end
+                        e.need = e.need + qty
+                    end
+                end
+            end
+        end
+    end
+
+    if ev.reachable then
+        for qId in pairs(ev.reachable) do ScanQuest(qId) end
+    end
+    for _, entry in ipairs(ev.zone.quests) do
+        if WF.Engine.IsOnQuest(entry.id) and not WF.Engine.IsQuestReadyToTurnIn(entry.id) then
+            ScanQuest(entry.id)
+        end
+    end
+
+    local out = {}
+    for _, e in pairs(needed) do
+        if e.have < e.need then
+            e.short = e.need - e.have
+            out[#out + 1] = e
+        end
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return out
+end
+
+WF.On("ROUTE_UPDATED", RebuildMobCache)
+
+-- Smart End-of-Zone Summary helper (ready turn-ins + pre-farmed items in bags)
+function Auto.GetZoneCompletionSummary(mapID)
+    local readyQuests = {}
+    local preFarmItems = {}
+    if not mapID then return readyQuests, preFarmItems end
+
+    local active = WF.Engine.GetActiveQuestsForMap(mapID)
+    for _, aq in ipairs(active) do
+        if aq.ready then
+            readyQuests[#readyQuests + 1] = WF.Data.GetQuestTitle(aq.id)
+        end
+    end
+
+    local z = WF.ZoneIndex and WF.ZoneIndex.zones and WF.ZoneIndex.zones[mapID]
+    if z and type(z.quests) == "table" then
+        local seenItems = {}
+        for _, entry in ipairs(z.quests) do
+            if not WF.Engine.IsCompleted(entry.id) and not WF.Engine.IsOnQuest(entry.id) then
+                local q = WF.Data.GetQuest(entry.id)
+                if q and type(q.objectives) == "table" then
+                    for _, obj in ipairs(q.objectives) do
+                        if obj.kind == "item" and obj.target and not seenItems[obj.target] then
+                            local okPF, itRec = IsTradeablePreFarmItem(obj.target)
+                            if okPF then
+                                local have = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(obj.target, false))
+                                    or (GetItemCount and GetItemCount(obj.target, false)) or 0
+                                if have > 0 then
+                                    seenItems[obj.target] = true
+                                    local name = (C_Item and C_Item.GetItemInfo and C_Item.GetItemInfo(obj.target))
+                                        or (GetItemInfo and GetItemInfo(obj.target))
+                                        or (itRec and itRec.name) or ("Item #" .. obj.target)
+                                    preFarmItems[#preFarmItems + 1] = { name = name, have = have }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return readyQuests, preFarmItems
+end
+
+-- =============================================================================
+-- 7. Bag Item Tooltip Protection ("Needed for: <Quest> — Do not sell!")
+-- =============================================================================
+local neededItemsCache = {} -- [itemID] = { quest, need, have, isPreFarm }
+
+local function RebuildNeededItemsCache()
+    wipe(neededItemsCache)
+    local R = WF.Router
+    if not (R and R.activeMapID) then return end
+
+    local function AddQuestItems(qId, isPreFarm)
+        local q = WF.Data.GetQuest(qId)
+        if not (q and type(q.objectives) == "table") then return end
+        local qTitle = WF.Data.GetQuestTitle(qId)
+        for _, obj in ipairs(q.objectives) do
+            if obj.kind == "item" and obj.target and obj.target > 0 then
+                local itemID = obj.target
+                local need = tonumber(obj.count) or 1
+                local have = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID, true))
+                    or (GetItemCount and GetItemCount(itemID, true)) or 0
+                if not neededItemsCache[itemID] then
+                    neededItemsCache[itemID] = { quest = qTitle, need = need, have = have, isPreFarm = isPreFarm }
+                end
+            end
+        end
+    end
+
+    local active = WF.Engine.GetActiveQuestsForMap(R.activeMapID)
+    for _, aq in ipairs(active) do
+        if not aq.ready then AddQuestItems(aq.id, false) end
+    end
+    if R.zoneEval and R.zoneEval.reachable then
+        for qId in pairs(R.zoneEval.reachable) do
+            AddQuestItems(qId, true)
+        end
+    end
+end
+
+local function FindBagStarterQuestForItem(itemID)
+    if not (itemID and C_Container and C_Container.GetContainerItemID and C_Container.GetContainerItemQuestInfo) then
+        return nil
+    end
+    for bag = 0, 4 do
+        local n = C_Container.GetContainerNumSlots(bag) or 0
+        for slot = 1, n do
+            if C_Container.GetContainerItemID(bag, slot) == itemID then
+                local qInfo = C_Container.GetContainerItemQuestInfo(bag, slot)
+                if qInfo and qInfo.questID and not qInfo.isActive then
+                    return qInfo.questID
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function AppendItemTooltip(tooltip, data)
+    if not tooltip or tooltip ~= GameTooltip then return end
+    local itemID = data and data.id
+    if not itemID and tooltip.GetItem then
+        local ok, _, link = pcall(tooltip.GetItem, tooltip)
+        if ok and type(link) == "string" and not WF.IsSecret(link) then
+            itemID = tonumber(link:match("item:(%d+)"))
+        end
+    end
+    if not itemID or WF.IsSecret(itemID) then return end
+
+    local info = neededItemsCache[itemID]
+    local starterQId = FindBagStarterQuestForItem(itemID)
+    if not info and not starterQId then return end
+
+    tooltip:AddLine(" ")
+    if starterQId and not WF.Engine.IsCompleted(starterQId) and not WF.Engine.IsOnQuest(starterQId) then
+        local q = WF.Data.GetQuest(starterQId)
+        local qlvl = q and tonumber(q.level) or nil
+        local qTitle = WF.Data.GetQuestTitle(starterQId)
+        local pLvl = UnitLevel("player") or 1
+        local mode = (WF.db and WF.db.mode) or "normal"
+        tooltip:AddLine(string.format(
+            WF.L("|cFFFFD840[Runepath]|r Starts quest: |cFFFFFFFF%s|r%s",
+                 "|cFFFFD840[Runepath]|r Inicia misión: |cFFFFFFFF%s|r%s"),
+            qTitle, qlvl and (" (Lv " .. qlvl .. ")") or ""
+        ))
+        if qlvl and not WF.Engine.IsQuestInMode(qlvl, pLvl, mode) and qlvl > (pLvl + 2) then
+            tooltip:AddLine(WF.L("  Tip: This quest is above your current filter — you can save it for later.",
+                                 "  Consejo: Esta misión supera tu nivel actual; puedes guardarla para más adelante."), 1.0, 0.68, 0.28, true)
+        else
+            tooltip:AddLine(WF.L("  Tip: Right-click this item in your bag to accept the quest!",
+                                 "  Consejo: ¡Haz clic derecho en este objeto en tu mochila para aceptar la misión!"), 0.45, 0.94, 0.62, true)
+        end
+    end
+
+    if info then
+        if info.isPreFarm then
+            tooltip:AddLine(string.format(
+                WF.L("|cFFFFD040[Runepath]|r Needed soon for: |cFFFFFFFF%s|r (%d/%d)",
+                     "|cFFFFD040[Runepath]|r Lo necesitarás pronto para: |cFFFFFFFF%s|r (%d/%d)"),
+                info.quest, info.have, info.need
+            ))
+            tooltip:AddLine(WF.L("  Keep it in your bags — do not sell or delete it!",
+                                 "  ¡Guárdalo en tu mochila — no lo vendas ni lo tires!"), 1.0, 0.72, 0.30, true)
+        else
+            tooltip:AddLine(string.format(
+                WF.L("|cFF46DCC8[Runepath]|r Active quest: |cFFFFFFFF%s|r (%d/%d)",
+                     "|cFF46DCC8[Runepath]|r Misión activa: |cFFFFFFFF%s|r (%d/%d)"),
+                info.quest, info.have, info.need
+            ))
+            if (info.have or 0) >= (info.need or 1) then
+                tooltip:AddLine(WF.L("  You already have enough — ready to turn in!",
+                                     "  ¡Ya tienes suficientes para entregar la misión!"), 0.40, 0.95, 0.56, true)
+            else
+                local left = (info.need or 1) - (info.have or 0)
+                tooltip:AddLine(string.format(
+                    WF.L("  Keep it in your bags — you still need %d more.",
+                         "  Guárdalo en tu mochila — aún te faltan %d más."),
+                    left
+                ), 0.85, 0.90, 0.95, true)
+            end
+        end
+    end
+end
+
+if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, AppendItemTooltip)
+elseif GameTooltip and GameTooltip.HookScript then
+    GameTooltip:HookScript("OnTooltipSetItem", AppendItemTooltip)
+end
+
+WF.On("ROUTE_UPDATED", function()
+    RebuildNeededItemsCache()
+    RebuildActiveQuestHints()
+end)
+
+-- =============================================================================
+-- 8. Quest-Starter Bag Item Detector (respects active Runepath difficulty mode!)
+-- =============================================================================
+local announcedStarters = {}
+
+local function ScanStarterItems()
+    if not (C_Container and C_Container.GetContainerItemQuestInfo) then return end
+    local pLvl = UnitLevel("player") or 1
+    local mode = (WF.db and WF.db.mode) or "normal"
+
+    for bag = 0, 4 do
+        local n = C_Container.GetContainerNumSlots(bag) or 0
+        for slot = 1, n do
+            local qInfo = C_Container.GetContainerItemQuestInfo(bag, slot)
+            if qInfo and qInfo.questID and not qInfo.isActive and not announcedStarters[qInfo.questID] then
+                local qId = qInfo.questID
+                if not WF.Engine.IsCompleted(qId) and not WF.Engine.IsOnQuest(qId) then
+                    announcedStarters[qId] = true
+                    local q = WF.Data.GetQuest(qId)
+                    local qlvl = q and tonumber(q.level) or nil
+                    local qTitle = WF.Data.GetQuestTitle(qId)
+                    if not qlvl or WF.Engine.IsQuestInMode(qlvl, pLvl, mode) then
+                        WF.Print(string.format(
+                            WF.L("Quest-starter item in bags: |cFFFFD840%s|r (click it in your bags to accept!)",
+                                 "Objeto que inicia misión en tus bolsas: |cFFFFD840%s|r (¡haz clic en él para aceptarla!)"),
+                            qTitle
+                        ))
+                    else
+                        WF.Print(string.format(
+                            WF.L("Starter item |cFFFF9922%s|r (Lv %d) is outside your current filter (your Lv %d).",
+                                 "Objeto inicial |cFFFF9922%s|r (Nv %d) supera tu filtro actual (eres Nv %d)."),
+                            qTitle, qlvl, pLvl
+                        ))
+                    end
+                end
+            end
+        end
+    end
+end
+
+local starterEv = CreateFrame("Frame")
+starterEv:RegisterEvent("BAG_UPDATE_DELAYED")
+starterEv:SetScript("OnEvent", function()
+    C_Timer.After(0.4, ScanStarterItems)
+end)
+
+-- =============================================================================
+-- 9. Highlight Highest Vendor-Value Quest Reward Choice (+Gold Coin Tag)
+-- =============================================================================
+local bestGoldBadge = nil
+
+function Auto.HighlightBestRewardValue(numChoices)
+    if bestGoldBadge then bestGoldBadge:Hide() end
+    if not numChoices or numChoices <= 1 then return end
+
+    local bestIdx, bestPrice = nil, 0
+    for i = 1, numChoices do
+        local link = GetQuestItemLink and GetQuestItemLink("choice", i)
+        if link then
+            local price = (C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(link)))
+                or (GetItemInfo and select(11, GetItemInfo(link))) or 0
+            local _, _, count = GetQuestItemInfo("choice", i)
+            local total = (price or 0) * (count or 1)
+            if total > bestPrice then
+                bestPrice = total
+                bestIdx = i
+            end
+        end
+    end
+
+    if not bestIdx or bestPrice <= 0 then return end
+    local btn = _G["QuestInfoRewardsFrameQuestInfoItem" .. bestIdx] or _G["QuestInfoItem" .. bestIdx]
+    if not btn then return end
+
+    if not bestGoldBadge then
+        bestGoldBadge = CreateFrame("Frame", nil, btn, "BackdropTemplate")
+        bestGoldBadge:SetSize(44, 15)
+        bestGoldBadge:SetFrameLevel(btn:GetFrameLevel() + 10)
+        WF.Theme.StyleBox(bestGoldBadge, { 0.12, 0.09, 0.02, 0.94 }, { 1.0, 0.82, 0.24, 0.95 }, 0.96)
+        local lbl = bestGoldBadge:CreateFontString(nil, "OVERLAY")
+        WF.Theme.SetFont(lbl, 9, "OUTLINE")
+        lbl:SetPoint("CENTER", 0, 0)
+        lbl:SetTextColor(1.0, 0.86, 0.30)
+        lbl:SetText(WF.L("+Gold", "+Oro"))
+        bestGoldBadge.lbl = lbl
+    end
+
+    bestGoldBadge:SetParent(btn)
+    bestGoldBadge:ClearAllPoints()
+    bestGoldBadge:SetPoint("TOPRIGHT", btn, "TOPRIGHT", -2, -2)
+    bestGoldBadge:Show()
+end
+
+-- =============================================================================
+-- 7. Proactive Addon Overlap & Conflict Notice (center-screen popup)
+--    Zero Lua errors: Runepath isolates all frames/hooks, and politely warns
+--    the player once if another active addon overlaps a Runepath feature.
+-- =============================================================================
+StaticPopupDialogs["RUNEPATH_CONFLICT_NOTICE"] = {
+    text = "%s",
+    button1 = ACCEPT or "OK",
+    button2 = WF.L("Ignore forever", "No avisar más"),
+    OnCancel = function()
+        if WF.db then WF.db.ignoreConflictWarnings = true end
+        WF.Print(WF.L("Overlap notices silenced permanently.", "Avisos de compatibilidad silenciados."))
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+local conflictChecked = false
+function Auto.CheckAddonOverlaps()
+    if conflictChecked then return end
+    conflictChecked = true
+    if not WF.db or WF.db.ignoreConflictWarnings then return end
+
+    local lines = {}
+    if WF.db.atlasLens and IsAddonLoadedSafe("Questie") then
+        lines[#lines + 1] = "• |cFFFFD040Questie|r — " .. WF.L(
+            "overlaps with Atlas Lens (World Map quest pins)",
+            "se solapa con Atlas Lens (iconos de misiones en el mapa)"
+        )
+    end
+    if WF.db.armoryLens and IsAddonLoadedSafe("Pawn") then
+        lines[#lines + 1] = "• |cFFFFD040Pawn|r — " .. WF.L(
+            "overlaps with Armory Lens (gear upgrade arrows)",
+            "se solapa con Armory Lens (flechas de mejora de equipo)"
+        )
+    end
+    if IsAddonLoadedSafe("Polestar") then
+        lines[#lines + 1] = "• |cFFFFD040Polestar|r — " .. WF.L(
+            "overlaps with Guide, Auto-Quest, or Armory Lens",
+            "se solapa con la Guía, Auto-Misiones o Armory Lens"
+        )
+    end
+    if IsAddonLoadedSafe("AutoTurnIn") or IsAddonLoadedSafe("Leatrix_Plus") then
+        local nm = IsAddonLoadedSafe("AutoTurnIn") and "AutoTurnIn" or "Leatrix Plus"
+        lines[#lines + 1] = "• |cFFFFD040" .. nm .. "|r — " .. WF.L(
+            "may overlap with Auto Accept/Turn-In",
+            "puede solaparse con Auto-Aceptar/Entregar"
+        )
+    end
+
+    if #lines == 0 then return end
+
+    local msg = string.format(
+        WF.L(
+            "|cFFE0B450Runepath — Compatibility Notice|r\n\nAnother active addon overlaps with Runepath:\n\n%s\n\nRunepath prevents Lua errors automatically, but you may see duplicate icons unless you disable one of them in /rp.",
+            "|cFFE0B450Runepath — Aviso de compatibilidad|r\n\nHay otro addon activo con funciones similares:\n\n%s\n\nRunepath evita errores de Lua automáticamente, pero podrías ver iconos duplicados si no desactivas una opción en /rp."
+        ),
+        table.concat(lines, "\n")
+    )
+    if StaticPopup_Show then
+        StaticPopup_Show("RUNEPATH_CONFLICT_NOTICE", msg)
+    end
+end
+
+WF.On("WORLD_ENTER", function()
+    C_Timer.After(2.8, function()
+        -- Wait until WelcomeFrame is closed if it is open on first run
+        if _G.RunepathWelcomeFrame and _G.RunepathWelcomeFrame:IsShown() then
+            _G.RunepathWelcomeFrame:HookScript("OnHide", function()
+                C_Timer.After(0.4, Auto.CheckAddonOverlaps)
+            end)
+        else
+            Auto.CheckAddonOverlaps()
+        end
+    end)
+end)
+
+-- =============================================================================
+-- 8. Party Sync — Auto-Share, Automatic Objective Announcements & 1-Click Share
+-- =============================================================================
+local function GetGroupChatChannel()
+    if IsInRaid and IsInRaid() then return "RAID" end
+    if IsInGroup and IsInGroup() then return "PARTY" end
+    return nil
+end
+
+local pendingPartyMsgs = {}
+
+local function SendPartySafe(msg, partyOnly)
+    if not msg or msg == "" then return false end
+    local chan = GetGroupChatChannel()
+    if not chan then return false end
+    if partyOnly and chan ~= "PARTY" then return false end
+    if #msg > 240 then msg = msg:sub(1, 237) .. "..." end
+    -- Never call SendChatMessage during combat lockdown (avoids "Interface action failed because of an AddOn")
+    if InCombatLockdown and InCombatLockdown() then
+        if #pendingPartyMsgs < 4 then
+            pendingPartyMsgs[#pendingPartyMsgs + 1] = { msg = msg, partyOnly = partyOnly }
+        end
+        return true
+    end
+    if SendChatMessage then
+        WF.Log("PARTY", string.format("[%s] %s", chan, msg))
+        pcall(SendChatMessage, msg, chan)
+        return true
+    end
+    return false
+end
+
+function Auto.AnnounceStepToParty(step)
+    if not step or step.kind == "done" then return end
+    if not GetGroupChatChannel() then
+        WF.Print(WF.L("Join a party first to share quest progress.", "Únete a un grupo primero para compartir tu progreso."))
+        return
+    end
+
+    local title = tostring(step.title or "Quest")
+    local lvlTag = step.level and (" [" .. step.level .. "]") or ""
+    local msg
+
+    if step.kind == "turnin" or (step.questID and WF.Engine.IsQuestReadyToTurnIn(step.questID)) then
+        msg = string.format("[Runepath] %s%s — %s", title, lvlTag, WF.L("Ready to turn in!", "¡Lista para entregar!"))
+    elseif step.kind == "accept" then
+        local npc = step.npcName and (" (" .. step.npcName .. ")") or ""
+        msg = string.format("[Runepath] %s %s%s%s", WF.L("Heading to accept:", "Yendo a aceptar:"), title, lvlTag, npc)
+    else
+        local live = step.questID and WF.Data.GetLiveObjectives(step.questID)
+        local parts = {}
+        if type(live) == "table" then
+            for _, o in ipairs(live) do
+                if o.text and o.text ~= "" and not o.finished then
+                    parts[#parts + 1] = o.text
+                    if #parts >= 3 then break end
+                end
+            end
+        end
+        if #parts > 0 then
+            msg = string.format("[Runepath] %s%s — %s", title, lvlTag, table.concat(parts, " | "))
+        else
+            msg = string.format("[Runepath] %s %s%s", WF.L("Working on:", "Haciendo:"), title, lvlTag)
+        end
+    end
+
+    SendPartySafe(msg, false)
+end
+
+-- Snapshot + automatic party announcements when an objective or quest finishes
+local partyBaselineReady = false
+local prevQuestState = {} -- [questID] = { ready = bool, objs = { [idx] = bool } }
+local lastAnnounceAt = {} -- [questID] = GetTime()
+
+local function SnapshotPartyQuests(announceChanges)
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then return end
+    local num = C_QuestLog.GetNumQuestLogEntries() or 0
+    local activeNow = {}
+    local canAnnounce = announceChanges and partyBaselineReady
+        and (IsInGroup and IsInGroup()) and not (IsInRaid and IsInRaid())
+    local now = GetTime and GetTime() or 0
+
+    for i = 1, num do
+        local info = C_QuestLog.GetInfo(i)
+        if info and not info.isHeader and not info.isHidden and info.questID and not WF.IsSecret(info.questID) then
+            local qId = info.questID
+            activeNow[qId] = true
+            local ready = WF.Engine.IsQuestReadyToTurnIn(qId) and true or false
+            local liveObjs = WF.Data.GetLiveObjectives(qId) or {}
+            local curObjs = {}
+            for idx, o in ipairs(liveObjs) do
+                curObjs[idx] = (o.finished == true)
+            end
+
+            local prev = prevQuestState[qId]
+            if canAnnounce and prev then
+                local title = info.title or WF.Data.GetQuestTitle(qId) or ("Quest #" .. qId)
+                local lastT = lastAnnounceAt[qId] or 0
+                if ready and not prev.ready and (now - lastT) >= 1.0 then
+                    lastAnnounceAt[qId] = now
+                    SendPartySafe(string.format("[Runepath] %s: %s!", WF.L("Quest Ready", "Misión Lista"), title), true)
+                elseif not ready then
+                    for idx, o in ipairs(liveObjs) do
+                        if curObjs[idx] and not prev.objs[idx] and o.text and o.text ~= "" and (now - lastT) >= 1.0 then
+                            lastAnnounceAt[qId] = now
+                            SendPartySafe(string.format("[Runepath] %s: %s (%s)", title, o.text, WF.L("Done", "Lista")), true)
+                            break
+                        end
+                    end
+                end
+            end
+
+            prevQuestState[qId] = { ready = ready, objs = curObjs }
+        end
+    end
+
+    for qId in pairs(prevQuestState) do
+        if not activeNow[qId] then prevQuestState[qId] = nil end
+    end
+end
+
+local partyFrame = CreateFrame("Frame")
+partyFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+partyFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+partyFrame:RegisterEvent("QUEST_ACCEPTED")
+partyFrame:RegisterEvent("QUEST_LOG_UPDATE")
+local partyPending = false
+partyFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
+    if event == "PLAYER_REGEN_ENABLED" then
+        if #pendingPartyMsgs > 0 then
+            local queue = pendingPartyMsgs
+            pendingPartyMsgs = {}
+            C_Timer.After(0.25, function()
+                if InCombatLockdown and InCombatLockdown() then return end
+                for _, item in ipairs(queue) do
+                    SendPartySafe(item.msg, item.partyOnly)
+                end
+            end)
+        end
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        if not partyBaselineReady then
+            C_Timer.After(1.5, function()
+                SnapshotPartyQuests(false)
+                partyBaselineReady = true
+            end)
+        end
+    elseif event == "QUEST_ACCEPTED" then
+        local qId = (type(arg2) == "number" and arg2) or (type(arg1) == "number" and arg1) or nil
+        if qId and not WF.IsSecret(qId)
+            and (IsInGroup and IsInGroup()) and not (IsInRaid and IsInRaid()) then
+            C_Timer.After(0.45, function()
+                if (InCombatLockdown and InCombatLockdown()) or not (IsInGroup and IsInGroup()) or (IsInRaid and IsInRaid()) then return end
+                local pushable = false
+                if C_QuestLog and C_QuestLog.IsPushableQuest then
+                    local okP, res = pcall(C_QuestLog.IsPushableQuest, qId)
+                    pushable = okP and (res == true)
+                end
+                if pushable and QuestLogPushQuest then
+                    if C_QuestLog and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.SetSelectedQuest then
+                        pcall(C_QuestLog.SetSelectedQuest, qId)
+                    end
+                    local okPush = pcall(QuestLogPushQuest)
+                    if okPush then
+                        WF.Print(string.format(
+                            WF.L("Shared with party: |cFFFFFFFF%s|r", "Compartida con el grupo: |cFFFFFFFF%s|r"),
+                            WF.Data.GetQuestTitle(qId) or ("Quest #" .. qId)
+                        ))
+                    end
+                end
+            end)
+        end
+        C_Timer.After(0.4, function() SnapshotPartyQuests(false) end)
+    elseif event == "QUEST_LOG_UPDATE" then
+        if partyBaselineReady and not partyPending then
+            partyPending = true
+            C_Timer.After(0.35, function()
+                partyPending = false
+                SnapshotPartyQuests(true)
+            end)
+        end
+    end
+end)
+
+-- =============================================================================
+-- Missing Starter Quest-Item & Full-Bag Helper
+-- Alerts the player if bags are full on quest accept, or when clicking a quest
+-- world object fails with "Requires <Item>" so they know exactly which NPC to
+-- revisit or to abandon & re-accept with free bag space.
+-- =============================================================================
+local function CountFreeBagSlots()
+    if not (C_Container and C_Container.GetContainerNumFreeSlots) then return 1 end
+    local total = 0
+    for bag = 0, 4 do
+        local free, bagType = C_Container.GetContainerNumFreeSlots(bag)
+        if free and (bagType == nil or bagType == 0) then
+            total = total + free
+        end
+    end
+    return total
+end
+
+local reqItemPatterns = {}
+do
+    local function AddFmt(fmt)
+        if type(fmt) ~= "string" or fmt == "" then return end
+        local esc = fmt:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+        local pat = "^" .. esc:gsub("%%%%s", "(.+)") .. "%.?$"
+        reqItemPatterns[#reqItemPatterns + 1] = pat
+    end
+    AddFmt(_G.LOCKED_WITH_ITEM)
+    AddFmt(_G.ERR_USE_LOCKED_WITH_ITEM_S)
+    AddFmt("Requires %s")
+    AddFmt("Requiere %s")
+    AddFmt("Necesita %s")
+    AddFmt("Necesitas %s")
+    AddFmt("Benötigt %s")
+    AddFmt("Requiert %s")
+    AddFmt("Requer %s")
+end
+
+local function ExtractRequiredItemName(msg)
+    if type(msg) ~= "string" or msg == "" or WF.IsSecret(msg) then return nil end
+    for i = 1, #reqItemPatterns do
+        local m = msg:match(reqItemPatterns[i])
+        if m and m ~= "" then
+            -- Trim trailing period or whitespace
+            return (m:gsub("[%.%s]+$", ""))
+        end
+    end
+    return nil
+end
+
+Auto.missingItemAlert = nil
+
+function Auto.GuideToQuestGiver(questID)
+    local t = WF.Nav and WF.Nav.target
+    local qId = questID or (t and t.questID)
+    if not (qId and WF.Data and WF.Nav) then
+        WF.Print(WF.L("No active quest to locate its NPC.", "No hay ninguna misión activa para localizar a su NPC."))
+        return false
+    end
+    local q = WF.Data.GetQuest and WF.Data.GetQuest(qId)
+    local prefMap = (t and t.mapID) or (WF.Router and WF.Router.activeMapID)
+    local pt = q and q.start and WF.Data.ResolveEntityPoint and WF.Data.ResolveEntityPoint(q.start, prefMap)
+    if not (pt and pt.mapID and pt.x and pt.y) then
+        WF.Print(WF.L("Quest giver location not found in database.", "No se encontró la ubicación del NPC en la base de datos."))
+        return false
+    end
+    local npcName = pt.name or "NPC"
+    Auto.missingItemAlert = nil
+    WF.Nav.SetManualTarget({
+        kind    = "service",
+        title   = npcName,
+        detail  = WF.L("Talk to ", "Hablar con ") .. npcName,
+        npcName = npcName,
+        mapID   = pt.mapID,
+        x       = pt.x,
+        y       = pt.y,
+    })
+    if WF.GuideFrame then WF.GuideFrame.Refresh() end
+    WF.Print(WF.L("Guiding to: |cFFFFFFFF", "Llevándote a: |cFFFFFFFF") .. tostring(npcName) .. "|r")
+    return true
+end
+
+local lastMissingAlertAt = 0
+local missingItemFrame = CreateFrame("Frame")
+missingItemFrame:RegisterEvent("QUEST_ACCEPTED")
+missingItemFrame:RegisterEvent("UI_ERROR_MESSAGE")
+missingItemFrame:RegisterEvent("BAG_UPDATE_DELAYED")
+missingItemFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
+    if event == "BAG_UPDATE_DELAYED" then
+        if Auto.missingItemAlert and Auto.missingItemAlert.questID and not WF.Engine.IsOnQuest(Auto.missingItemAlert.questID) then
+            Auto.missingItemAlert = nil
+            if WF.GuideFrame then WF.GuideFrame.Refresh() end
+        end
+    elseif event == "QUEST_ACCEPTED" then
+        if CountFreeBagSlots() == 0 then
+            WF.Print("|cFFFFC845" .. WF.L(
+                "Your bags are full! If this quest gives a starter item, you may not have received it.",
+                "¡Tus bolsas están llenas! Si esta misión entrega un objeto inicial, puede que no lo hayas recibido."
+            ) .. "|r")
+        end
+    elseif event == "UI_ERROR_MESSAGE" then
+        local msg = (type(arg2) == "string" and arg2) or (type(arg1) == "string" and arg1) or nil
+        local itemName = ExtractRequiredItemName(msg)
+        if not itemName or itemName == "" then return end
+        local now = GetTime and GetTime() or 0
+        if (now - lastMissingAlertAt) < 8 then return end
+        lastMissingAlertAt = now
+
+        local t = WF.Nav and WF.Nav.target
+        local giverPt, giverName, questTitle, questHint = nil, nil, nil, nil
+        if t and t.questID and WF.Data then
+            questTitle = t.title or WF.Data.GetQuestTitle(t.questID)
+            if WF.Data.GetQuestSummary then
+                questHint = WF.Data.GetQuestSummary(t.questID)
+            end
+            local q = WF.Data.GetQuest and WF.Data.GetQuest(t.questID)
+            if q and q.start and WF.Data.ResolveEntityPoint then
+                giverPt = WF.Data.ResolveEntityPoint(q.start, t.mapID)
+                if giverPt and giverPt.name then giverName = giverPt.name end
+            end
+        end
+
+        if giverName and questTitle then
+            WF.Print(string.format(
+                WF.L(
+                    "Missing required item \"|cFFFFD100%s|r\". Talk to |cFFFFFFFF%s|r (or abandon & re-accept \"|cFFFFFFFF%s|r\" with free bag space).",
+                    "Te falta el objeto \"|cFFFFD100%s|r\". Habla con |cFFFFFFFF%s|r (o abandona y vuelve a aceptar \"|cFFFFFFFF%s|r\" con espacio libre en las bolsas)."
+                ),
+                itemName, giverName, questTitle
+            ))
+            if questHint then
+                WF.Print("|cFFB8C4D4" .. questHint .. "|r")
+            end
+            if giverPt and giverPt.mapID and giverPt.x and giverPt.y then
+                Auto.missingItemAlert = {
+                    itemName   = itemName,
+                    questID    = t.questID,
+                    questTitle = questTitle,
+                    npcName    = giverName,
+                    hint       = questHint,
+                    mapID      = giverPt.mapID,
+                    x          = giverPt.x,
+                    y          = giverPt.y,
+                }
+                if WF.GuideFrame then WF.GuideFrame.Refresh() end
+            end
+        else
+            WF.Print(string.format(
+                WF.L(
+                    "Missing required item \"|cFFFFD100%s|r\". Check your bags or abandon & re-accept this quest with free bag space.",
+                    "Te falta el objeto \"|cFFFFD100%s|r\". Revisa tus bolsas o abandona y vuelve a aceptar esta misión con espacio libre."
+                ),
+                itemName
+            ))
+            if questHint then
+                WF.Print("|cFFB8C4D4" .. questHint .. "|r")
+            end
+        end
+    end
+end)
