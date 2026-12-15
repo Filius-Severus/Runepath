@@ -71,15 +71,70 @@ local function ShouldUseDelta()
     return ver == "" or ver < (d.version or "2026.12.1")
 end
 
+-- Optional live QuestieDB bridge (strictly fill-gaps-only; NEVER overwrites LibForeverData/forever-db)
+local qdbChecked = false
+local qdbRef = nil
+local function GetQuestieDB()
+    if qdbChecked then return qdbRef end
+    qdbChecked = true
+    if type(_G.GetLibQuestieDB) == "function" then
+        local ok, lib = pcall(_G.GetLibQuestieDB, 7, "Runepath")
+        if ok and type(lib) == "table" and lib.Item and lib.Npc then
+            qdbRef = lib
+            return qdbRef
+        end
+    end
+    if type(_G.ItemDB) == "table" and type(_G.ItemDB.Get) == "function" then
+        qdbRef = { Item = _G.ItemDB, Npc = _G.NpcDB, Object = _G.ObjectDB, Quest = _G.QuestDB }
+    end
+    return qdbRef
+end
+
+-- Classic Azeroth AreaTable zoneID -> WoW uiMapID (used only to translate optional QuestieDB spawns)
+local AREA_TO_UIMAP = {
+    [1] = 1426, [3] = 1418, [4] = 1419, [8] = 1435, [10] = 1431, [11] = 1437,
+    [12] = 1429, [14] = 1411, [15] = 1445, [16] = 1447, [17] = 1413, [28] = 1422,
+    [33] = 1434, [36] = 1416, [38] = 1432, [40] = 1436, [41] = 1430, [44] = 1433,
+    [45] = 1417, [46] = 1428, [47] = 1425, [51] = 1427, [85] = 1420, [130] = 1421,
+    [139] = 1423, [141] = 1438, [148] = 1439, [215] = 1412, [267] = 1424, [331] = 1440,
+    [357] = 1444, [361] = 1448, [400] = 1441, [405] = 1443, [406] = 1442, [440] = 1446,
+    [490] = 1449, [493] = 1450, [618] = 1452, [1377] = 1451, [1497] = 1458,
+    [1519] = 1453, [1537] = 1455, [1637] = 1454, [1638] = 1456, [1657] = 1457,
+}
+
+local function ConvertQuestieSpawns(qSpawns)
+    if type(qSpawns) ~= "table" then return nil end
+    local out
+    for areaID, pts in pairs(qSpawns) do
+        local mapID = AREA_TO_UIMAP[areaID]
+        if mapID and type(pts) == "table" and #pts > 0 then
+            local flat = {}
+            for i = 1, #pts do
+                local p = pts[i]
+                if type(p) == "table" and type(p[1]) == "number" and type(p[2]) == "number" then
+                    flat[#flat + 1] = p[1]
+                    flat[#flat + 1] = p[2]
+                end
+            end
+            if #flat >= 2 then
+                out = out or {}
+                out[mapID] = flat
+            end
+        end
+    end
+    return out
+end
+
 function DB.GetProviderName()
+    local qSuffix = GetQuestieDB() and " + QuestieDB" or ""
     if DB.IsAvailable() then
         local base = "LibForeverData " .. tostring(_G.LibForeverData.version or "")
         if ShouldUseDelta() then
-            return base .. " + forever-db " .. tostring(WF.ForeverDBDelta.version or "")
+            return base .. " + forever-db " .. tostring(WF.ForeverDBDelta.version or "") .. qSuffix
         end
-        return base
+        return base .. qSuffix
     end
-    return "WoW Live API"
+    return "WoW Live API" .. qSuffix
 end
 
 function DB.GetMapName(mapID)
@@ -228,6 +283,51 @@ function DB.GetQuest(questID)
             return q
         end
     end
+    -- Optional fill-gaps-only fallback: QuestieDB (only when quest does not exist in LibForeverData/forever-db)
+    local qdb = GetQuestieDB()
+    if qdb and qdb.Quest and type(qdb.Quest.Exists) == "function" then
+        local okEx, exists = pcall(qdb.Quest.Exists, questID)
+        if okEx and exists then
+            local okN, qName = pcall(qdb.Quest.Get, questID, "name")
+            if okN and type(qName) == "string" and qName ~= "" then
+                local _, qLvl = pcall(qdb.Quest.Get, questID, "questLevel")
+                local _, rLvl = pcall(qdb.Quest.Get, questID, "requiredLevel")
+                local _, rRace = pcall(qdb.Quest.Get, questID, "requiredRaces")
+                local _, rCls = pcall(qdb.Quest.Get, questID, "requiredClasses")
+                local _, stBy = pcall(qdb.Quest.Get, questID, "startedBy")
+                local _, fnBy = pcall(qdb.Quest.Get, questID, "finishedBy")
+                local _, objsRaw = pcall(qdb.Quest.Get, questID, "objectives")
+                local _, preG = pcall(qdb.Quest.Get, questID, "preQuestGroup")
+                local _, preS = pcall(qdb.Quest.Get, questID, "preQuestSingle")
+                local objs = {}
+                if type(objsRaw) == "table" then
+                    if type(objsRaw[1]) == "table" then
+                        for _, o in ipairs(objsRaw[1]) do if type(o) == "table" and o[1] then objs[#objs + 1] = { kind = "kill", target = o[1], count = 1 } end end
+                    end
+                    if type(objsRaw[2]) == "table" then
+                        for _, o in ipairs(objsRaw[2]) do if type(o) == "table" and o[1] then objs[#objs + 1] = { kind = "object", target = o[1], count = 1 } end end
+                    end
+                    if type(objsRaw[3]) == "table" then
+                        for _, o in ipairs(objsRaw[3]) do if type(o) == "table" and o[1] then objs[#objs + 1] = { kind = "item", target = o[1], count = 1 } end end
+                    end
+                end
+                local q = {
+                    id = questID, name = qName, title = qName,
+                    level = tonumber(qLvl) or 0, questLevel = tonumber(qLvl) or 0,
+                    minLevel = tonumber(rLvl) or 0, requiredLevel = tonumber(rLvl) or 0,
+                    races = tonumber(rRace) or 0, requiredRaces = tonumber(rRace) or 0,
+                    classes = tonumber(rCls) or 0, requiredClasses = tonumber(rCls) or 0,
+                    startedBy = type(stBy) == "table" and stBy or {},
+                    finishedBy = type(fnBy) == "table" and fnBy or {},
+                    objectives = objs,
+                    preQuestGroup = type(preG) == "table" and preG or nil,
+                    preQuestSingle = type(preS) == "table" and preS or nil,
+                }
+                questCache[questID] = q
+                return q
+            end
+        end
+    end
     questCache[questID] = false
     return nil
 end
@@ -346,8 +446,41 @@ function DB.GetNPC(npcID)
         end
     end
     if r then
+        -- Optional fill-gaps-only fallback: QuestieDB spawns only when NPC has no spawns yet
+        if not (type(r.spawns) == "table" and next(r.spawns) ~= nil) then
+            local qdb = GetQuestieDB()
+            if qdb and qdb.Npc and type(qdb.Npc.Get) == "function" then
+                local okSp, qSp = pcall(qdb.Npc.Get, npcID, "spawns")
+                if okSp and type(qSp) == "table" then
+                    local conv = ConvertQuestieSpawns(qSp)
+                    if conv then r.spawns = conv end
+                end
+            end
+        end
         npcCache[npcID] = r
         return r
+    end
+    -- Optional fill-gaps-only fallback: NPC missing completely from LibForeverData/forever-db
+    local qdb = GetQuestieDB()
+    if qdb and qdb.Npc and type(qdb.Npc.Exists) == "function" then
+        local okEx, exists = pcall(qdb.Npc.Exists, npcID)
+        if okEx and exists then
+            local okN, nName = pcall(qdb.Npc.Get, npcID, "name")
+            if okN and type(nName) == "string" and nName ~= "" then
+                local _, subN = pcall(qdb.Npc.Get, npcID, "subName")
+                local _, minL = pcall(qdb.Npc.Get, npcID, "minLevel")
+                local _, maxL = pcall(qdb.Npc.Get, npcID, "maxLevel")
+                local _, rk = pcall(qdb.Npc.Get, npcID, "rank")
+                local _, qSp = pcall(qdb.Npc.Get, npcID, "spawns")
+                local qr = {
+                    id = npcID, name = nName, subName = type(subN) == "string" and subN or "",
+                    minLevel = tonumber(minL) or 0, maxLevel = tonumber(maxL) or 0,
+                    rank = tonumber(rk) or 0, spawns = ConvertQuestieSpawns(qSp),
+                }
+                npcCache[npcID] = qr
+                return qr
+            end
+        end
     end
     npcCache[npcID] = false
     return nil
@@ -371,11 +504,50 @@ function DB.GetObject(objID)
         end
     end
     if r then
+        if not (type(r.spawns) == "table" and next(r.spawns) ~= nil) then
+            local qdb = GetQuestieDB()
+            if qdb and qdb.Object and type(qdb.Object.Get) == "function" then
+                local okSp, qSp = pcall(qdb.Object.Get, objID, "spawns")
+                if okSp and type(qSp) == "table" then
+                    local conv = ConvertQuestieSpawns(qSp)
+                    if conv then r.spawns = conv end
+                end
+            end
+        end
         objectCache[objID] = r
         return r
     end
+    local qdb = GetQuestieDB()
+    if qdb and qdb.Object and type(qdb.Object.Exists) == "function" then
+        local okEx, exists = pcall(qdb.Object.Exists, objID)
+        if okEx and exists then
+            local okN, oName = pcall(qdb.Object.Get, objID, "name")
+            if okN and type(oName) == "string" and oName ~= "" then
+                local _, qSp = pcall(qdb.Object.Get, objID, "spawns")
+                local qr = { id = objID, name = oName, type = 0, spawns = ConvertQuestieSpawns(qSp) }
+                objectCache[objID] = qr
+                return qr
+            end
+        end
+    end
     objectCache[objID] = false
     return nil
+end
+
+local function AppendSourcesFromLists(r, npcDrops, objectDrops)
+    if type(r.sources) ~= "table" then r.sources = {} end
+    if type(npcDrops) == "table" and #npcDrops > 0 then
+        r.npcDrops = r.npcDrops or npcDrops
+        for i = 1, #npcDrops do
+            r.sources[#r.sources + 1] = { kind = "npc", id = npcDrops[i] }
+        end
+    end
+    if type(objectDrops) == "table" and #objectDrops > 0 then
+        r.objectDrops = r.objectDrops or objectDrops
+        for i = 1, #objectDrops do
+            r.sources[#r.sources + 1] = { kind = "object", id = objectDrops[i] }
+        end
+    end
 end
 
 function DB.GetItem(itemID)
@@ -388,6 +560,42 @@ function DB.GetItem(itemID)
     end
     if not r and ShouldUseDelta() and WF.ForeverDBDelta.items and WF.ForeverDBDelta.items[itemID] then
         r = WF.ForeverDBDelta.items[itemID]
+    end
+    -- Priority 2: MIT-licensed Classic quest vendor & extra drop fallback (shagu/pfQuest)
+    local mit = WF.QuestVendorsMIT and WF.QuestVendorsMIT[itemID]
+    if r and mit then
+        if (type(r.vendors) ~= "table" or #r.vendors == 0) and type(mit.vendors) == "table" then
+            r.vendors = mit.vendors
+        end
+        if type(r.sources) ~= "table" or #r.sources == 0 then
+            AppendSourcesFromLists(r, mit.npcDrops, mit.objectDrops)
+        end
+    end
+    -- Priority 3: Optional live QuestieDB bridge (strictly fill-gaps-only)
+    local qdb = GetQuestieDB()
+    if qdb and qdb.Item and type(qdb.Item.Get) == "function" then
+        if not r and type(qdb.Item.Exists) == "function" then
+            local okEx, exists = pcall(qdb.Item.Exists, itemID)
+            if okEx and exists then
+                local okN, iName = pcall(qdb.Item.Get, itemID, "name")
+                if okN and type(iName) == "string" and iName ~= "" then
+                    r = { id = itemID, name = iName, sources = {} }
+                end
+            end
+        end
+        if r then
+            if type(r.vendors) ~= "table" or #r.vendors == 0 then
+                local okV, qV = pcall(qdb.Item.Get, itemID, "vendors")
+                if okV and type(qV) == "table" and #qV > 0 then
+                    r.vendors = qV
+                end
+            end
+            if type(r.sources) ~= "table" or #r.sources == 0 then
+                local okND, qND = pcall(qdb.Item.Get, itemID, "npcDrops")
+                local okOD, qOD = pcall(qdb.Item.Get, itemID, "objectDrops")
+                AppendSourcesFromLists(r, okND and qND or nil, okOD and qOD or nil)
+            end
+        end
     end
     if r then
         itemCache[itemID] = r

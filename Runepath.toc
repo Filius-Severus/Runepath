@@ -15,13 +15,14 @@
 ## Version: 1.0.0-beta
 ## X-License: GPL-3.0-or-later
 ## Dependencies: LibForeverData
-## OptionalDeps: Runepath_Nav
+## OptionalDeps: Runepath_Nav, QuestieDB
 ## SavedVariables: RunepathDB
 ## SavedVariablesPerCharacter: RunepathCharDB
 
 Core\Init.lua
 Core\Locale.lua
 Data\ForeverDB_Delta.lua
+Data\QuestVendors_MIT.lua
 Core\DataBridge.lua
 Core\LocationNotes.lua
 Core\ZoneIndex.lua
