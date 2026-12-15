@@ -63,9 +63,21 @@ function DB.IsAvailable()
     return type(_G.LibForeverData) == "table" and type(_G.LibForeverData.Ids) == "function"
 end
 
+local function ShouldUseDelta()
+    local d = WF.ForeverDBDelta
+    if type(d) ~= "table" then return false end
+    if not DB.IsAvailable() then return true end
+    local ver = tostring(_G.LibForeverData.version or "")
+    return ver == "" or ver < (d.version or "2026.12.1")
+end
+
 function DB.GetProviderName()
     if DB.IsAvailable() then
-        return "LibForeverData " .. tostring(_G.LibForeverData.version or "")
+        local base = "LibForeverData " .. tostring(_G.LibForeverData.version or "")
+        if ShouldUseDelta() then
+            return base .. " + forever-db " .. tostring(WF.ForeverDBDelta.version or "")
+        end
+        return base
     end
     return "WoW Live API"
 end
@@ -131,16 +143,84 @@ local questCache  = {}
 local npcCache    = {}
 local objectCache = {}
 local itemCache   = {}
+local allQuestIDsCache = nil
+
+local function GroupEntities(list)
+    local g = {}
+    if type(list) == "table" then
+        for i = 1, #list do
+            local e = list[i]
+            if e and e.kind and e.id then
+                local k = e.kind .. "s"
+                g[k] = g[k] or {}
+                g[k][#g[k] + 1] = e.id
+            end
+        end
+    end
+    return { g.npcs, g.objects, g.items }
+end
+
+local function BuildDeltaQuest(dq)
+    local allPre, anyPre = {}, {}
+    if type(dq.prereqs) == "table" then
+        for i = 1, #dq.prereqs do
+            local p = dq.prereqs[i]
+            if p and p.quest then
+                if p.mode == "any" then
+                    anyPre[#anyPre + 1] = p.quest
+                else
+                    allPre[#allPre + 1] = p.quest
+                end
+            end
+        end
+    end
+    dq.questLevel = dq.level
+    dq.requiredLevel = dq.minLevel
+    dq.requiredRaces = dq.races
+    dq.requiredClasses = dq.classes
+    dq.startedBy = GroupEntities(dq.start)
+    dq.finishedBy = GroupEntities(dq.finish)
+    dq.preQuestGroup = allPre[1] and allPre or nil
+    dq.preQuestSingle = anyPre[1] and anyPre or nil
+    return dq
+end
 
 function DB.GetAllQuestIDs()
-    if not DB.IsAvailable() then return {} end
-    return _G.LibForeverData.Ids("quest") or {}
+    if allQuestIDsCache then return allQuestIDsCache end
+    local out = {}
+    local seen = {}
+    if DB.IsAvailable() then
+        local base = _G.LibForeverData.Ids("quest") or {}
+        for i = 1, #base do
+            local id = base[i]
+            out[#out + 1] = id
+            seen[id] = true
+        end
+    end
+    if ShouldUseDelta() and type(WF.ForeverDBDelta.quests) == "table" then
+        for qid in pairs(WF.ForeverDBDelta.quests) do
+            if not seen[qid] then
+                out[#out + 1] = qid
+                seen[qid] = true
+            end
+        end
+    end
+    allQuestIDsCache = out
+    return out
 end
 
 function DB.GetQuest(questID)
     if not questID then return nil end
     local c = questCache[questID]
     if c ~= nil then return c or nil end
+    if ShouldUseDelta() then
+        local dq = WF.ForeverDBDelta.quests and WF.ForeverDBDelta.quests[questID]
+        if dq then
+            local q = BuildDeltaQuest(dq)
+            questCache[questID] = q
+            return q
+        end
+    end
     if DB.IsAvailable() then
         local q = _G.LibForeverData.Quest(questID)
         if q then
@@ -247,12 +327,27 @@ function DB.GetNPC(npcID)
     if not npcID then return nil end
     local c = npcCache[npcID]
     if c ~= nil then return c or nil end
+    local r = nil
     if DB.IsAvailable() then
-        local r = _G.LibForeverData.Get("npc", npcID)
-        if r then
-            npcCache[npcID] = r
-            return r
+        r = _G.LibForeverData.Get("npc", npcID)
+    end
+    if ShouldUseDelta() then
+        local d = WF.ForeverDBDelta
+        if not r and d.npcs and d.npcs[npcID] then
+            r = d.npcs[npcID]
         end
+        if r then
+            if d.npcRanks and d.npcRanks[npcID] ~= nil then
+                r.rank = d.npcRanks[npcID]
+            end
+            if d.npcSpawns and d.npcSpawns[npcID] then
+                r.spawns = d.npcSpawns[npcID]
+            end
+        end
+    end
+    if r then
+        npcCache[npcID] = r
+        return r
     end
     npcCache[npcID] = false
     return nil
@@ -262,12 +357,22 @@ function DB.GetObject(objID)
     if not objID then return nil end
     local c = objectCache[objID]
     if c ~= nil then return c or nil end
+    local r = nil
     if DB.IsAvailable() then
-        local r = _G.LibForeverData.Get("object", objID)
-        if r then
-            objectCache[objID] = r
-            return r
+        r = _G.LibForeverData.Get("object", objID)
+    end
+    if ShouldUseDelta() then
+        local d = WF.ForeverDBDelta
+        if not r and d.objects and d.objects[objID] then
+            r = d.objects[objID]
         end
+        if r and d.objSpawns and d.objSpawns[objID] then
+            r.spawns = d.objSpawns[objID]
+        end
+    end
+    if r then
+        objectCache[objID] = r
+        return r
     end
     objectCache[objID] = false
     return nil
@@ -277,12 +382,16 @@ function DB.GetItem(itemID)
     if not itemID then return nil end
     local c = itemCache[itemID]
     if c ~= nil then return c or nil end
+    local r = nil
     if DB.IsAvailable() then
-        local r = _G.LibForeverData.Get("item", itemID)
-        if r then
-            itemCache[itemID] = r
-            return r
-        end
+        r = _G.LibForeverData.Get("item", itemID)
+    end
+    if not r and ShouldUseDelta() and WF.ForeverDBDelta.items and WF.ForeverDBDelta.items[itemID] then
+        r = WF.ForeverDBDelta.items[itemID]
+    end
+    if r then
+        itemCache[itemID] = r
+        return r
     end
     itemCache[itemID] = false
     return nil

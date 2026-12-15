@@ -21,6 +21,7 @@
 
 Core\Init.lua
 Core\Locale.lua
+Data\ForeverDB_Delta.lua
 Core\DataBridge.lua
 Core\LocationNotes.lua
 Core\ZoneIndex.lua
