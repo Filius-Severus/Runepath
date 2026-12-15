@@ -78,7 +78,7 @@ local function GetQuestieDB()
     if qdbChecked then return qdbRef end
     qdbChecked = true
     if type(_G.GetLibQuestieDB) == "function" then
-        local ok, lib = pcall(_G.GetLibQuestieDB, 7, "Runepath")
+        local ok, lib = pcall(_G.GetLibQuestieDB, 6, "Runepath")
         if ok and type(lib) == "table" and lib.Item and lib.Npc then
             qdbRef = lib
             return qdbRef
