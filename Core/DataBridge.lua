@@ -128,11 +128,10 @@ end
 function DB.GetProviderName()
     local qSuffix = GetQuestieDB() and " + QuestieDB" or ""
     if DB.IsAvailable() then
-        local base = "LibForeverData " .. tostring(_G.LibForeverData.version or "")
         if ShouldUseDelta() then
-            return base .. " + forever-db " .. tostring(WF.ForeverDBDelta.version or "") .. qSuffix
+            return "ForeverDB " .. tostring(WF.ForeverDBDelta.version or "") .. qSuffix
         end
-        return base .. qSuffix
+        return "LibForeverData " .. tostring(_G.LibForeverData.version or "") .. qSuffix
     end
     return "WoW Live API" .. qSuffix
 end

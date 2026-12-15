@@ -533,16 +533,19 @@ AttachTip(arrSlider,
 -- =============================================================================
 -- Footer
 -- =============================================================================
-local footerLbl = frame:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(footerLbl, 10)
-footerLbl:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 14, 11)
-
 local btnRefresh = WF.Theme.CreateButton(frame, 84, 22, WF.L("Refresh", "Refrescar"))
 btnRefresh:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -12, 6)
 AttachTip(btnRefresh,
     "Refresh Quests & Route", "Refrescar misiones y ruta",
     "Recalculates available quests and updates your navigation right away.",
     "Vuelve a comprobar tus misiones disponibles y actualiza la ruta al momento.")
+
+local footerLbl = frame:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(footerLbl, 10)
+footerLbl:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 14, 11)
+footerLbl:SetPoint("RIGHT", btnRefresh, "LEFT", -8, 0)
+footerLbl:SetJustifyH("LEFT")
+footerLbl:SetWordWrap(false)
 
 -- Crisp native glowing color dot helper
 local function ColorDot(r, g, b)
