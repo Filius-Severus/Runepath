@@ -59,7 +59,7 @@
 Runepath uses a **zero-overlap, automatic 3-tier database engine** so you always get the most complete WoW Forever quest data with zero conflicts:
 
 1. **Included Out of the Box (`LibForeverData` + `forever-db 2026.12.1` + `pfQuest` MIT Vendors):** Ready to play immediately with **6,142 WoW Forever quests**, updated objectives/prereqs, spawns, and Classic quest vendor locations for the Shopping List. No separate download required!
-2. **Recommended Optional Enrichment — `QuestieDB`:** Installing **[QuestieDB](https://www.curseforge.com/wow/addons/questiedb)** alongside Runepath is **highly recommended** (optional). Runepath detects it automatically (`ForeverDB 2026.12.1 + QuestieDB` in `/rp`) and queries it **strictly to fill missing gaps** — extra item drops/vendors, spawns, and daily community quest fixes — without ever overwriting `forever-db` data.
+2. **Automatic Companion Enrichment — `QuestieDB`:** When installed via the CurseForge App, **[QuestieDB](https://www.curseforge.com/wow/addons/questiedb)** is included automatically as a companion dependency (optional on manual ZIP installs). Runepath detects it automatically (`ForeverDB 2026.12.1 + QuestieDB` in `/rp`) and queries it **strictly to fill missing gaps** — extra item drops/vendors, spawns, and daily community quest fixes — without ever overwriting `forever-db` data.
 3. **Live WoW Forever Fallback:** Brand-new server quests not yet in any database are still detected live from your Quest Log with automatic zone-mob name matching.
 
 ---
@@ -91,13 +91,15 @@ Runepath uses a **zero-overlap, automatic 3-tier database engine** so you always
 
 ---
 
-## Credits & Open-Source Licenses
+## Credits, Special Thanks & Open-Source Licenses
 
-- **Runepath Leveling Guide** — GPL-3.0-or-later by [Filius-Severus](https://github.com/Filius-Severus)
-- **Runepath_Nav** — Powered by [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) 3D HPA* pathfinding engine & meshes (Cillian Berragan, GPL-3.0-or-later)
-- **LibForeverData & forever-db 2026.12.1** — Open WoW Forever quest/NPC/item database (GPL-3.0 / CC BY 4.0)
-- **Classic Quest Vendors** — Extracted from [shagu/pfQuest](https://github.com/shagu/pfQuest) (MIT License)
-- **QuestieDB (Optional Runtime Integration)** — Supported via QuestieDB's official public library API (`OptionalDeps: QuestieDB`)
+A huge thank-you to the WoW Classic & WoW Forever open-source community whose work makes Runepath possible:
+
+- **QuestieDB Team ([Questie/QuestieDB](https://github.com/Questie/QuestieDB) · [CurseForge](https://www.curseforge.com/wow/addons/questiedb))** — Special thanks to the Questie & QuestieDB authors and contributors for providing an open public runtime library API for WoW Forever addons (`OptionalDeps: QuestieDB`).
+- **LibForeverData & forever-db 2026.12.1** — Thanks to the `forever-db` / Polestar community for maintaining the open WoW Forever quest/NPC/item database (GPL-3.0 / CC BY 4.0).
+- **Runepath_Nav (Shortest Path Forever)** — Powered by [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) 3D HPA* pathfinding engine & meshes by Cillian Berragan (GPL-3.0-or-later).
+- **Classic Quest Vendors** — Extracted from [shagu/pfQuest](https://github.com/shagu/pfQuest) by Eric Mauser (MIT License).
+- **Runepath Leveling Guide** — GPL-3.0-or-later by [Filius-Severus](https://github.com/Filius-Severus).
 
 <p align="center">
   <strong>Runepath Leveling Guide — Make it your way.</strong><br/>
