@@ -1249,9 +1249,12 @@ mmBtn:SetFrameLevel(8)
 mmBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 mmBtn:RegisterForDrag("LeftButton")
 
-local mmLbl = mmBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-mmLbl:SetPoint("CENTER", 0, 0)
-mmLbl:SetText("RP")
+local mmIcon = mmBtn:CreateTexture(nil, "ARTWORK")
+mmIcon:SetPoint("TOPLEFT", mmBtn, "TOPLEFT", 2, -2)
+mmIcon:SetPoint("BOTTOMRIGHT", mmBtn, "BOTTOMRIGHT", -2, 2)
+mmIcon:SetTexture("Interface\\AddOns\\Runepath\\Media\\addon_icon.png")
+mmIcon:SetTexCoord(0.06, 0.94, 0.06, 0.94)
+mmBtn.icon = mmIcon
 
 local function UpdateMinimapPos()
     local angle = math.rad((WF.db and WF.db.minimapAngle) or 215)
@@ -1319,7 +1322,6 @@ mmBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 local function StyleMinimapBtn()
     local p = WF.Theme.Get()
     WF.Theme.StyleBox(mmBtn, p.header, p.accent, 0.95)
-    mmLbl:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
 end
 
 WF.On("DB_READY", function()

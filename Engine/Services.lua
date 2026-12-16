@@ -163,7 +163,7 @@ function Svc.EvaluateFlightSavings(walkDistYd, targetMapID, targetX, targetY)
     local flySec  = (bestStartD / groundSpeed) + 12 + (flightDist / 26.0) + (bestEndD / groundSpeed)
     local saved   = math.floor(walkSec - flySec + 0.5)
     if saved >= 35 then
-        return saved
+        return saved, bestEnd
     end
     return nil
 end
@@ -359,9 +359,60 @@ local function ApplyNextJourneyStage()
         end
     end
 
-    -- 3. Final leg: direct 3D path to the service NPC!
+    -- 3. Final leg: direct 3D path to the service NPC (or seamlessly resume live guide if auto-routed)!
     j.stage = "final"
+    if j.isAuto then
+        Svc.journey = nil
+        if WF.Nav and WF.Nav.ClearManualTarget then WF.Nav.ClearManualTarget() end
+        return
+    end
     WF.Nav.SetManualTarget(fin)
+end
+
+-- =============================================================================
+-- Auto-Travel: Automatically route to Flight Master / Boat / Zeppelin when
+-- the active quest target is far away or on another continent (Polestar-style!)
+-- =============================================================================
+local dismissedAutoZoneKey = nil
+local lastAutoJourneyKey   = nil
+
+function Svc.AutoRouteIfFar(step)
+    if not (step and step.mapID and step.x and step.y) then return false end
+    if step.kind == "service" then return false end
+    if not (WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.MapToWorld) then return false end
+    if WF.Nav.manualTarget then return false end
+    if (UnitOnTaxi and UnitOnTaxi("player")) or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then
+        return false
+    end
+
+    local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+    local tInst, twx, twy = WF.Nav.MapToWorld(step.mapID, step.x, step.y)
+    if not (pInst and tInst) then return false end
+
+    local zoneKey = tostring(pInst) .. ">" .. tostring(step.mapID)
+    if dismissedAutoZoneKey == zoneKey then return false end
+
+    local needAuto = false
+    if pInst ~= tInst then
+        needAuto = true
+    elseif pwx and pwy and twx and twy then
+        local dist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
+        if dist >= 1000 then
+            local saved = Svc.EvaluateFlightSavings(dist, step.mapID, step.x, step.y)
+            if saved then needAuto = true end
+        end
+    end
+
+    if not needAuto then
+        -- Player arrived in/near the destination zone: reset any old dismiss key
+        if dismissedAutoZoneKey and dismissedAutoZoneKey:find(">" .. tostring(step.mapID), 1, true) then
+            dismissedAutoZoneKey = nil
+        end
+        return false
+    end
+
+    lastAutoJourneyKey = zoneKey
+    return Svc.GoToPoint(step, true)
 end
 
 -- Auto-advance multi-stage travel when player lands from taxi, crosses continents, or reaches the port
@@ -372,8 +423,11 @@ journeyWatcher:RegisterEvent("TAXIMAP_CLOSED")
 journeyWatcher:SetScript("OnEvent", function(_, event)
     local j = Svc.journey
     if not j then return end
-    -- If user manually cancelled the destination, stop tracking the journey
+    -- If user manually cancelled the destination, remember dismiss for this zone pair so we don't fight them
     if not (WF.Nav and WF.Nav.manualTarget) then
+        if j.isAuto and lastAutoJourneyKey then
+            dismissedAutoZoneKey = lastAutoJourneyKey
+        end
         Svc.journey = nil
         return
     end
@@ -383,7 +437,7 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
         if j.stage == "flight_to_dest" then
             local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
             local tInst, twx, twy = WF.Nav.MapToWorld(j.finalStep.mapID, j.finalStep.x, j.finalStep.y)
-            if pInst == tInst and pwx and twx and math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2) < 900 then
+            if pInst == tInst and pwx and twx and math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2) < 950 then
                 j.usedFlightSameCont = true
                 ApplyNextJourneyStage()
                 if WF.GuideFrame then WF.GuideFrame.Refresh() end
@@ -407,11 +461,13 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
     end
 end)
 
-function Svc.GoToPoint(step)
+function Svc.GoToPoint(step, isAuto)
     if not (step and step.mapID and step.x and step.y) then return false end
+    if not isAuto then dismissedAutoZoneKey = nil end
     Svc.journey = {
         finalStep          = step,
         stage              = "init",
+        isAuto             = isAuto and true or false,
         usedFlightSameCont = false,
         usedFlightToPort   = false,
     }
@@ -419,6 +475,212 @@ function Svc.GoToPoint(step)
     if WF.GuideFrame then WF.GuideFrame.Refresh() end
     return true
 end
+
+-- Trigger auto-flight routing seamlessly whenever the quest route updates
+WF.On("ROUTE_UPDATED", function()
+    if WF.Router and WF.Router.steps and WF.Router.steps[1] then
+        Svc.AutoRouteIfFar(WF.Router.steps[1])
+    end
+end)
+
+-- =============================================================================
+-- Flight Map Visual Destination Highlighter (TaxiFrame)
+-- Highlights the exact REACHABLE flight node to click with a pulsing golden
+-- beacon + "FLY HERE" / "VOLAR AQUÍ" badge whenever you talk to a Flight Master!
+-- =============================================================================
+local taxiBeacon = nil
+
+local function HideTaxiBeacon()
+    if taxiBeacon then
+        taxiBeacon:Hide()
+        taxiBeacon:SetScript("OnUpdate", nil)
+    end
+end
+
+local function GetDesiredFlightDestination()
+    local j = Svc.journey
+    if j then
+        if j.stage == "flight_to_port" and j.port then
+            return j.port.mapID, j.port.x, j.port.y
+        elseif j.finalStep and j.finalStep.mapID then
+            return j.finalStep.mapID, j.finalStep.x, j.finalStep.y
+        end
+    end
+    local step = (WF.Router and WF.Router.steps and WF.Router.steps[1]) or (WF.Nav and WF.Nav.target)
+    if step and step.mapID and step.x and step.y then
+        return step.mapID, step.x, step.y
+    end
+    return nil
+end
+
+local function FindClosestFlightMasterTo(mapID, x, y)
+    if not (mapID and x and y and WF.Nav and WF.Nav.MapToWorld) then return nil end
+    Svc.EnsureIndex()
+    local flights = Svc.byKind["flight"]
+    if not flights then return nil end
+    local tInst, twx, twy = WF.Nav.MapToWorld(mapID, x, y)
+    if not (tInst and twx and twy) then return nil end
+    local best, bestD = nil, math.huge
+    for i = 1, #flights do
+        local f = flights[i]
+        if not f.instID then
+            f.instID, f.wx, f.wy = WF.Nav.MapToWorld(f.mapID, f.x, f.y)
+        end
+        if f.instID == tInst and f.wx and f.wy then
+            local d = math.sqrt((f.wx - twx) ^ 2 + (f.wy - twy) ^ 2)
+            if d < bestD then bestD, best = d, f end
+        end
+    end
+    return best
+end
+
+local function HighlightTaxiDestination()
+    HideTaxiBeacon()
+    if not (NumTaxiNodes and TaxiNodeGetType and TaxiNodeName) then return end
+    local num = NumTaxiNodes() or 0
+    if num <= 0 then return end
+
+    local destMapID, destX, destY = GetDesiredFlightDestination()
+    if not (destMapID and destX and destY) then return end
+
+    -- Only highlight if destination is on the same continent as player (or via port on same continent)
+    local pInst = WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.GetPlayerWorldPos()
+    local tInst, twx, twy = WF.Nav and WF.Nav.MapToWorld and WF.Nav.MapToWorld(destMapID, destX, destY)
+    if pInst and tInst and pInst ~= tInst then
+        local port = FindNearestTransitPort(pInst, tInst)
+        if port then
+            destMapID, destX, destY = port.mapID, port.x, port.y
+            tInst, twx, twy = WF.Nav.MapToWorld(destMapID, destX, destY)
+        else
+            return
+        end
+    end
+
+    local destZoneLow = (WF.Data.GetMapName(destMapID) or ""):lower()
+    local bestEnd = FindClosestFlightMasterTo(destMapID, destX, destY)
+    local endZoneLow = (bestEnd and bestEnd.mapID) and (WF.Data.GetMapName(bestEnd.mapID) or ""):lower() or ""
+
+    -- Also project target world pos to continent map [0..1] for accurate geometric tie-breaking!
+    local contMapID = (tInst == 0 and 1415) or (tInst == 1 and 1414) or nil
+    local targetCX, targetCY = nil, nil
+    if contMapID and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D and twx and twy then
+        local okP, _, mPos = pcall(C_Map.GetMapPosFromWorldPos, tInst, CreateVector2D(twx, twy), contMapID)
+        if okP and mPos and mPos.GetXY then
+            targetCX, targetCY = mPos:GetXY()
+        end
+    end
+
+    local bestIdx, bestScore, bestName = nil, -1e9, nil
+    for i = 1, num do
+        if TaxiNodeGetType(i) == "REACHABLE" then
+            local rawName = TaxiNodeName(i) or ""
+            local low = rawName:lower()
+            local score = 0
+
+            if destZoneLow ~= "" and low:find(destZoneLow, 1, true) then
+                score = score + 100
+            end
+            if endZoneLow ~= "" and low:find(endZoneLow, 1, true) then
+                score = score + 80
+            end
+            if targetCX and targetCY and TaxiNodePosition then
+                local nx, ny = TaxiNodePosition(i)
+                if nx and ny then
+                    -- Note: TaxiNodePosition Y is 0=bottom..1=top on Classic TaxiFrame
+                    local d1 = math.sqrt((nx - targetCX) ^ 2 + ((1 - ny) - targetCY) ^ 2)
+                    score = score - d1 * 220
+                end
+            end
+
+            if score > bestScore then
+                bestScore = score
+                bestIdx = i
+                bestName = rawName
+            end
+        end
+    end
+
+    if not bestIdx then return end
+    local btn = _G["TaxiButton" .. bestIdx]
+    if not (btn and btn:IsShown()) then return end
+
+    if not taxiBeacon then
+        local parent = _G.TaxiFrame or btn:GetParent()
+        taxiBeacon = CreateFrame("Frame", "RunepathTaxiBeacon", parent)
+        taxiBeacon:SetSize(46, 46)
+        taxiBeacon:EnableMouse(false)
+
+        local glow = taxiBeacon:CreateTexture(nil, "BACKGROUND")
+        glow:SetSize(46, 46)
+        glow:SetPoint("CENTER")
+        glow:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+        glow:SetVertexColor(1.0, 0.82, 0.15, 0.45)
+        taxiBeacon.glow = glow
+
+        local ring = taxiBeacon:CreateTexture(nil, "OVERLAY")
+        ring:SetSize(34, 34)
+        ring:SetPoint("CENTER", 0, 0)
+        ring:SetTexture("Interface\\Minimap\\Ping\\ping2")
+        ring:SetBlendMode("ADD")
+        ring:SetVertexColor(1.0, 0.85, 0.22, 0.95)
+        taxiBeacon.ring = ring
+
+        local pill = CreateFrame("Frame", nil, taxiBeacon, "BackdropTemplate")
+        pill:SetHeight(20)
+        pill:SetPoint("BOTTOM", taxiBeacon, "TOP", 0, 2)
+        pill:EnableMouse(false)
+        local lbl = pill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        lbl:SetPoint("CENTER", 0, 0)
+        taxiBeacon.pill = pill
+        taxiBeacon.lbl = lbl
+    end
+
+    local p = WF.Theme and WF.Theme.Get and WF.Theme.Get()
+    local acc = (p and p.accent) or { 1.0, 0.82, 0.18 }
+    taxiBeacon:SetParent(btn:GetParent())
+    taxiBeacon:SetFrameStrata(btn:GetFrameStrata() or "HIGH")
+    taxiBeacon:SetFrameLevel((btn:GetFrameLevel() or 10) + 8)
+    taxiBeacon:ClearAllPoints()
+    taxiBeacon:SetPoint("CENTER", btn, "CENTER", 0, 0)
+
+    local tag = WF.L("FLY HERE", "VOLAR AQUÍ")
+    taxiBeacon.lbl:SetText("|cFFFFE04A" .. tag .. "|r")
+    taxiBeacon.pill:SetWidth(math.max(76, (taxiBeacon.lbl:GetStringWidth() or 60) + 16))
+    if WF.Theme and WF.Theme.StyleBox and p then
+        WF.Theme.StyleBox(taxiBeacon.pill, p.header, acc, 0.96)
+    end
+
+    local tAcc = 0
+    taxiBeacon:SetScript("OnUpdate", function(self, elapsed)
+        tAcc = tAcc + (elapsed or 0)
+        local pulse = 0.5 + 0.5 * math.sin(tAcc * 5.2)
+        local sz = 38 + 14 * pulse
+        self.glow:SetSize(sz, sz)
+        self.glow:SetVertexColor(acc[1], acc[2], acc[3], 0.28 + 0.36 * pulse)
+    end)
+    taxiBeacon:Show()
+
+    WF.Print(string.format(
+        WF.L("Flight destination marked on map: |cFFFFE04A%s|r",
+             "Destino de vuelo marcado en el mapa: |cFFFFE04A%s|r"),
+        tostring(bestName or destZoneLow)
+    ))
+end
+
+local taxiMapWatcher = CreateFrame("Frame")
+taxiMapWatcher:RegisterEvent("TAXIMAP_OPENED")
+taxiMapWatcher:RegisterEvent("TAXIMAP_CLOSED")
+taxiMapWatcher:SetScript("OnEvent", function(_, event)
+    if event == "TAXIMAP_OPENED" then
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.05, HighlightTaxiDestination)
+        else
+            HighlightTaxiDestination()
+        end
+    else
+        HideTaxiBeacon()
+    end
+end)
 
 function Svc.Go(kind, label)
     local npc, dist, crossCont = Svc.FindNearest(kind)
