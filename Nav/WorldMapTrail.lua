@@ -834,163 +834,61 @@ function WMT.Draw()
                 cx, cy = ProjectStepToCanvas(m, w, h, isOpenMap, O, shownMapID, ProjectToCanvas)
             end
 
-            -- Draw real spawn-shape polygon perimeter + organic translucent interior wash
+            -- Draw sleek translucent territory wash only (no dotted perimeter clutter)
             if cx and cy and m.kind == "objective" and (m.hull or m.radius) then
                 local isFocused = (t and t.questID == m.questID)
                 local zc = p.accent
-                local fa, ba = 0.22, 0.68
+                local fa = 0.28
                 if m.isHighLevel then
                     zc = p.danger
-                    fa, ba = 0.24, 0.88
+                    fa = 0.30
                 elseif m.isPreFarm then
                     zc = { 1.00, 0.82, 0.28 }
-                    fa, ba = 0.16, 0.55
+                    fa = 0.22
                 elseif isFocused then
                     zc = p.accent
-                    fa, ba = 0.28 + 0.08 * pulse, 0.92
+                    fa = 0.36 + 0.08 * pulse
                 elseif m.objKind == "talk" then
                     zc = p.ok
-                    fa, ba = 0.20, 0.66
+                    fa = 0.26
                 end
 
-                if m.hull and #m.hull >= 6 then
-                    local nVerts = math.floor(#m.hull / 2)
-                    local projX, projY = {}, {}
-                    local okHull = true
-                    for v = 1, nVerts do
-                        local vx, vy = ProjectToCanvas(m.mapID, m.hull[v * 2 - 1], m.hull[v * 2], w, h, isOpenMap, O, shownMapID)
-                        if not (vx and vy) then okHull = false; break end
-                        projX[v], projY[v] = vx, vy
-                    end
-
-                    if okHull then
-                        if isFocused then hasTargetHull = true end
-                        -- Compute total projected perimeter length so dots stay crisp & evenly distributed at EVERY zoom!
-                        local totalLen = 0
-                        for v = 1, nVerts do
-                            local nxt = (v < nVerts) and (v + 1) or 1
-                            local dx = projX[nxt] - projX[v]
-                            local dy = projY[nxt] - projY[v]
-                            totalLen = totalLen + math.sqrt(dx * dx + dy * dy)
-                        end
-
-                        -- Adaptive spacing: always at least ~16 dots on zoomed-out zones, capped at 72 dots per zone at max zoom
-                        local baseSpacing = (isFocused and 6.2 or 5.6) * invScale
-                        local spacing = baseSpacing
-                        if totalLen > 0.1 then
-                            local minDots = 16
-                            local maxDots = 72
-                            if (totalLen / spacing) < minDots then
-                                spacing = totalLen / minDots
-                            elseif (totalLen / spacing) > maxDots then
-                                spacing = totalLen / maxDots
-                            end
-                        end
-
-                        local dotSz = (isFocused and 3.0 or 2.4) * invScale
-                        local shSz  = (isFocused and 4.8 or 4.0) * invScale
-                        if spacing < dotSz * 1.25 then
-                            dotSz = math.max(2.0 * invScale, spacing * 0.72)
-                            shSz  = dotSz * 1.55
-                        end
-                        local dotA  = isFocused and math.min(1.0, ba + 0.08 * pulse) or ba
-                        local carry = 0
-                        for v = 1, nVerts do
-                            if eIdx >= MAX_HULL_DOTS then break end
-                            local nxt = (v < nVerts) and (v + 1) or 1
-                            local x1, y1 = projX[v], projY[v]
-                            local x2, y2 = projX[nxt], projY[nxt]
-                            local dx, dy = x2 - x1, y2 - y1
-                            local segLen = math.sqrt(dx * dx + dy * dy)
-                            if segLen > 0.001 then
-                                local pos = carry
-                                while pos < segLen and eIdx < MAX_HULL_DOTS do
-                                    local frac = pos / segLen
-                                    local px = x1 + dx * frac
-                                    local py = y1 + dy * frac
-                                    eIdx = eIdx + 1
-                                    local dot = hullDots[eIdx]
-                                    dot.sh:SetSize(shSz, shSz)
-                                    dot.sh:ClearAllPoints()
-                                    dot.sh:SetPoint("CENTER", overlay, "TOPLEFT", px, py)
-                                    dot.sh:SetVertexColor(0.02, 0.03, 0.05, 0.56)
-                                    dot.sh:Show()
-
-                                    dot.cr:SetSize(dotSz, dotSz)
-                                    dot.cr:ClearAllPoints()
-                                    dot.cr:SetPoint("CENTER", overlay, "TOPLEFT", px, py)
-                                    dot.cr:SetVertexColor(zc[1], zc[2], zc[3], dotA)
-                                    dot.cr:Show()
-
-                                    pos = pos + spacing
-                                end
-                                carry = pos - segLen
-                            end
-                        end
-
-                        -- Richer, zoom-proportional Gaussian mist interior wash (stays strictly inside the dotted hull!)
-                        local fPts = m.fillPts
-                        if fPts and #fPts >= 2 then
-                            local rx = ProjectToCanvas(m.mapID, m.x + 1.85, m.y, w, h, isOpenMap, O, shownMapID)
-                            local fRad = rx and math.abs(rx - cx) or (1.85 / 100) * w
-                            fRad = math.max(4.5 * invScale, math.min(w * 0.10, fRad))
-                            local fDiam = fRad * 2
-                            local fAlpha = isFocused and (0.36 + 0.06 * pulse) or math.min(0.42, fa * 1.30)
-                            for fp = 1, #fPts - 1, 2 do
-                                if zIdx >= MAX_ZONES then break end
-                                local fx, fy = ProjectToCanvas(m.mapID, fPts[fp], fPts[fp + 1], w, h, isOpenMap, O, shownMapID)
-                                if fx and fy then
-                                    zIdx = zIdx + 1
-                                    local zb = zoneBlobs[zIdx]
-                                    zb.fill:SetSize(fDiam, fDiam)
-                                    zb.fill:ClearAllPoints()
-                                    zb.fill:SetPoint("CENTER", overlay, "TOPLEFT", fx, fy)
-                                    zb.fill:SetVertexColor(zc[1], zc[2], zc[3], fAlpha)
-                                    zb.fill:Show()
-                                    zb.border:Hide()
-                                end
-                            end
+                local fPts = m.fillPts
+                if m.hull and fPts and #fPts >= 2 then
+                    if isFocused then hasTargetHull = true end
+                    local rx = ProjectToCanvas(m.mapID, m.x + 2.25, m.y, w, h, isOpenMap, O, shownMapID)
+                    local fRad = rx and math.abs(rx - cx) or (2.25 / 100) * w
+                    fRad = math.max(6.0 * invScale, math.min(w * 0.11, fRad))
+                    local fDiam = fRad * 2
+                    local fAlpha = isFocused and (0.40 + 0.07 * pulse) or math.min(0.44, fa * 1.25)
+                    for fp = 1, #fPts - 1, 2 do
+                        if zIdx >= MAX_ZONES then break end
+                        local fx, fy = ProjectToCanvas(m.mapID, fPts[fp], fPts[fp + 1], w, h, isOpenMap, O, shownMapID)
+                        if fx and fy then
+                            zIdx = zIdx + 1
+                            local zb = zoneBlobs[zIdx]
+                            zb.fill:SetSize(fDiam, fDiam)
+                            zb.fill:ClearAllPoints()
+                            zb.fill:SetPoint("CENTER", overlay, "TOPLEFT", fx, fy)
+                            zb.fill:SetVertexColor(zc[1], zc[2], zc[3], fAlpha)
+                            zb.fill:Show()
+                            zb.border:Hide()
                         end
                     end
                 elseif m.radius and zIdx < MAX_ZONES then
-                    -- Single isolated spawn: matching fine dotted ring + translucent interior wash!
+                    -- Single isolated spawn: pure translucent glow
                     if isFocused then hasTargetHull = true end
-                    local rx = ProjectToCanvas(m.mapID, m.x + 1.5, m.y, w, h, isOpenMap, O, shownMapID)
-                    local pxRad = rx and math.abs(rx - cx) or (1.5 / 100) * w
-                    pxRad = math.max(10.0 * invScale, math.min(w * 0.09, pxRad))
+                    local rx = ProjectToCanvas(m.mapID, m.x + 1.8, m.y, w, h, isOpenMap, O, shownMapID)
+                    local pxRad = rx and math.abs(rx - cx) or (1.8 / 100) * w
+                    pxRad = math.max(11.0 * invScale, math.min(w * 0.095, pxRad))
                     local diam = pxRad * 2
-
-                    local dotSz = (isFocused and 3.0 or 2.4) * invScale
-                    local shSz  = (isFocused and 4.8 or 4.0) * invScale
-                    local dotA  = isFocused and math.min(1.0, ba + 0.08 * pulse) or ba
-                    local circ  = 2 * math.pi * pxRad
-                    local nDots = math.max(14, math.min(36, math.floor(circ / ((isFocused and 6.2 or 5.6) * invScale) + 0.5)))
-                    for di = 1, nDots do
-                        if eIdx >= MAX_HULL_DOTS then break end
-                        local ang = (di - 1) * (2 * math.pi / nDots)
-                        local px = cx + math.cos(ang) * pxRad
-                        local py = cy + math.sin(ang) * pxRad
-                        eIdx = eIdx + 1
-                        local dot = hullDots[eIdx]
-                        dot.sh:SetSize(shSz, shSz)
-                        dot.sh:ClearAllPoints()
-                        dot.sh:SetPoint("CENTER", overlay, "TOPLEFT", px, py)
-                        dot.sh:SetVertexColor(0.02, 0.03, 0.05, 0.56)
-                        dot.sh:Show()
-
-                        dot.cr:SetSize(dotSz, dotSz)
-                        dot.cr:ClearAllPoints()
-                        dot.cr:SetPoint("CENTER", overlay, "TOPLEFT", px, py)
-                        dot.cr:SetVertexColor(zc[1], zc[2], zc[3], dotA)
-                        dot.cr:Show()
-                    end
 
                     zIdx = zIdx + 1
                     local zb = zoneBlobs[zIdx]
                     zb.fill:SetSize(diam, diam)
                     zb.fill:ClearAllPoints()
                     zb.fill:SetPoint("CENTER", overlay, "TOPLEFT", cx, cy)
-                    zb.fill:SetVertexColor(zc[1], zc[2], zc[3], math.min(0.42, fa * 1.35))
+                    zb.fill:SetVertexColor(zc[1], zc[2], zc[3], math.min(0.46, fa * 1.30))
                     zb.fill:Show()
                     zb.border:Hide()
                 end
@@ -1059,11 +957,7 @@ function WMT.Draw()
             areaFill:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 0.30 + 0.10 * pulseT)
             areaFill:Show()
 
-            areaRing:SetSize(zoneSize * 1.12, zoneSize * 1.12)
-            areaRing:ClearAllPoints()
-            areaRing:SetPoint("CENTER", overlay, "TOPLEFT", tx, ty)
-            areaRing:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 0.90)
-            areaRing:Show()
+            areaRing:Hide()
 
             targetBtn:SetSize(52, 52)
         end
