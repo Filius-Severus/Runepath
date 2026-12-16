@@ -17,7 +17,11 @@
 
 **Runepath Leveling Guide** is a free, open-source, **dynamic 3D leveling guide, World Map overlay & gear advisor** built for **World of Warcraft: Forever**. No rigid step-by-step checklists that break when you skip a quest, run a dungeon, or play with friends — Runepath reads your live character and the real 3D terrain of Azeroth to guide you smoothly from level 1 to 60 in **Auto** or **Manual** mode.
 
-> **Open Beta (`v1.0.0-beta`):** Active development! Join our community Discord to report bugs, share feedback, or show off your theme setup: **https://discord.gg/gpDjnup49x**
+> [!NOTE]
+> **Open Beta (`v1.0.0-beta`) — Thank You for Testing!**
+> Runepath is currently in **active Open Beta**, so some bugs, rough edges, or missing quest details are expected as we polish everything together. Every bug report, screenshot, or suggestion genuinely helps make Runepath better for the whole WoW Forever community — **thank you so much for your patience, help, and collaboration!**
+>
+> Found a bug or have an idea? Come say hi in our Discord: **https://discord.gg/gpDjnup49x** *(tip: type `/rp log` in-game for quick diagnostics)*.
 
 <p align="center">
   <img src="assets/runepath_promo_en.png" alt="Runepath Leveling Guide Banner" width="840" />
