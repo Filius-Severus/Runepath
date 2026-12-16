@@ -1593,3 +1593,139 @@ missingItemFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         end
     end
 end)
+
+-- =============================================================================
+-- 12. Personal Quest Loot Icon Badge (Golden "!" on Loot Window Icons)
+-- Shows a crisp golden "!" in the top-right corner of a loot icon ONLY when
+-- YOU personally need that item (incomplete objective in YOUR quest log, or
+-- an uncompleted/unaccepted quest-starter item) — never for party-only drops!
+-- =============================================================================
+local function IsItemNeededByMyActiveQuests(itemID)
+    if not (itemID and itemID > 0) then return false end
+    local have = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID, true))
+        or (GetItemCount and GetItemCount(itemID, true)) or 0
+
+    -- Fast path: cached active-zone quest items
+    local cached = neededItemsCache[itemID]
+    if cached and not cached.isPreFarm then
+        return have < (tonumber(cached.need) or 1)
+    end
+
+    -- Full personal quest log check (covers cross-zone & dungeon quests too)
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo and WF.Data and WF.Data.GetQuest then
+        local num = C_QuestLog.GetNumQuestLogEntries() or 0
+        for i = 1, num do
+            local info = C_QuestLog.GetInfo(i)
+            if info and not info.isHeader and info.questID and info.questID > 0 then
+                local q = WF.Data.GetQuest(info.questID)
+                if q and type(q.objectives) == "table" then
+                    for _, obj in ipairs(q.objectives) do
+                        if obj.kind == "item" and obj.target == itemID then
+                            local need = tonumber(obj.count) or 1
+                            if have < need then return true end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function IsLootSlotNeededByMe(slot)
+    if not (slot and slot >= 1 and GetLootSlotInfo) then return false end
+    local okInfo, _, _, _, _, _, _, _, questId = pcall(GetLootSlotInfo, slot)
+    if okInfo and type(questId) == "number" and questId > 0 and WF.Engine then
+        if not WF.Engine.IsCompleted(questId) and not WF.Engine.IsOnQuest(questId) then
+            return true
+        end
+    end
+    if GetLootSlotLink then
+        local okLink, link = pcall(GetLootSlotLink, slot)
+        if okLink and type(link) == "string" and not WF.IsSecret(link) then
+            local itemID = tonumber(link:match("item:(%d+)"))
+            if itemID and IsItemNeededByMyActiveQuests(itemID) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function SetLootIconQuestBadge(anchorFrame, show)
+    if not anchorFrame then return end
+    local badge = anchorFrame._rpQuestBadge
+    if not show then
+        if badge then badge:Hide() end
+        return
+    end
+    if not badge then
+        badge = CreateFrame("Frame", nil, anchorFrame)
+        badge:SetSize(16, 16)
+        badge:SetPoint("TOPRIGHT", anchorFrame, "TOPRIGHT", 2, 2)
+        badge:SetFrameLevel((anchorFrame:GetFrameLevel() or 5) + 6)
+
+        local bg = badge:CreateTexture(nil, "ARTWORK")
+        bg:SetSize(14, 14)
+        bg:SetPoint("CENTER")
+        bg:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+        bg:SetVertexColor(0.05, 0.04, 0.02, 0.85)
+
+        local ico = badge:CreateTexture(nil, "OVERLAY")
+        ico:SetSize(15, 15)
+        ico:SetPoint("CENTER", 0, 0)
+        ico:SetTexture("Interface\\GossipFrame\\AvailableQuestIcon")
+
+        anchorFrame._rpQuestBadge = badge
+    end
+    badge:Show()
+end
+
+local function RefreshLootQuestBadges()
+    if not (LootFrame and LootFrame:IsShown()) then return end
+
+    -- Modern Retail/Forever ScrollBox LootFrame
+    if LootFrame.ScrollBox and LootFrame.ScrollBox.ForEachFrame then
+        LootFrame.ScrollBox:ForEachFrame(function(el)
+            local slot = el.GetSlotIndex and el:GetSlotIndex()
+            local anchor = el.Item or el
+            SetLootIconQuestBadge(anchor, IsLootSlotNeededByMe(slot))
+        end)
+        return
+    end
+
+    -- Classic LootButton1..LootButton4 layout
+    local page = tonumber(LootFrame.page) or 1
+    local perPage = tonumber(_G.LOOTFRAME_NUMBUTTONS) or 4
+    for i = 1, perPage do
+        local btn = _G["LootButton" .. i]
+        if btn and btn:IsShown() then
+            local slot = btn.slot or ((page - 1) * perPage + i)
+            SetLootIconQuestBadge(btn, IsLootSlotNeededByMe(slot))
+        elseif btn then
+            SetLootIconQuestBadge(btn, false)
+        end
+    end
+end
+
+local lootBadgeFrame = CreateFrame("Frame")
+lootBadgeFrame:RegisterEvent("LOOT_READY")
+lootBadgeFrame:RegisterEvent("LOOT_OPENED")
+lootBadgeFrame:RegisterEvent("LOOT_SLOT_CHANGED")
+lootBadgeFrame:RegisterEvent("LOOT_SLOT_CLEARED")
+lootBadgeFrame:SetScript("OnEvent", function()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, RefreshLootQuestBadges)
+    else
+        RefreshLootQuestBadges()
+    end
+end)
+
+if type(_G.LootFrame_UpdateButton) == "function" then
+    hooksecurefunc("LootFrame_UpdateButton", function()
+        RefreshLootQuestBadges()
+    end)
+end
+if LootFrame and LootFrame.ScrollBox and LootFrame.ScrollBox.RegisterCallback then
+    pcall(LootFrame.ScrollBox.RegisterCallback, LootFrame.ScrollBox, "OnUpdate", RefreshLootQuestBadges, lootBadgeFrame)
+end
