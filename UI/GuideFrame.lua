@@ -626,70 +626,35 @@ nearText:SetWordWrap(false)
 
 nearPill:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 nearPill:SetScript("OnClick", function(self, btn)
-    if WF.Nav and WF.Nav.manualTarget then
-        WF.Nav.ClearManualTarget()
-        WF.Print(WF.L("Returned to automatic route.", "De vuelta a la ruta automática."))
-        GF.Refresh()
-    elseif self._missingItem then
-        if btn == "RightButton" then
-            if WF.Auto then WF.Auto.missingItemAlert = nil end
-            GF.Refresh()
-        elseif WF.Auto and WF.Auto.GuideToQuestGiver then
-            WF.Auto.GuideToQuestGiver(self._missingItem.questID)
-        end
-    elseif self._alert and WF.Services then
-        WF.Services.Go(self._alert.service, self._alert.label)
-    elseif self._travelFlight and WF.Services then
-        if self._travelTarget and WF.Services.GoToPoint then
-            WF.Services.GoToPoint(self._travelTarget)
-        else
-            WF.Services.Go("flight", WF.L("Flight Master", "Maestro Vuelo"))
-        end
-    elseif self._shoppingList then
-        if btn == "RightButton" then
-            self._dismissedShopSig = self._shopSig
+    if btn == "RightButton" then
+        if WF.Nav and WF.Nav.manualTarget then
+            WF.Nav.ClearManualTarget()
+            WF.Print(WF.L("Returned to automatic route.", "De vuelta a la ruta automática."))
             if GF.HideShoppingPopup then GF.HideShoppingPopup() end
             GF.Refresh()
-        elseif GF.ToggleShoppingPopup then
-            GF.ToggleShoppingPopup(self._shoppingList)
+        elseif GF.HideShoppingPopup then
+            GF.HideShoppingPopup()
         end
+        return
+    end
+    if self._actions and #self._actions > 0 and GF.ToggleShoppingPopup then
+        GF.ToggleShoppingPopup(self._actions)
     end
 end)
 nearPill:SetScript("OnEnter", function(self)
-    local p = WF.Theme.Get()
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Action Needed", "Acción necesaria"), 1.0, 0.84, 0.34)
+    local acts = self._actions or {}
+    for i = 1, math.min(#acts, 5) do
+        GameTooltip:AddLine("• " .. tostring(acts[i].title or ""), 0.92, 0.94, 0.97)
+    end
+    if #acts > 5 then
+        GameTooltip:AddLine(string.format(WF.L("+%d more...", "+%d más..."), #acts - 5), 0.70, 0.74, 0.80)
+    end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(WF.L("Left-click: Open pending actions", "Clic izq: Ver acciones pendientes"), 0.85, 0.88, 0.92)
     if WF.Nav and WF.Nav.manualTarget then
-        GameTooltip:AddLine(WF.L("Return to Automatic Guide", "Volver a la guía automática"), p.ok[1], p.ok[2], p.ok[3])
-        GameTooltip:AddLine(WF.L("Click to cancel your manual destination and resume your normal quest route.",
-                                 "Haz clic para cancelar el destino manual y volver a tu ruta normal de misiones."), 0.90, 0.91, 0.94, true)
-    elseif self._missingItem then
-        GameTooltip:AddLine(WF.L("Guide to NPC", "Ir al NPC"), 1.0, 0.78, 0.25)
-        if self._missingItem.hint then
-            GameTooltip:AddLine(self._missingItem.hint, 0.82, 0.90, 0.96, true)
-            GameTooltip:AddLine(" ")
-        end
-        GameTooltip:AddLine(string.format(
-            WF.L(
-                "Missing required item \"|cFFFFD100%s|r\". Talk to |cFFFFFFFF%s|r (or abandon & re-accept \"|cFFFFFFFF%s|r\" with free bag space).",
-                "Te falta el objeto \"|cFFFFD100%s|r\". Habla con |cFFFFFFFF%s|r (o abandona y vuelve a aceptar \"|cFFFFFFFF%s|r\" con espacio libre en las bolsas)."
-            ),
-            self._missingItem.itemName or "",
-            self._missingItem.npcName or "NPC",
-            self._missingItem.questTitle or ""
-        ), 0.90, 0.91, 0.94, true)
-    elseif self._alert then
-        GameTooltip:AddLine(WF.L("Helpful Reminder", "Aviso útil"), 1.0, 0.78, 0.25)
-        GameTooltip:AddLine(WF.L("Click to get guided to the nearest NPC for this service. Runepath returns to your guide once you finish.",
-                                 "Haz clic para que te guiemos al NPC más cercano. Al terminar, Runepath vuelve solo a tu guía."), 0.90, 0.91, 0.94, true)
-    elseif self._travelFlight then
-        GameTooltip:AddLine(WF.L("Take a Flight Path", "Tomar un vuelo"), 0.45, 0.85, 1.0)
-        GameTooltip:AddLine(WF.L("Your selected zone is far away. Click to head to the closest Flight Master.",
-                                 "La zona elegida está lejos. Haz clic para ir al Maestro de Vuelo más cercano."), 0.90, 0.91, 0.94, true)
-    elseif self._shoppingList then
-        GameTooltip:AddLine(WF.L("Quest Shopping List", "Lista de compras de misiones"), 1.0, 0.82, 0.30)
-        GameTooltip:AddLine(WF.L("Left-click: Open items list with Go to Vendor / Auction House buttons.",
-                                 "Clic izq: Ver objetos con botones de Ir al Vendedor / Subasta."), 0.90, 0.91, 0.94, true)
-        GameTooltip:AddLine(WF.L("Right-click: Dismiss reminder.", "Clic der: Ocultar aviso."), 0.68, 0.72, 0.78)
+        GameTooltip:AddLine(WF.L("Right-click: Return to automatic route", "Clic der: Volver a la ruta automática"), 0.68, 0.72, 0.78)
     end
     GameTooltip:Show()
 end)
@@ -1016,7 +981,13 @@ function GF.Refresh()
 
         local lvlTag = cur.level and (" |cFF8E96A4[" .. cur.level .. "]|r") or ""
         local liveTag = cur.isLive and (" |cFF46DCC8" .. WF.L("LIVE", "VIVO") .. "|r") or ""
+        local newStepKey = tostring(cur.kind or "") .. ":" .. tostring(cur.questID or 0) .. ":" .. tostring(cur.title or "")
         missionTitle:SetText((cur.title or "") .. lvlTag .. liveTag)
+        if frame._rpLastStepKey and frame._rpLastStepKey ~= newStepKey and WF.Theme and WF.Theme.Anim then
+            WF.Theme.Anim.FlashSweep(frame, col, 0.38)
+            WF.Theme.Anim.FadeText(missionTitle, 0.22)
+        end
+        frame._rpLastStepKey = newStepKey
 
         local lines = {}
         local subLines = {}
@@ -1179,118 +1150,132 @@ function GF.Refresh()
     local isDead = UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
 
     local pillOp = math.max(0.45, WF.Theme.GetOpacity())
-    local pillBg = {
-        p.bg[1] * 0.65 + p.accent[1] * 0.16,
-        p.bg[2] * 0.65 + p.accent[2] * 0.16,
-        p.bg[3] * 0.65 + p.accent[3] * 0.16,
-        0.94,
-    }
-    local accHex = WF.Theme.RgbToHex(p.accent)
+    -- Unified Fixed Golden "Action Needed" Pill (aggregates pending notices into one clean dropdown!)
+    -- In Manual mode: stay spotless — only show Manual Focus return OR actions directly for the current quest!
+    local pillManual = (WF.db and WF.db.guideMode == "manual")
+    local curQId = cur and cur.questID
     local missAlert = WF.Auto and WF.Auto.missingItemAlert
-    nearPill._missingItem = nil
-    nearPill._alert = nil
-    nearPill._travelFlight = nil
-    nearPill._travelTarget = nil
-    nearPill._shoppingList = nil
     local shopList = (WF.Router and WF.Router.GetShoppingList) and WF.Router.GetShoppingList() or nil
-    local shopSig = nil
-    if shopList and #shopList > 0 then
-        local sigParts = {}
-        for i = 1, #shopList do
-            sigParts[i] = tostring(shopList[i].itemID) .. ":" .. tostring(shopList[i].have)
-        end
-        shopSig = table.concat(sigParts, ",")
-    end
-    nearPill._shopSig = shopSig
-    if GF.UpdateShoppingPopupIfShown then GF.UpdateShoppingPopupIfShown(shopList) end
+    local actions = {}
 
     if N and N.manualTarget then
-        WF.Theme.StyleBox(nearPill, pillBg, p.accent, pillOp)
-        nearText:SetTextColor(p.text[1], p.text[2], p.text[3])
-        nearText:SetText("|cFF" .. accHex .. WF.L("MANUAL FOCUS", "FOCO MANUAL") .. "|r  •  " .. WF.L("Click to return", "Clic para volver"))
-        nearPill:Show()
-    elseif diffCont and not isDead then
-        local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
-        local portHint
-        if fac == "Horde" then
-            portHint = (tCont == "KAL")
-                and WF.L("Zeppelin: Undercity/Grom'gol -> Orgrimmar", "Zepelín: Entrañas/Grom'gol -> Orgrimmar")
-                or  WF.L("Zeppelin: Orgrimmar -> Undercity/Grom'gol", "Zepelín: Orgrimmar -> Entrañas/Grom'gol")
-        else
-            portHint = (tCont == "KAL")
-                and WF.L("Boat: Menethil / Booty Bay -> Kalimdor", "Barco: Menethil / Bahía Botín -> Kalimdor")
-                or  WF.L("Boat: Theramore / Auberdine / Ratchet -> EK", "Barco: Theramore / Auberdine / Trinquete -> RE")
-        end
-        WF.Theme.StyleBox(nearPill, pillBg, p.accent, pillOp)
-        nearText:SetTextColor(p.text[1], p.text[2], p.text[3])
-        nearText:SetText("|cFF" .. accHex .. "»|r " .. portHint)
-        nearPill._travelFlight = true
-        nearPill._travelTarget = cur
-        nearPill:Show()
-    elseif missAlert and not isDead then
-        local warnBg = {
-            p.bg[1] * 0.70 + p.warn[1] * 0.16,
-            p.bg[2] * 0.70 + p.warn[2] * 0.16,
-            p.bg[3] * 0.70 + p.warn[3] * 0.16,
-            0.94,
+        actions[#actions + 1] = {
+            kind   = "manual",
+            title  = WF.L("Manual Focus Active", "Foco manual activo"),
+            sub    = WF.L("Return to your automatic quest route", "Volver a tu ruta automática de misiones"),
+            btnLbl = WF.L("Return", "Volver"),
+            accent = p.ok,
         }
-        WF.Theme.StyleBox(nearPill, warnBg, p.warn, pillOp)
-        nearText:SetTextColor(p.warn[1], p.warn[2], p.warn[3])
-        nearText:SetText(string.format(
-            "%s: %s  •  %s",
-            WF.L("Guide to NPC", "Ir al NPC"),
-            missAlert.npcName or "NPC",
-            missAlert.itemName or ""
-        ))
-        nearPill._missingItem = missAlert
-        nearPill:Show()
-    elseif farSameCont and not isDead then
-        WF.Theme.StyleBox(nearPill, pillBg, p.accent, pillOp)
-        nearText:SetTextColor(p.text[1], p.text[2], p.text[3])
-        local saveTag = ""
-        if flightSavedSec and flightSavedSec >= 60 then
-            saveTag = string.format(" (-%dm %ds)", math.floor(flightSavedSec / 60), flightSavedSec % 60)
-        elseif flightSavedSec and flightSavedSec > 0 then
-            saveTag = string.format(" (-%ds)", flightSavedSec)
-        end
-        nearText:SetText(string.format(
-            "|cFF%s%s (%d yd)|r  •  %s%s",
-            accHex, WF.L("FAR ZONE", "ZONA LEJANA"), math.floor(N.distance + 0.5), WF.L("Click Flight", "Clic Vuelo"), saveTag
-        ))
-        nearPill._travelFlight = true
-        nearPill._travelTarget = cur
-        nearPill:Show()
-    elseif alert and not isDead then
-        local warnBg = {
-            p.bg[1] * 0.70 + p.warn[1] * 0.16,
-            p.bg[2] * 0.70 + p.warn[2] * 0.16,
-            p.bg[3] * 0.70 + p.warn[3] * 0.16,
-            0.94,
+    end
+    if missAlert and not isDead and (not pillManual or (curQId and missAlert.questID == curQId)) then
+        actions[#actions + 1] = {
+            kind   = "missing",
+            title  = string.format("%s: %s", WF.L("Missing Item", "Falta objeto"), missAlert.itemName or ""),
+            sub    = (missAlert.npcName or "NPC") .. (missAlert.questTitle and (" · " .. missAlert.questTitle) or ""),
+            btnLbl = WF.L("Go NPC", "Ir NPC"),
+            accent = p.warn,
+            data   = missAlert,
         }
-        WF.Theme.StyleBox(nearPill, warnBg, p.warn, pillOp)
-        nearText:SetTextColor(p.warn[1], p.warn[2], p.warn[3])
-        nearText:SetText(alert.text)
-        nearPill._alert = alert
-        nearPill:Show()
-    elseif shopList and #shopList > 0 and shopSig ~= nearPill._dismissedShopSig and not isDead then
+    end
+    if not pillManual then
+        if diffCont and not isDead and not (N and N.manualTarget) then
+            local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
+            local portHint
+            if fac == "Horde" then
+                portHint = (tCont == "KAL")
+                    and WF.L("Zeppelin -> Kalimdor", "Zepelín -> Kalimdor")
+                    or  WF.L("Zeppelin -> Eastern Kingdoms", "Zepelín -> Reinos del Este")
+            else
+                portHint = (tCont == "KAL")
+                    and WF.L("Boat -> Kalimdor", "Barco -> Kalimdor")
+                    or  WF.L("Boat -> Eastern Kingdoms", "Barco -> Reinos del Este")
+            end
+            actions[#actions + 1] = {
+                kind   = "travel",
+                title  = WF.L("Cross-Continent Travel", "Viaje entre continentes"),
+                sub    = portHint,
+                btnLbl = WF.L("Travel", "Viajar"),
+                accent = p.accent,
+                data   = cur,
+            }
+        elseif farSameCont and not isDead and not (N and N.manualTarget) then
+            local saveTag = ""
+            if flightSavedSec and flightSavedSec >= 60 then
+                saveTag = string.format(" (-%dm %ds)", math.floor(flightSavedSec / 60), flightSavedSec % 60)
+            elseif flightSavedSec and flightSavedSec > 0 then
+                saveTag = string.format(" (-%ds)", flightSavedSec)
+            end
+            actions[#actions + 1] = {
+                kind   = "travel",
+                title  = string.format("%s (%d yd)", WF.L("Far Zone — Take Flight", "Zona lejana — Tomar vuelo"), math.floor(N.distance + 0.5)),
+                sub    = WF.L("Route to nearest Flight Master", "Guiar al Maestro de Vuelo más cercano") .. saveTag,
+                btnLbl = WF.L("Flight", "Vuelo"),
+                accent = p.accent,
+                data   = cur,
+            }
+        end
+        if alert and not isDead then
+            actions[#actions + 1] = {
+                kind   = "alert",
+                title  = alert.text or WF.L("Service Reminder", "Aviso de servicio"),
+                sub    = WF.L("Guide to nearest service NPC", "Guiar al NPC de servicio más cercano"),
+                btnLbl = WF.L("Go", "Ir"),
+                accent = p.warn,
+                data   = alert,
+            }
+        end
+    end
+    if shopList and #shopList > 0 and not isDead then
+        for i = 1, #shopList do
+            local it = shopList[i]
+            if not pillManual or (curQId and it.questID == curQId) then
+                local isVendor = (it.sourceKind == "vendor" and it.vendor)
+                local subTxt
+                if isVendor then
+                    local vLoc = (it.vendor.mapName and it.vendor.mapName ~= "") and (" (" .. it.vendor.mapName .. ")") or ""
+                    subTxt = "|cFF45E6C8" .. WF.L("Vendor", "Vendedor") .. ":|r " .. (it.vendor.npcName or "") .. vLoc
+                else
+                    subTxt = "|cFFFFD050" .. WF.L("Auction House / Craft", "Subasta / Profesión") .. "|r · " .. (it.questTitle or "")
+                end
+                actions[#actions + 1] = {
+                    kind   = "shop",
+                    title  = string.format("%d/%d %s", it.have or 0, it.need or 1, it.itemName or ""),
+                    sub    = subTxt,
+                    btnLbl = isVendor and WF.L("Vendor", "Vendedor") or WF.L("AH", "Subasta"),
+                    accent = isVendor and p.ok or { 0.96, 0.78, 0.30, 1.0 },
+                    data   = it,
+                }
+            end
+        end
+    end
+
+    nearPill._actions = actions
+    if GF.UpdateShoppingPopupIfShown then GF.UpdateShoppingPopupIfShown(actions) end
+
+    if #actions > 0 then
         local gold = { 0.96, 0.78, 0.30, 1.0 }
-        local shopBg = {
-            p.bg[1] * 0.72 + gold[1] * 0.14,
-            p.bg[2] * 0.72 + gold[2] * 0.14,
-            p.bg[3] * 0.72 + gold[3] * 0.14,
-            0.94,
+        local goldBg = {
+            p.bg[1] * 0.70 + gold[1] * 0.16,
+            p.bg[2] * 0.70 + gold[2] * 0.16,
+            p.bg[3] * 0.70 + gold[3] * 0.16,
+            0.95,
         }
-        WF.Theme.StyleBox(nearPill, shopBg, gold, pillOp)
-        nearText:SetTextColor(1.0, 0.86, 0.42)
+        WF.Theme.StyleBox(nearPill, goldBg, gold, pillOp)
+        nearText:SetTextColor(1.0, 0.87, 0.44)
         nearText:SetText(string.format(
-            WF.L("Shopping List: %d %s (AH / Vendor) — Click", "Lista de compras: %d %s (Subasta / Vendedor) — Clic"),
-            #shopList,
-            #shopList == 1 and WF.L("item", "objeto") or WF.L("items", "objetos")
+            "|cFFFFDF6B%s|r  •  |cFFFFFFFF%d|r",
+            WF.L("Action Needed", "Acción necesaria"),
+            #actions
         ))
-        nearPill._shoppingList = shopList
-        nearPill:Show()
+        local wasHidden = not nearPill:IsShown()
+        if wasHidden and WF.Theme and WF.Theme.Anim then
+            WF.Theme.Anim.Show(nearPill, "fast")
+        else
+            nearPill:Show()
+        end
     else
         nearPill:Hide()
+        if GF.HideShoppingPopup then GF.HideShoppingPopup() end
     end
 
     -- Upcoming queue (capped at MAX_QUEUE = 3 steps!)
@@ -1595,7 +1580,7 @@ svcDockBtn:SetScript("OnClick", function(_, btn)
         else
             svcMenu:ClearAllPoints()
             svcMenu:SetPoint("TOPRIGHT", svcDockBtn, "BOTTOMRIGHT", 0, -4)
-            svcMenu:Show()
+            if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(svcMenu, "pop") else svcMenu:Show() end
         end
     end
     StyleServicesDock()
@@ -2006,7 +1991,7 @@ local function MaybeShowCapitalSuggest()
     end
 
     zoneSuggestFrame:SetHeight(114 + shown * 35)
-    zoneSuggestFrame:Show()
+    if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(zoneSuggestFrame, "pop") else zoneSuggestFrame:Show() end
     StyleZoneSuggestPopup()
     if p then return end
 end
@@ -2033,13 +2018,13 @@ shopArt:SetTexCoord(0, 1, 0.15, 0.85)
 local shopHeader = shopPopup:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(shopHeader, 12, "OUTLINE")
 shopHeader:SetPoint("TOPLEFT", shopPopup, "TOPLEFT", 12, -10)
-shopHeader:SetText(WF.L("Quest Shopping List", "Lista de compras de misiones"))
+shopHeader:SetText(WF.L("Action Needed", "Acción necesaria"))
 
 local shopClose = WF.Theme.CreateButton(shopPopup, 20, 18, "x")
 shopClose:SetPoint("TOPRIGHT", shopPopup, "TOPRIGHT", -8, -8)
 shopClose:SetScript("OnClick", function() shopPopup:Hide() end)
 
-local MAX_SHOP_ROWS = 6
+local MAX_SHOP_ROWS = 7
 local shopRows = {}
 for i = 1, MAX_SHOP_ROWS do
     local row = CreateFrame("Frame", nil, shopPopup, "BackdropTemplate")
@@ -2060,36 +2045,55 @@ for i = 1, MAX_SHOP_ROWS do
     sub:SetJustifyH("LEFT")
     sub:SetWordWrap(false)
 
-    local goBtn = WF.Theme.CreateButton(row, 72, 22, WF.L("Go", "Ir"))
+    local goBtn = WF.Theme.CreateButton(row, 74, 22, WF.L("Go", "Ir"))
     goBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
     goBtn:SetScript("OnClick", function()
-        local it = row._item
-        if not it then return end
+        local act = row._action
+        if not act then return end
         shopPopup:Hide()
-        if it.sourceKind == "vendor" and it.vendor then
-            local v = it.vendor
-            local vStep = {
-                kind    = "service",
-                service = "vendor",
-                title   = WF.L("Buy", "Comprar") .. ": " .. (it.itemName or ""),
-                npcName = v.npcName,
-                mapID   = v.mapID,
-                x       = v.x,
-                y       = v.y,
-                note    = (v.mapName and v.mapName ~= "") and (v.npcName .. " (" .. v.mapName .. ")") or v.npcName,
-            }
-            if WF.Services and WF.Services.GoToPoint then
-                WF.Services.GoToPoint(vStep)
-            elseif WF.Nav and WF.Nav.SetManualTarget then
-                WF.Nav.SetManualTarget(vStep)
+        if act.kind == "manual" then
+            if WF.Nav and WF.Nav.ClearManualTarget then WF.Nav.ClearManualTarget() end
+            WF.Print(WF.L("Returned to automatic route.", "De vuelta a la ruta automática."))
+            GF.Refresh()
+        elseif act.kind == "missing" and act.data then
+            if WF.Auto and WF.Auto.GuideToQuestGiver then
+                WF.Auto.GuideToQuestGiver(act.data.questID)
             end
-            WF.Print(string.format(
-                WF.L("Guiding to vendor |cFFFFFFFF%s|r for |cFFFFD100%s|r.",
-                     "Guiando al vendedor |cFFFFFFFF%s|r para |cFFFFD100%s|r."),
-                v.npcName or "Vendor", it.itemName or ""
-            ))
-        elseif WF.Services and WF.Services.Go then
-            WF.Services.Go("auction", WF.L("Auction House", "Subasta"))
+        elseif act.kind == "travel" and WF.Services then
+            if act.data and WF.Services.GoToPoint then
+                WF.Services.GoToPoint(act.data)
+            else
+                WF.Services.Go("flight", WF.L("Flight Master", "Maestro Vuelo"))
+            end
+        elseif act.kind == "alert" and act.data and WF.Services then
+            WF.Services.Go(act.data.service, act.data.label)
+        elseif act.kind == "shop" and act.data then
+            local it = act.data
+            if it.sourceKind == "vendor" and it.vendor then
+                local v = it.vendor
+                local vStep = {
+                    kind    = "service",
+                    service = "vendor",
+                    title   = WF.L("Buy", "Comprar") .. ": " .. (it.itemName or ""),
+                    npcName = v.npcName,
+                    mapID   = v.mapID,
+                    x       = v.x,
+                    y       = v.y,
+                    note    = (v.mapName and v.mapName ~= "") and (v.npcName .. " (" .. v.mapName .. ")") or v.npcName,
+                }
+                if WF.Services and WF.Services.GoToPoint then
+                    WF.Services.GoToPoint(vStep)
+                elseif WF.Nav and WF.Nav.SetManualTarget then
+                    WF.Nav.SetManualTarget(vStep)
+                end
+                WF.Print(string.format(
+                    WF.L("Guiding to vendor |cFFFFFFFF%s|r for |cFFFFD100%s|r.",
+                         "Guiando al vendedor |cFFFFFFFF%s|r para |cFFFFD100%s|r."),
+                    v.npcName or "Vendor", it.itemName or ""
+                ))
+            elseif WF.Services and WF.Services.Go then
+                WF.Services.Go("auction", WF.L("Auction House", "Subasta"))
+            end
         end
     end)
 
@@ -2111,29 +2115,23 @@ local function PopulateShoppingPopup(list)
     WF.Theme.ApplyArt(shopArt, op * 0.92)
     WF.Theme.ApplyGlassSheen(shopPopup, p.accent, 0.20)
     shopHeader:SetTextColor(1.0, 0.86, 0.42)
+    shopHeader:SetText(string.format("%s (%d)", WF.L("Action Needed", "Acción necesaria"), #list))
     shopClose:ApplyTheme()
 
     local shown = math.min(#list, MAX_SHOP_ROWS)
     for i = 1, MAX_SHOP_ROWS do
         local row = shopRows[i]
-        local it = list[i]
-        if it then
-            row._item = it
+        local act = list[i]
+        if act then
+            row._action = act
             WF.Theme.StyleBox(row, p.header, p.border, 0.90)
-            row.lbl:SetText(string.format("|cFFFFFFFF%d/%d %s|r", it.have or 0, it.need or 1, it.itemName or ""))
-            if it.sourceKind == "vendor" and it.vendor then
-                local vLoc = (it.vendor.mapName and it.vendor.mapName ~= "") and (" (" .. it.vendor.mapName .. ")") or ""
-                row.sub:SetText("|cFF45E6C8" .. WF.L("Vendor", "Vendedor") .. ":|r " .. (it.vendor.npcName or "") .. vLoc)
-                row.goBtn.label:SetText(WF.L("Go", "Ir"))
-                row.goBtn:SetActive(true, p.ok)
-            else
-                row.sub:SetText("|cFFFFD050" .. WF.L("Auction House / Craft", "Subasta / Profesión") .. "|r · " .. (it.questTitle or ""))
-                row.goBtn.label:SetText(WF.L("AH", "Subasta"))
-                row.goBtn:SetActive(true, p.accent)
-            end
+            row.lbl:SetText("|cFFFFFFFF" .. tostring(act.title or "") .. "|r")
+            row.sub:SetText(tostring(act.sub or ""))
+            row.goBtn.label:SetText(act.btnLbl or WF.L("Go", "Ir"))
+            row.goBtn:SetActive(true, act.accent or p.accent)
             row:Show()
         else
-            row._item = nil
+            row._action = nil
             row:Hide()
         end
     end
@@ -2159,13 +2157,13 @@ function GF.ToggleShoppingPopup(list)
     shopPopup:ClearAllPoints()
     shopPopup:SetPoint("TOPRIGHT", frame, "TOPLEFT", -8, 0)
     PopulateShoppingPopup(list)
-    shopPopup:Show()
+    if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(shopPopup, "pop") else shopPopup:Show() end
 end
 
 WF.On("THEME_CHANGED", function()
     StyleZoneSuggestPopup()
-    if shopPopup:IsShown() and WF.Router and WF.Router.GetShoppingList then
-        PopulateShoppingPopup(WF.Router.GetShoppingList())
+    if shopPopup:IsShown() and nearPill._actions then
+        PopulateShoppingPopup(nearPill._actions)
     end
 end)
 
@@ -2177,4 +2175,13 @@ end)
 
 WF.On("NAV_TARGET_CHANGED", function()
     GF.Refresh()
+end)
+
+-- Radiant golden-emerald celebration shimmer whenever the player turns in a quest!
+local questAnimEv = CreateFrame("Frame")
+questAnimEv:RegisterEvent("QUEST_TURNED_IN")
+questAnimEv:SetScript("OnEvent", function()
+    if frame:IsShown() and WF.Theme and WF.Theme.Anim then
+        WF.Theme.Anim.FlashSweep(frame, { 0.35, 0.96, 0.62 }, 0.55)
+    end
 end)

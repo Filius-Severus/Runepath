@@ -1729,3 +1729,143 @@ end
 if LootFrame and LootFrame.ScrollBox and LootFrame.ScrollBox.RegisterCallback then
     pcall(LootFrame.ScrollBox.RegisterCallback, LootFrame.ScrollBox, "OnUpdate", RefreshLootQuestBadges, lootBadgeFrame)
 end
+
+-- =============================================================================
+-- 13. Optional Cursor-Anchored GameTooltip (toggled in /rp -> Settings)
+-- =============================================================================
+if type(_G.GameTooltip_SetDefaultAnchor) == "function" then
+    hooksecurefunc("GameTooltip_SetDefaultAnchor", function(tooltip, parent)
+        if WF.db and WF.db.tooltipCursor and tooltip and parent then
+            tooltip:SetOwner(parent, "ANCHOR_CURSOR")
+        end
+    end)
+end
+
+-- =============================================================================
+-- 14. Golden "!" Quest Item Badge on Player Bag Slots
+-- Marks every item in your bags that belongs to one of YOUR active quests,
+-- starts an uncompleted quest, or is flagged as a quest item (so you spot it
+-- at a glance and never sell/delete it by mistake!).
+-- =============================================================================
+local bagQuestItemSet = {}
+
+local function RebuildBagQuestItemSet()
+    wipe(bagQuestItemSet)
+    for itemID in pairs(neededItemsCache) do
+        bagQuestItemSet[itemID] = true
+    end
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo and WF.Data and WF.Data.GetQuest then
+        local num = C_QuestLog.GetNumQuestLogEntries() or 0
+        for i = 1, num do
+            local info = C_QuestLog.GetInfo(i)
+            if info and not info.isHeader and info.questID and info.questID > 0 then
+                local q = WF.Data.GetQuest(info.questID)
+                if q and type(q.objectives) == "table" then
+                    for _, obj in ipairs(q.objectives) do
+                        if obj.kind == "item" and obj.target and obj.target > 0 then
+                            bagQuestItemSet[obj.target] = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function IsBagSlotQuestItem(bag, slot)
+    if not (bag and slot) then return false end
+    local itemID = nil
+    if C_Container and C_Container.GetContainerItemID then
+        itemID = C_Container.GetContainerItemID(bag, slot)
+    elseif GetContainerItemID then
+        itemID = GetContainerItemID(bag, slot)
+    end
+    if not itemID then return false end
+
+    if bagQuestItemSet[itemID] then return true end
+
+    if C_Container and C_Container.GetContainerItemQuestInfo then
+        local okQ, qInfo = pcall(C_Container.GetContainerItemQuestInfo, bag, slot)
+        if okQ and type(qInfo) == "table" then
+            if qInfo.isQuestItem then return true end
+            if qInfo.questID and qInfo.questID > 0 and WF.Engine and not WF.Engine.IsCompleted(qInfo.questID) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function RefreshBagQuestBadges()
+    RebuildBagQuestItemSet()
+
+    -- 1. Combined Bags (WoW Forever / Modern Retail)
+    local combined = _G.ContainerFrameCombinedBags
+    if combined and combined.IsShown and combined:IsShown() then
+        if type(combined.EnumerateValidItems) == "function" then
+            local ok, iter, state, init = pcall(combined.EnumerateValidItems, combined)
+            if ok and type(iter) == "function" then
+                for _, btn in iter, state, init do
+                    if btn then
+                        local bag = btn.GetBagID and btn:GetBagID()
+                        local slot = btn.GetID and btn:GetID()
+                        SetLootIconQuestBadge(btn, IsBagSlotQuestItem(bag, slot))
+                    end
+                end
+            end
+        elseif type(combined.Items) == "table" then
+            for _, btn in ipairs(combined.Items) do
+                if btn and btn.IsShown and btn:IsShown() then
+                    local bag = btn.GetBagID and btn:GetBagID()
+                    local slot = btn.GetID and btn:GetID()
+                    SetLootIconQuestBadge(btn, IsBagSlotQuestItem(bag, slot))
+                end
+            end
+        end
+    end
+
+    -- 2. Individual Classic/Forever ContainerFrames (1..13)
+    for f = 1, 13 do
+        local cf = _G["ContainerFrame" .. f]
+        if cf and cf.IsShown and cf:IsShown() then
+            local bagID = cf.GetID and cf:GetID()
+            local size = cf.size or (bagID and C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerNumSlots(bagID)) or 0
+            for s = 1, size do
+                local btn = _G["ContainerFrame" .. f .. "Item" .. s]
+                if btn then
+                    local slot = btn.GetID and btn:GetID()
+                    SetLootIconQuestBadge(btn, IsBagSlotQuestItem(bagID, slot))
+                end
+            end
+        end
+    end
+end
+
+local bagQuestHooksDone = false
+local function EnsureBagQuestHooks()
+    if bagQuestHooksDone then return end
+    bagQuestHooksDone = true
+    if _G.ContainerFrameCombinedBags and _G.ContainerFrameCombinedBags.UpdateItems and hooksecurefunc then
+        hooksecurefunc(_G.ContainerFrameCombinedBags, "UpdateItems", RefreshBagQuestBadges)
+    end
+    if type(_G.ContainerFrame_Update) == "function" and hooksecurefunc then
+        hooksecurefunc("ContainerFrame_Update", RefreshBagQuestBadges)
+    end
+end
+
+local bagQuestFrame = CreateFrame("Frame")
+bagQuestFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+bagQuestFrame:RegisterEvent("BAG_UPDATE_DELAYED")
+bagQuestFrame:RegisterEvent("QUEST_LOG_UPDATE")
+bagQuestFrame:RegisterEvent("QUEST_ACCEPTED")
+bagQuestFrame:RegisterEvent("QUEST_TURNED_IN")
+bagQuestFrame:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_ENTERING_WORLD" then
+        EnsureBagQuestHooks()
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.10, RefreshBagQuestBadges)
+    else
+        RefreshBagQuestBadges()
+    end
+end)

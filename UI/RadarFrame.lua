@@ -323,12 +323,17 @@ btnArmoryLens:SetPoint("TOPLEFT", btnDots, "BOTTOMLEFT", 0, -5)
 local btnAtlasLens = WF.Theme.CreatePillSwitch(cardNav, 230, 24, WF.L("Atlas Lens", "Atlas Lens"))
 btnAtlasLens:SetPoint("LEFT", btnArmoryLens, "RIGHT", 6, 0)
 
-local btnToggleHUD = WF.Theme.CreatePillSwitch(cardNav, 465, 24, WF.L("Show Guide HUD on Screen", "Mostrar caja de guía en pantalla"))
+local btnToggleHUD = WF.Theme.CreatePillSwitch(cardNav, 229, 24, WF.L("Show Guide HUD", "Mostrar caja guía"))
 btnToggleHUD:SetPoint("TOPLEFT", btnArmoryLens, "BOTTOMLEFT", 0, -5)
+
+local btnTooltipCursor = WF.Theme.CreatePillSwitch(cardNav, 230, 24, WF.L("Tooltip at Cursor", "Tooltip en cursor"))
+btnTooltipCursor:SetPoint("LEFT", btnToggleHUD, "RIGHT", 6, 0)
 
 local trailLabel = cardNav:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(trailLabel, 10)
-trailLabel:SetPoint("TOPLEFT", btnToggleHUD, "BOTTOMLEFT", 0, -8)
+trailLabel:SetPoint("TOPLEFT", btnToggleHUD, "BOTTOMLEFT", 0, -9)
+trailLabel:SetJustifyH("LEFT")
+trailLabel:SetWordWrap(false)
 trailLabel:SetText(WF.L("MINIMAP STYLE", "ESTILO MINIMAPA"))
 
 local TRAIL_STYLES = {
@@ -339,8 +344,10 @@ local TRAIL_STYLES = {
 }
 local trailBtns = {}
 for idx, st in ipairs(TRAIL_STYLES) do
-    local b = WF.Theme.CreateButton(cardNav, 90, 20, WF.L(st.en, st.es))
-    b:SetPoint("LEFT", trailLabel, "RIGHT", 10 + (idx - 1) * 94, 0)
+    local b = WF.Theme.CreateButton(cardNav, 84, 20, WF.L(st.en, st.es))
+    local rightOff = -12 - (#TRAIL_STYLES - idx) * 88
+    b:SetPoint("RIGHT", cardNav, "RIGHT", rightOff, 0)
+    b:SetPoint("TOP", btnToggleHUD, "BOTTOM", 0, -6)
     b._trailId = st.id
     b:SetScript("OnClick", function()
         if WF.db then WF.db.trailStyle = st.id end
@@ -349,6 +356,7 @@ for idx, st in ipairs(TRAIL_STYLES) do
     end)
     trailBtns[idx] = b
 end
+trailLabel:SetPoint("RIGHT", trailBtns[1], "LEFT", -6, 0)
 
 -- Card 3: Appearance & Themes (164 px for 4x3 themes + sliders)
 local cardTheme = CreateFrame("Frame", nil, settingsPanel, "BackdropTemplate")
@@ -356,9 +364,19 @@ cardTheme:SetPoint("TOPLEFT", cardNav, "BOTTOMLEFT", 0, -8)
 cardTheme:SetPoint("TOPRIGHT", cardNav, "BOTTOMRIGHT", 0, -8)
 cardTheme:SetHeight(164)
 
+local btnAnimations = WF.Theme.CreatePillSwitch(cardTheme, 152, 20, WF.L("Smooth Animations", "Animaciones"))
+btnAnimations:SetPoint("TOPRIGHT", cardTheme, "TOPRIGHT", -10, -4)
+btnAnimations:SetScript("OnClick", function()
+    if WF.db then WF.db.animations = (WF.db.animations == false) end
+    RF.Refresh()
+end)
+
 local secTheme = cardTheme:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(secTheme, 10)
 secTheme:SetPoint("TOPLEFT", cardTheme, "TOPLEFT", 12, -8)
+secTheme:SetPoint("RIGHT", btnAnimations, "LEFT", -8, 0)
+secTheme:SetJustifyH("LEFT")
+secTheme:SetWordWrap(false)
 secTheme:SetText(WF.L("APPEARANCE & THEMES", "APARIENCIA Y TEMAS"))
 
 local themeBtns = {}
@@ -395,15 +413,18 @@ for idx, id in ipairs(WF.Theme.ORDER) do
     themeBtns[idx] = b
 end
 
--- Opacity & Arrow Sliders inside bottom of Appearance card
+-- Opacity & Arrow Sliders inside bottom of Appearance card (pinned left & right so zero overflow in ANY language!)
 local opLabel = cardTheme:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(opLabel, 11)
+WF.Theme.SetFont(opLabel, 10.5)
 opLabel:SetPoint("BOTTOMLEFT", cardTheme, "BOTTOMLEFT", 12, 14)
+opLabel:SetWidth(68)
+opLabel:SetJustifyH("LEFT")
+opLabel:SetWordWrap(false)
 opLabel:SetText(WF.L("Opacity", "Opacidad"))
 
 local opSlider = CreateFrame("Slider", "RunepathOpacitySlider", cardTheme, "BackdropTemplate")
-opSlider:SetPoint("LEFT", opLabel, "RIGHT", 8, 0)
-opSlider:SetSize(112, 14)
+opSlider:SetPoint("LEFT", opLabel, "RIGHT", 6, 0)
+opSlider:SetSize(104, 14)
 opSlider:SetOrientation("HORIZONTAL")
 opSlider:SetMinMaxValues(0, 100)
 opSlider:SetValueStep(5)
@@ -422,18 +443,20 @@ opThumb:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
 opSlider:SetThumbTexture(opThumb)
 
 local opValText = cardTheme:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(opValText, 11)
+WF.Theme.SetFont(opValText, 10.5)
 opValText:SetPoint("LEFT", opSlider, "RIGHT", 6, 0)
 opValText:SetWidth(36)
+opValText:SetJustifyH("LEFT")
 
-local arrLabel = cardTheme:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(arrLabel, 11)
-arrLabel:SetPoint("LEFT", opValText, "RIGHT", 14, 0)
-arrLabel:SetText(WF.L("Arrow", "Flecha"))
+local arrValText = cardTheme:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(arrValText, 10.5)
+arrValText:SetPoint("BOTTOMRIGHT", cardTheme, "BOTTOMRIGHT", -12, 14)
+arrValText:SetWidth(38)
+arrValText:SetJustifyH("RIGHT")
 
 local arrSlider = CreateFrame("Slider", "RunepathArrowSizeSlider", cardTheme, "BackdropTemplate")
-arrSlider:SetPoint("LEFT", arrLabel, "RIGHT", 8, 0)
-arrSlider:SetSize(112, 14)
+arrSlider:SetPoint("RIGHT", arrValText, "LEFT", -6, 0)
+arrSlider:SetSize(104, 14)
 arrSlider:SetOrientation("HORIZONTAL")
 arrSlider:SetMinMaxValues(60, 200)
 arrSlider:SetValueStep(5)
@@ -451,9 +474,13 @@ arrThumb:SetSize(12, 12)
 arrThumb:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
 arrSlider:SetThumbTexture(arrThumb)
 
-local arrValText = cardTheme:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(arrValText, 11)
-arrValText:SetPoint("LEFT", arrSlider, "RIGHT", 6, 0)
+local arrLabel = cardTheme:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(arrLabel, 10.5)
+arrLabel:SetPoint("RIGHT", arrSlider, "LEFT", -6, 0)
+arrLabel:SetPoint("LEFT", opValText, "RIGHT", 6, 0)
+arrLabel:SetJustifyH("RIGHT")
+arrLabel:SetWordWrap(false)
+arrLabel:SetText(WF.L("Arrow", "Flecha"))
 
 -- Tooltips for Settings controls
 btnHideBlizz:HookScript("OnEnter", function(self)
@@ -849,6 +876,11 @@ btnHideBlizz:SetScript("OnClick", function()
     RF.Refresh()
 end)
 
+btnTooltipCursor:SetScript("OnClick", function()
+    WF.db.tooltipCursor = not WF.db.tooltipCursor
+    RF.Refresh()
+end)
+
 btnSameCont:SetScript("OnClick", function() WF.db.sameContFirst = not WF.db.sameContFirst; RF.Refresh() end)
 btnOpenCur:SetScript("OnClick", function()
     local curMap = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
@@ -1023,6 +1055,8 @@ function RF.Refresh()
         btnHideBlizz:SetWarning(true)
     else
         btnHideBlizz:SetActive(cfg.hideBlizzTracker == true)
+    btnTooltipCursor:SetActive(cfg.tooltipCursor == true)
+    btnAnimations:SetActive(cfg.animations ~= false)
     end
 
     local curTrail = cfg.trailStyle or "chevron"
@@ -1220,7 +1254,7 @@ function RF.OpenTab(tabId)
     if tabId then currentTab = tabId end
     RF.ApplyTheme()
     RF.Refresh()
-    frame:Show()
+    if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(frame, "pop") else frame:Show() end
 end
 
 function RF.Toggle()
@@ -1229,7 +1263,7 @@ function RF.Toggle()
     else
         RF.ApplyTheme()
         RF.Refresh()
-        frame:Show()
+        if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(frame, "pop") else frame:Show() end
     end
 end
 

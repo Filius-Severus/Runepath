@@ -575,3 +575,159 @@ function Theme.Cycle()
     end
     Theme.Select(Theme.ORDER[nextIdx])
 end
+
+-- =============================================================================
+-- Runepath Motion Engine (Zero-Idle-CPU Smooth Transitions & Shimmer Effects)
+-- Combat-safe, 100% toggleable via WF.db.animations (/rp -> Settings)
+-- =============================================================================
+function Theme.AnimationsEnabled()
+    return (WF.db == nil) or (WF.db.animations ~= false)
+end
+
+local Anim = {}
+Theme.Anim = Anim
+
+local activeAnims = {}
+local animDriver = CreateFrame("Frame")
+local driverRunning = false
+
+local function EaseOutCubic(t)
+    local u = 1 - t
+    return 1 - u * u * u
+end
+
+local function StepAnims(_, elapsed)
+    local dt = math.min(0.05, elapsed or 0.016)
+    local anyLeft = false
+    for key, a in pairs(activeAnims) do
+        a.t = a.t + dt
+        local p = (a.dur > 0) and math.min(1, a.t / a.dur) or 1
+        local e = EaseOutCubic(p)
+        local ok = pcall(a.fn, e, p)
+        if not ok or p >= 1 then
+            activeAnims[key] = nil
+        else
+            anyLeft = true
+        end
+    end
+    if not anyLeft then
+        animDriver:SetScript("OnUpdate", nil)
+        driverRunning = false
+    end
+end
+
+local function StartAnim(key, dur, fn)
+    activeAnims[key] = { t = 0, dur = dur, fn = fn }
+    if not driverRunning then
+        driverRunning = true
+        animDriver:SetScript("OnUpdate", StepAnims)
+    end
+end
+
+local function EaseOutBack(t)
+    local c1 = 1.45
+    local c3 = c1 + 1
+    local u = t - 1
+    return 1 + c3 * u * u * u + c1 * u * u
+end
+
+-- Smooth fade-in (+ lively elastic scale pop) when revealing a frame/popup
+function Anim.Show(frame, style)
+    if not frame then return end
+    frame:Show()
+    if not Theme.AnimationsEnabled() then
+        frame:SetAlpha(1)
+        if style == "pop" and not (InCombatLockdown and InCombatLockdown()) then
+            frame:SetScale(1)
+        end
+        return
+    end
+    local doPop = (style == "pop") and not (InCombatLockdown and InCombatLockdown())
+    local dur = (style == "fast") and 0.24 or 0.28
+    frame:SetAlpha(0.0)
+    if doPop then frame:SetScale(0.88) end
+    StartAnim(frame, dur, function(e, p)
+        if not frame:IsShown() then return end
+        frame:SetAlpha(p >= 1 and 1 or e)
+        if doPop and not (InCombatLockdown and InCombatLockdown()) then
+            local s = (p >= 1) and 1 or (0.88 + 0.12 * EaseOutBack(p))
+            frame:SetScale(s)
+        end
+    end)
+end
+
+-- Silky text transition fade when step title/detail updates
+function Anim.FadeText(fs, dur)
+    if not fs then return end
+    if not Theme.AnimationsEnabled() then
+        fs:SetAlpha(1)
+        return
+    end
+    fs:SetAlpha(0.05)
+    StartAnim(fs, dur or 0.34, function(e, p)
+        fs:SetAlpha(p >= 1 and 1 or (0.05 + 0.95 * e))
+    end)
+end
+
+-- Radiant luminous light-sweep shimmer across a card (step change / quest complete!)
+function Anim.FlashSweep(frame, col, dur)
+    if not frame or not Theme.AnimationsEnabled() or not frame:IsShown() then return end
+    local pal = Theme.Get()
+    local c = col or pal.accent
+    if not frame._rpSweep then
+        local clip = CreateFrame("Frame", nil, frame)
+        clip:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -2)
+        clip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
+        clip:SetClipsChildren(true)
+        clip:SetFrameLevel((frame:GetFrameLevel() or 10) + 8)
+
+        local beam = clip:CreateTexture(nil, "OVERLAY", nil, 7)
+        beam:SetWidth(96)
+        beam:SetPoint("TOP", clip, "TOP", 0, 0)
+        beam:SetPoint("BOTTOM", clip, "BOTTOM", 0, 0)
+        beam:SetBlendMode("ADD")
+        beam:SetTexture("Interface\\Buttons\\WHITE8X8")
+        if CreateColor and beam.SetGradient then
+            beam:SetGradient("HORIZONTAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, 0.85))
+        end
+
+        local flash = clip:CreateTexture(nil, "OVERLAY", nil, 6)
+        flash:SetAllPoints(clip)
+        flash:SetBlendMode("ADD")
+        flash:SetColorTexture(1, 1, 1, 0)
+
+        frame._rpSweep = { clip = clip, beam = beam, flash = flash }
+    end
+
+    local sw = frame._rpSweep
+    local w = frame:GetWidth() or 260
+    sw.clip:Show()
+    sw.beam:SetVertexColor(c[1], c[2], c[3], 0.85)
+    sw.flash:SetColorTexture(c[1], c[2], c[3], 0.30)
+
+    StartAnim(sw.clip, dur or 0.62, function(e, p)
+        if p >= 1 or not frame:IsShown() then
+            sw.clip:Hide()
+            return
+        end
+        local xOff = -96 + (w + 192) * e
+        sw.beam:ClearAllPoints()
+        sw.beam:SetPoint("TOPLEFT", sw.clip, "TOPLEFT", xOff, 0)
+        sw.beam:SetPoint("BOTTOMLEFT", sw.clip, "BOTTOMLEFT", xOff, 0)
+        local fade = math.sin(p * math.pi)
+        sw.beam:SetAlpha(fade * 0.85)
+        sw.flash:SetColorTexture(c[1], c[2], c[3], fade * 0.28)
+    end)
+end
+
+-- Smooth fade-in on GameTooltip when animations are enabled
+if GameTooltip and GameTooltip.HookScript then
+    GameTooltip:HookScript("OnShow", function(self)
+        if not Theme.AnimationsEnabled() then return end
+        self:SetAlpha(0.05)
+        StartAnim("RP_TOOLTIP", 0.16, function(e, p)
+            if not self:IsShown() then return end
+            self:SetAlpha(p >= 1 and 1 or (0.05 + 0.95 * e))
+        end)
+    end)
+end

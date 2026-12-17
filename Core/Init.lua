@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "1.1.1-beta"
+WF.Version = "1.2.0-beta"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -51,6 +51,8 @@ local DEFAULTS = {
     trailStyle       = "chevron",  -- "chevron" | "ribbon" | "diamond" | "dash"
     autoAimHere      = true,       -- Silent automatic nearby turn-in/accept prioritization (220 yd)
     hideBlizzTracker = false,      -- Hide Blizzard Objective Tracker cleanly
+    tooltipCursor    = false,      -- Anchor default GameTooltip to mouse cursor
+    animations       = true,       -- Smooth modern UI transitions & quest-complete shimmer
     autoQuest        = true,       -- Auto-accept / auto-turn-in (hold Shift to pause)
     hereRadius       = 220,        -- Fixed optimal nearby detection radius (220 yd)
     -- Appearance

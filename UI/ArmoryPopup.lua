@@ -153,7 +153,7 @@ function Popup.ShowEntry(entry, queueCount)
     subLbl:SetText(slotTxt .. boeTxt .. qTxt)
 
     pctLbl:SetText(entry.pct and entry.pct >= 100 and WF.L("NEW", "NUEVO") or string.format("+%d%%", entry.pct or 0))
-    frame:Show()
+    if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(frame, "pop") else frame:Show() end
 end
 
 function Popup.Hide()

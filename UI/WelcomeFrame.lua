@@ -44,7 +44,7 @@ end)
 local verLbl = frame:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(verLbl, 10)
 verLbl:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -12)
-verLbl:SetText("v" .. tostring(WF.Version or "1.1.1-beta"))
+verLbl:SetText("v" .. tostring(WF.Version or "1.2.0-beta"))
 
 local btnClose = WF.Theme.CreateButton(frame, 22, 22, "X")
 btnClose:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -10)
@@ -258,7 +258,7 @@ end
 function Welcome.Show()
     Welcome.ApplyTheme()
     Welcome.Refresh()
-    frame:Show()
+    if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(frame, "pop") else frame:Show() end
 end
 
 WF.On("THEME_CHANGED", function()
