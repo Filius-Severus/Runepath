@@ -3591,6 +3591,116 @@ for code, tbl in pairs(V11_ALL_LOCALES) do
     end
 end
 
+local FARM_DENSITY_LOCALES = {
+    esES = {
+        ["Combo Spot — Multiple objectives here!"] = "Zona combo — ¡Varios objetivos aquí!",
+        ["Best Farm Spot (%d spawns)"] = "Mejor zona de farmeo (%d objetivos)",
+        ["Good Density (%d spawns)"] = "Buena densidad (%d objetivos)",
+        ["Low Density (%d spawns) — try a Best Spot"] = "Pocos objetivos (%d) — busca una Mejor zona",
+    },
+    deDE = {
+        ["Combo Spot — Multiple objectives here!"] = "Kombo-Spot — Mehrere Ziele hier!",
+        ["Best Farm Spot (%d spawns)"] = "Bester Farm-Spot (%d Spawns)",
+        ["Good Density (%d spawns)"] = "Gute Dichte (%d Spawns)",
+        ["Low Density (%d spawns) — try a Best Spot"] = "Wenige Gegner (%d) — nutze einen Top-Spot",
+    },
+    frFR = {
+        ["Combo Spot — Multiple objectives here!"] = "Zone combo — Plusieurs objectifs ici !",
+        ["Best Farm Spot (%d spawns)"] = "Meilleure zone (%d apparitions)",
+        ["Good Density (%d spawns)"] = "Bonne densité (%d apparitions)",
+        ["Low Density (%d spawns) — try a Best Spot"] = "Peu de monstres (%d) — cherchez une meilleure zone",
+    },
+    ptBR = {
+        ["Combo Spot — Multiple objectives here!"] = "Zona combo — Vários objetivos aqui!",
+        ["Best Farm Spot (%d spawns)"] = "Melhor zona de farm (%d spawns)",
+        ["Good Density (%d spawns)"] = "Boa densidade (%d spawns)",
+        ["Low Density (%d spawns) — try a Best Spot"] = "Poucos mobs (%d) — procure uma Melhor zona",
+    },
+    ruRU = {
+        ["Combo Spot — Multiple objectives here!"] = "Комбо-точка — Несколько целей здесь!",
+        ["Best Farm Spot (%d spawns)"] = "Лучшая точка фарма (%d мобов)",
+        ["Good Density (%d spawns)"] = "Хорошая плотность (%d мобов)",
+        ["Low Density (%d spawns) — try a Best Spot"] = "Мало мобов (%d) — выберите лучшую точку",
+    },
+    koKR = {
+        ["Combo Spot — Multiple objectives here!"] = "콤보 지점 — 여러 목표가 함께 있음!",
+        ["Best Farm Spot (%d spawns)"] = "최고 파밍 지점 (%d마리)",
+        ["Good Density (%d spawns)"] = "밀집도 좋음 (%d마리)",
+        ["Low Density (%d spawns) — try a Best Spot"] = "개체 적음 (%d마리) — 최고 지점 추천",
+    },
+    zhCN = {
+        ["Combo Spot — Multiple objectives here!"] = "复合刷怪点 — 多个目标重叠！",
+        ["Best Farm Spot (%d spawns)"] = "最佳刷怪点（%d 处刷新）",
+        ["Good Density (%d spawns)"] = "密度良好（%d 处刷新）",
+        ["Low Density (%d spawns) — try a Best Spot"] = "怪物较少（%d 处）— 建议去最佳刷怪点",
+    },
+    zhTW = {
+        ["Combo Spot — Multiple objectives here!"] = "複合刷怪點 — 多個目標重疊！",
+        ["Best Farm Spot (%d spawns)"] = "最佳刷怪點（%d 處刷新）",
+        ["Good Density (%d spawns)"] = "密度良好（%d 處刷新）",
+        ["Low Density (%d spawns) — try a Best Spot"] = "怪物較少（%d 處）— 建議去最佳刷怪點",
+    },
+}
+FARM_DENSITY_LOCALES.esMX = FARM_DENSITY_LOCALES.esES
+for code, tbl in pairs(FARM_DENSITY_LOCALES) do
+    if T[code] then
+        for k, v in pairs(tbl) do
+            T[code][k] = v
+        end
+    end
+end
+
+local LIVE_BADGE_LOCALES = {
+    esES = {
+        ["Live"] = "Directo",
+        ["Live Game Guidance"] = "Guía en directo (Blizzard)",
+        ["This quest is very new or doesn't have every objective in the database yet. Runepath is guiding you with the game's built-in waypoint, which may be more general than our usual step-by-step guide."] = "Esta misión es muy nueva o aún no tiene todos sus objetivos en la base de datos. Runepath te guía con la marca directa del propio juego, que puede ser más general que nuestra guía habitual.",
+    },
+    deDE = {
+        ["Live"] = "Live",
+        ["Live Game Guidance"] = "Live-Spielmarkierung (Blizzard)",
+        ["This quest is very new or doesn't have every objective in the database yet. Runepath is guiding you with the game's built-in waypoint, which may be more general than our usual step-by-step guide."] = "Diese Quest ist sehr neu oder noch nicht vollständig in der Datenbank erfasst. Runepath nutzt die eingebaute Spielmarkierung, die etwas allgemeiner sein kann als unser üblicher Guide.",
+    },
+    frFR = {
+        ["Live"] = "Direct",
+        ["Live Game Guidance"] = "Guidage en direct (Blizzard)",
+        ["This quest is very new or doesn't have every objective in the database yet. Runepath is guiding you with the game's built-in waypoint, which may be more general than our usual step-by-step guide."] = "Cette quête est très récente ou n'a pas encore tous ses objectifs en base de données. Runepath utilise le repère intégré du jeu, parfois plus général que notre guide habituel.",
+    },
+    ptBR = {
+        ["Live"] = "Ao vivo",
+        ["Live Game Guidance"] = "Guia ao vivo (Blizzard)",
+        ["This quest is very new or doesn't have every objective in the database yet. Runepath is guiding you with the game's built-in waypoint, which may be more general than our usual step-by-step guide."] = "Esta missão é muito nova ou ainda não tem todos os objetivos no banco de dados. O Runepath está guiando você pelo marcador nativo do jogo, que pode ser mais geral que nosso guia habitual.",
+    },
+    ruRU = {
+        ["Live"] = "Вживую",
+        ["Live Game Guidance"] = "Метка игры (Blizzard)",
+        ["This quest is very new or doesn't have every objective in the database yet. Runepath is guiding you with the game's built-in waypoint, which may be more general than our usual step-by-step guide."] = "Это задание очень новое или ещё не полностью внесено в базу. Runepath ведёт вас по встроенной метке игры, которая может быть менее точной, чем наш обычный маршрут.",
+    },
+    koKR = {
+        ["Live"] = "실시간",
+        ["Live Game Guidance"] = "게임 실시간 안내 (Blizzard)",
+        ["This quest is very new or doesn't have every objective in the database yet. Runepath is guiding you with the game's built-in waypoint, which may be more general than our usual step-by-step guide."] = "이 퀘스트는 신규 퀘스트이거나 데이터베이스에 아직 모든 목표가 등록되지 않았습니다. Runepath가 게임 기본 경로로 안내하며 일반 가이드보다 대략적일 수 있습니다.",
+    },
+    zhCN = {
+        ["Live"] = "实时",
+        ["Live Game Guidance"] = "游戏实时指引（暴雪）",
+        ["This quest is very new or doesn't have every objective in the database yet. Runepath is guiding you with the game's built-in waypoint, which may be more general than our usual step-by-step guide."] = "该任务较新或数据库暂未收录全部目标。Runepath 正在使用游戏自带的实时路径点为您导航，可能比常规分步指引略显宽泛。",
+    },
+    zhTW = {
+        ["Live"] = "即時",
+        ["Live Game Guidance"] = "遊戲即時指引（暴雪）",
+        ["This quest is very new or doesn't have every objective in the database yet. Runepath is guiding you with the game's built-in waypoint, which may be more general than our usual step-by-step guide."] = "該任務較新或資料庫暫未收錄全部目標。Runepath 正在使用遊戲內建的即時路徑點為您導航，可能比常規分步指引略顯寬泛。",
+    },
+}
+LIVE_BADGE_LOCALES.esMX = LIVE_BADGE_LOCALES.esES
+for code, tbl in pairs(LIVE_BADGE_LOCALES) do
+    if T[code] then
+        for k, v in pairs(tbl) do
+            T[code][k] = v
+        end
+    end
+end
+
 local activeDict = T[loc]
 
 -- Dynamic lookup: checks full 10-language dictionary first, then optional es fallback, then en

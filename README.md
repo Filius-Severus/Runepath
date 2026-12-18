@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-1.2.0--beta-2ECC71?style=for-the-badge" alt="Version 1.2.0-beta" />
+  <img src="https://img.shields.io/badge/Version-1.3.0--beta-2ECC71?style=for-the-badge" alt="Version 1.3.0-beta" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -18,7 +18,7 @@
 **Runepath Leveling Guide** is a free, open-source, **dynamic 3D leveling guide, World Map overlay & gear advisor** built for **World of Warcraft: Forever**. No rigid step-by-step checklists that break when you skip a quest, run a dungeon, or play with friends — Runepath reads your live character and the real 3D terrain of Azeroth to guide you smoothly from level 1 to 60 in **Auto** or **Manual** mode.
 
 > [!NOTE]
-> **Open Beta (`v1.2.0-beta`) — Thank You for Testing!**
+> **Open Beta (`v1.3.0-beta`) — Thank You for Testing!**
 > Runepath is currently in **active Open Beta**, so some bugs, rough edges, or missing quest details are expected as we polish everything together. Every bug report, screenshot, or suggestion genuinely helps make Runepath better for the whole WoW Forever community — **thank you so much for your patience, help, and collaboration!**
 >
 > Found a bug or have an idea? Come say hi in our Discord: **https://discord.gg/gpDjnup49x** *(tip: type `/rp log` in-game for quick diagnostics)*.

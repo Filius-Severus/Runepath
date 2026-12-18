@@ -43,10 +43,12 @@ local TEX_DASH    = "Interface\\AddOns\\Runepath\\Media\\trail_dash.png"
 local PIN_ACCEPT  = "Interface\\AddOns\\Runepath\\Media\\pin_accept.png"
 local PIN_TURNIN  = "Interface\\AddOns\\Runepath\\Media\\pin_turnin.png"
 local PIN_CORPSE  = "Interface\\AddOns\\Runepath\\Media\\pin_corpse.png"
-local LENS_KILL        = "Interface\\AddOns\\Runepath\\Media\\lens_kill.png"
-local LENS_LOOT        = "Interface\\AddOns\\Runepath\\Media\\lens_loot.png"
-local LENS_OBJECT      = "Interface\\AddOns\\Runepath\\Media\\lens_object.png"
-local LENS_TALK        = "Interface\\AddOns\\Runepath\\Media\\lens_talk.png"
+local PIN_GEM          = "Interface\\AddOns\\Runepath\\Media\\pin_gem.png"
+local PING_RING_TEX    = "Interface\\Minimap\\Ping\\ping2"
+local LENS_KILL        = PIN_GEM
+local LENS_LOOT        = PIN_GEM
+local LENS_OBJECT      = PIN_GEM
+local LENS_TALK        = PIN_GEM
 local LENS_ZONE_FILL   = "Interface\\AddOns\\Runepath\\Media\\lens_zone_fill.png"
 local LENS_ZONE_BORDER = "Interface\\AddOns\\Runepath\\Media\\lens_zone_border.png"
 
@@ -124,8 +126,20 @@ local function ShowPinTooltip(anchor, step)
                 or  WF.L("High-level enemies nearby — caution!", "Enemigos de nivel alto — ¡precaución!")
             GameTooltip:AddLine(warnTxt, p.danger[1], p.danger[2], p.danger[3])
         end
+        local starIco = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:12:12:0:0|t "
+        if step.isComboSpot then
+            GameTooltip:AddLine(starIco .. WF.L("Combo Spot — Multiple objectives here!", "Zona combo — ¡Varios objetivos aquí!"), 1.00, 0.84, 0.28)
+        end
         if step.spawnCount and step.spawnCount > 1 then
-            GameTooltip:AddLine(string.format(WF.L("%d spawns in this camp", "%d apariciones en esta zona"), step.spawnCount), 0.58, 0.62, 0.68)
+            if step.farmTier == "best" then
+                GameTooltip:AddLine(starIco .. string.format(WF.L("Best Farm Spot (%d spawns)", "Mejor zona de farmeo (%d objetivos)"), step.spawnCount), 0.34, 0.94, 0.56)
+            elseif step.farmTier == "good" then
+                GameTooltip:AddLine(string.format(WF.L("Good Density (%d spawns)", "Buena densidad (%d objetivos)"), step.spawnCount), 0.45, 0.86, 0.96)
+            elseif step.farmTier == "low" then
+                GameTooltip:AddLine(string.format(WF.L("Low Density (%d spawns) — try a Best Spot", "Pocos objetivos (%d) — busca una Mejor zona"), step.spawnCount), 0.96, 0.68, 0.32)
+            else
+                GameTooltip:AddLine(string.format(WF.L("%d spawns in this camp", "%d apariciones en esta zona"), step.spawnCount), 0.58, 0.62, 0.68)
+            end
         end
     end
 
@@ -695,32 +709,53 @@ local function RenderSecondaryPin(slot, st, cx, cy, invScale, p)
     slot.glyph:Hide()
 
     if st.kind == "objective" and st.objKind and LENS_ICON_BY_KIND[st.objKind] then
+        local isPrime = (st.isComboSpot == true) or (st.farmTier == "best")
         local c = p.accent
         if st.isHighLevel then
             c = p.danger
-        elseif st.isPreFarm then
-            c = { 1.00, 0.82, 0.28 }
+        elseif isPrime or st.isPreFarm then
+            c = { 1.00, 0.84, 0.24 }
         elseif st.objKind == "kill" then
             c = p.warn
         elseif st.objKind == "talk" then
             c = p.ok
         end
 
-        slot.hit:SetSize(21, 21)
-        slot.ring:SetTexture(CIRCLE_TEX)
-        slot.ring:SetSize(21, 21)
-        slot.ring:SetVertexColor(c[1], c[2], c[3], st.isPreFarm and 0.65 or 0.45)
-        slot.ring:Show()
+        if isPrime then
+            slot.hit:SetSize(28, 28)
+            slot.ring:SetTexture(PING_RING_TEX)
+            slot.ring:SetBlendMode("ADD")
+            slot.ring:SetSize(28, 28)
+            slot.ring:SetVertexColor(c[1], c[2], c[3], 0.96)
+            slot.ring:Show()
 
-        slot.bg:SetTexture(CIRCLE_TEX)
-        slot.bg:SetSize(18, 18)
-        slot.bg:SetVertexColor(0.03, 0.04, 0.06, 0.92)
-        slot.bg:Show()
+            slot.bg:SetTexture(CIRCLE_TEX)
+            slot.bg:SetSize(16, 16)
+            slot.bg:SetVertexColor(0.04, 0.05, 0.08, 0.94)
+            slot.bg:Show()
 
-        slot.icon:SetTexture(LENS_ICON_BY_KIND[st.objKind])
-        slot.icon:SetSize(14, 14)
-        slot.icon:SetVertexColor(c[1], c[2], c[3], 1.0)
-        slot.icon:Show()
+            slot.icon:SetTexture(PIN_GEM)
+            slot.icon:SetSize(11, 11)
+            slot.icon:SetVertexColor(1.0, 0.94, 0.72, 1.0)
+            slot.icon:Show()
+        else
+            slot.hit:SetSize(16, 16)
+            slot.ring:SetBlendMode("BLEND")
+            slot.ring:SetTexture(CIRCLE_TEX)
+            slot.ring:SetSize(16, 16)
+            slot.ring:SetVertexColor(c[1], c[2], c[3], 0.60)
+            slot.ring:Show()
+
+            slot.bg:SetTexture(CIRCLE_TEX)
+            slot.bg:SetSize(13, 13)
+            slot.bg:SetVertexColor(0.04, 0.05, 0.08, 0.94)
+            slot.bg:Show()
+
+            slot.icon:SetTexture(PIN_GEM)
+            slot.icon:SetSize(8.5, 8.5)
+            slot.icon:SetVertexColor(c[1] * 0.45 + 0.55, c[2] * 0.45 + 0.55, c[3] * 0.45 + 0.55, 1.0)
+            slot.icon:Show()
+        end
     elseif st.kind == "objective" then
         slot.hit:SetSize(26, 26)
         slot.ring:SetTexture(CIRCLE_TEX)
@@ -737,6 +772,7 @@ local function RenderSecondaryPin(slot, st, cx, cy, invScale, p)
     else
         local c = (st.kind == "turnin") and p.ok or p.accent
         slot.hit:SetSize(20, 20)
+        slot.ring:SetBlendMode("BLEND")
         slot.ring:SetTexture((st.kind == "turnin") and PIN_TURNIN or PIN_ACCEPT)
         slot.ring:SetSize(20, 20)
         slot.ring:SetVertexColor(c[1], c[2], c[3], 0.96)

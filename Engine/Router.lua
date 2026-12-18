@@ -326,6 +326,9 @@ local function MakeStep(kind, questID, level, mapID, pt, extra)
         npcName          = pt and pt.name or nil,
         npcId            = pt and pt.id or nil,
         mobMax           = pt and pt.maxLvl or nil,
+        farmTier         = pt and pt.farmTier or nil,
+        isComboSpot      = pt and pt.isComboSpot or false,
+        spawnCount       = pt and pt.spawnCount or nil,
         isLive           = pt and pt.live or false,
         isGroup          = extra and extra.isGroup or false,
         objs             = extra and extra.objs or nil,
@@ -407,9 +410,16 @@ end
 
 -- Recompute dynamic In-Site route for Router.activeMapID
 function Router.Rebuild(fromWalkCost)
+    -- Remember current #1 step for anti-jitter hysteresis (prevents flipping targets every 2 steps!)
+    local prevTop = Router.steps and Router.steps[1]
+    local prevTopKey = (prevTop and prevTop.kind ~= "done") and StepCostKey(prevTop) or nil
+
     wipe(Router.steps)
     wipe(Router.nearby)
     wipe(Router.coLocated)
+    if WF.AtlasLens and WF.AtlasLens.Invalidate then
+        WF.AtlasLens.Invalidate()
+    end
     RefreshLiveProgressTracker()
 
     local pMap, px, py = WF.Engine.GetPlayerPosition()
@@ -814,6 +824,12 @@ function Router.Rebuild(fromWalkCost)
 
             if not (s.x and s.y) then
                 bias = bias + 5000
+            end
+
+            -- Anti-jitter hysteresis: keep the current #1 step locked unless another option is genuinely
+            -- much better (e.g. >165 yd closer, freshly progressed, or current step completed).
+            if isFirstPick and prevTopKey and StepCostKey(s) == prevTopKey then
+                bias = bias - 165
             end
 
             local score = d * mult + bias

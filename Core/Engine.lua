@@ -9,10 +9,66 @@ local _, WF = ...
 local Engine = {}
 WF.Engine = Engine
 
-function Engine.IsEliteOrGroupQuest(q)
+local eliteQuestCache = {}
+
+local function IsAllEliteNpcs(npcList)
+    if type(npcList) ~= "table" or #npcList == 0 then return false end
+    for i = 1, #npcList do
+        local npc = npcList[i]
+        local r = npc and tonumber(npc.rank) or 0
+        if r ~= 1 and r ~= 3 then return false end
+    end
+    return true
+end
+
+function Engine.IsEliteOrGroupQuest(q, mapID)
     if not q then return false end
     local qt = tonumber(q.type) or 0
-    return (qt == 1 or qt == 62 or qt == 81)
+    if qt == 1 or qt == 62 or qt == 81 then return true end
+    local qid = q.id
+    if qid and eliteQuestCache[qid] ~= nil then
+        return eliteQuestCache[qid]
+    end
+    local isEl = false
+    local DB = WF.Data
+    if DB and type(q.objectives) == "table" then
+        for _, obj in ipairs(q.objectives) do
+            if obj.kind == "kill" and obj.target then
+                local npc = DB.GetNPC and DB.GetNPC(obj.target)
+                local r = npc and tonumber(npc.rank) or 0
+                if r == 1 or r == 3 then
+                    isEl = true
+                    break
+                end
+            elseif obj.kind == "item" and obj.target then
+                local it = DB.GetItem and DB.GetItem(obj.target)
+                if it then
+                    local droppers = {}
+                    if type(it.sources) == "table" and #it.sources > 0 then
+                        for _, src in ipairs(it.sources) do
+                            if src.kind == "npc" and src.id and DB.GetNPC then
+                                local npc = DB.GetNPC(src.id)
+                                if npc then droppers[#droppers + 1] = npc end
+                            end
+                        end
+                    elseif mapID and it.name and DB.FindMatchingZoneMobs then
+                        local matched = DB.FindMatchingZoneMobs(it.name, mapID)
+                        if matched then
+                            for _, npc in ipairs(matched) do
+                                droppers[#droppers + 1] = npc
+                            end
+                        end
+                    end
+                    if #droppers > 0 and IsAllEliteNpcs(droppers) then
+                        isEl = true
+                        break
+                    end
+                end
+            end
+        end
+    end
+    if qid then eliteQuestCache[qid] = isEl end
+    return isEl
 end
 
 -- Curated Classic/Forever escort quests + event-objective escort heuristic
@@ -227,7 +283,11 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
             local skipped = WF.char and WF.char.skippedQuests and WF.char.skippedQuests[qId]
             if not skipped and entry.startPt then
                 local ql = entry.level
-                if entry.isGroup and not includeElites then
+                local isHiddenElite = entry.isGroup
+                if (not isHiddenElite) and (not includeElites) and WF.Data and WF.Data.GetQuest then
+                    isHiddenElite = Engine.IsEliteOrGroupQuest(WF.Data.GetQuest(qId), zone.mapID)
+                end
+                if isHiddenElite and not includeElites then
                     hiddenOpt = hiddenOpt + 1
                 elseif entry.isEscort and not includeEscorts then
                     hiddenOpt = hiddenOpt + 1
@@ -426,6 +486,15 @@ function Engine.ResolveObjectivePoint(questID, targetMapID, playerLvl, mode, saf
     local refX = (pMap == targetMapID and px) or 50
     local refY = (pMap == targetMapID and py) or 50
 
+    -- Layer 0 (Unified Brain): route directly to the best clustered camp (Combo Spot / Best Farm Spot)
+    -- snapped onto a real spawn inside the camp so the route trail & World Map pin match Atlas Lens 1:1.
+    if targetMapID and WF.AtlasLens and WF.AtlasLens.GetBestObjectiveCamp then
+        local campPt = WF.AtlasLens.GetBestObjectiveCamp(questID, targetMapID, refX, refY, safeMobs)
+        if campPt then
+            return campPt
+        end
+    end
+
     if q and type(q.objectives) == "table" and #q.objectives > 0 then
         local liveObjs = DB.GetLiveObjectives(questID)
         local bestSafe, bestSafeDist = nil, 1e12
@@ -469,14 +538,26 @@ function Engine.ResolveObjectivePoint(questID, targetMapID, playerLvl, mode, saf
                     local sp = rec.spawns and rec.spawns[targetMapID]
                     if type(sp) == "table" and #sp >= 2 then
                         local mobUnsafe = safeMobs and Engine.IsMobUnsafe(rec, maxMobLvl)
-                        -- Evaluate EVERY spawn pair on this map to pick the genuinely closest safe camp!
+                        -- Evaluate EVERY spawn pair on this map, weighting local camp density so we prefer
+                        -- rich farming spots over lonely 1-mob outliers!
                         for k = 1, #sp - 1, 2 do
                             local sx, sy = sp[k], sp[k + 1]
                             if sx and sy then
-                                local dSq = (sx - refX) ^ 2 + (sy - refY) ^ 2
+                                local localDens = 0
+                                for m = 1, #sp - 1, 2 do
+                                    local mx, my = sp[m], sp[m + 1]
+                                    if mx and my then
+                                        local ddx, ddy = sx - mx, sy - my
+                                        if (ddx * ddx + ddy * ddy) <= 20.25 then -- within 4.5 map units
+                                            localDens = localDens + 1
+                                        end
+                                    end
+                                end
+                                local rawDist = math.sqrt((sx - refX) ^ 2 + (sy - refY) ^ 2)
+                                local effScore = rawDist / (1 + math.min(localDens, 10) * 0.14)
                                 local spotSafe = (not safeMobs) or ((not mobUnsafe) and not Engine.IsNearDangerSpot(targetMapID, sx, sy, maxMobLvl))
-                                if dSq < bestAnyDist then
-                                    bestAnyDist = dSq
+                                if effScore < bestAnyDist then
+                                    bestAnyDist = effScore
                                     bestAny = {
                                         mapID  = targetMapID,
                                         x      = sx,
@@ -488,8 +569,8 @@ function Engine.ResolveObjectivePoint(questID, targetMapID, playerLvl, mode, saf
                                         maxLvl = rec.maxLevel,
                                     }
                                 end
-                                if spotSafe and dSq < bestSafeDist then
-                                    bestSafeDist = dSq
+                                if spotSafe and effScore < bestSafeDist then
+                                    bestSafeDist = effScore
                                     bestSafe = {
                                         mapID  = targetMapID,
                                         x      = sx,

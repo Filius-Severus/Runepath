@@ -21,11 +21,13 @@ local TEX_RING    = "Interface\\AddOns\\Runepath\\Media\\lens_zone_border.png"
 local PIN_ACCEPT  = "Interface\\AddOns\\Runepath\\Media\\pin_accept.png"
 local PIN_TURNIN  = "Interface\\AddOns\\Runepath\\Media\\pin_turnin.png"
 local PIN_CORPSE  = "Interface\\AddOns\\Runepath\\Media\\pin_corpse.png"
-local LENS_KILL   = "Interface\\AddOns\\Runepath\\Media\\lens_kill.png"
-local LENS_LOOT   = "Interface\\AddOns\\Runepath\\Media\\lens_loot.png"
-local LENS_OBJECT = "Interface\\AddOns\\Runepath\\Media\\lens_object.png"
-local LENS_TALK   = "Interface\\AddOns\\Runepath\\Media\\lens_talk.png"
-local MM_KILL     = "Interface\\AddOns\\Runepath\\Media\\mm_kill.png"
+local PIN_GEM     = "Interface\\AddOns\\Runepath\\Media\\pin_gem.png"
+local PING_RING   = "Interface\\Minimap\\Ping\\ping2"
+local LENS_KILL   = PIN_GEM
+local LENS_LOOT   = PIN_GEM
+local LENS_OBJECT = PIN_GEM
+local LENS_TALK   = PIN_GEM
+local MM_KILL     = PIN_GEM
 
 local LENS_ICON_BY_KIND = {
     kill   = LENS_KILL,
@@ -328,15 +330,19 @@ local function RebuildMinimapLensCache(mapID, pInst)
     for i = 1, #lens do
         local m = lens[i]
         if m and m.mapID == mapID and m.x and m.y then
-            local inst, wx, wy = WF.Nav.MapToWorld(mapID, m.x, m.y)
-            if inst == pInst and wx and wy then
-                cachedPins[#cachedPins + 1] = {
-                    wx   = wx,
-                    wy   = wy,
-                    step = m,
-                }
+            local hasRealSpawns = (m.kind == "objective" and type(m.rawPts) == "table" and #m.rawPts >= 2)
+            -- On the close-up minimap, skip the mathematical cluster-center pin when we have real spawn points!
+            if not hasRealSpawns then
+                local inst, wx, wy = WF.Nav.MapToWorld(mapID, m.x, m.y)
+                if inst == pInst and wx and wy then
+                    cachedPins[#cachedPins + 1] = {
+                        wx   = wx,
+                        wy   = wy,
+                        step = m,
+                    }
+                end
             end
-            if m.kind == "objective" and type(m.rawPts) == "table" and #m.rawPts >= 2 then
+            if hasRealSpawns then
                 for k = 1, #m.rawPts - 1, 2 do
                     local sInst, swx, swy = WF.Nav.MapToWorld(mapID, m.rawPts[k], m.rawPts[k + 1])
                     if sInst == pInst and swx and swy then
@@ -347,6 +353,7 @@ local function RebuildMinimapLensCache(mapID, pInst)
                             objKind     = m.objKind,
                             isPreFarm   = m.isPreFarm,
                             isHighLevel = m.isHighLevel,
+                            isPrime     = (m.isComboSpot == true) or (m.farmTier == "best"),
                             step        = m,
                         }
                     end
@@ -553,11 +560,11 @@ overlay:SetScript("OnUpdate", function(_, dt)
                     local isTgt = (t and t.questID == sp.questID)
                     local iconSz = isTgt and 9.5 or 8.2
                     local shSz   = iconSz + 2.6
-                    local sc = p.accent
+                    local sc = { 0.94, 0.96, 1.00 }
                     if sp.isHighLevel then
                         sc = p.danger
                     elseif sp.isPreFarm then
-                        sc = { 1.00, 0.82, 0.28 }
+                        sc = { 1.00, 0.84, 0.28 }
                     elseif isObj then
                         sc = { 0.40, 0.96, 1.00 }
                     elseif sp.objKind == "kill" then
@@ -607,23 +614,47 @@ overlay:SetScript("OnUpdate", function(_, dt)
 
                     local c = GetPinColor(st, p)
                     if st.kind == "objective" and st.objKind and LENS_ICON_BY_KIND[st.objKind] then
-                        slot.btn:SetSize(14, 14)
-                        slot.ring:SetTexture(TEX_ORB)
-                        slot.ring:SetSize(14, 14)
-                        slot.ring:SetVertexColor(c[1], c[2], c[3], 0.55)
-                        slot.ring:Show()
+                        local isPrime = (st.isComboSpot == true) or (st.farmTier == "best")
+                        if isPrime and not st.isHighLevel then
+                            c = { 1.00, 0.84, 0.24 }
+                        end
+                        if isPrime then
+                            slot.btn:SetSize(18, 18)
+                            slot.ring:SetTexture(PING_RING)
+                            slot.ring:SetBlendMode("ADD")
+                            slot.ring:SetSize(18, 18)
+                            slot.ring:SetVertexColor(c[1], c[2], c[3], 0.95)
+                            slot.ring:Show()
 
-                        slot.bg:SetSize(11.5, 11.5)
-                        slot.bg:SetVertexColor(0.03, 0.04, 0.06, 0.92)
-                        slot.bg:Show()
+                            slot.bg:SetSize(11, 11)
+                            slot.bg:SetVertexColor(0.04, 0.05, 0.08, 0.94)
+                            slot.bg:Show()
 
-                        slot.icon:SetTexture(LENS_ICON_BY_KIND[st.objKind])
-                        slot.icon:SetSize(9, 9)
-                        slot.icon:SetVertexColor(c[1], c[2], c[3], 1.0)
-                        slot.icon:Show()
+                            slot.icon:SetTexture(PIN_GEM)
+                            slot.icon:SetSize(7.5, 7.5)
+                            slot.icon:SetVertexColor(1.0, 0.94, 0.72, 1.0)
+                            slot.icon:Show()
+                        else
+                            slot.btn:SetSize(12, 12)
+                            slot.ring:SetBlendMode("BLEND")
+                            slot.ring:SetTexture(TEX_ORB)
+                            slot.ring:SetSize(12, 12)
+                            slot.ring:SetVertexColor(c[1], c[2], c[3], 0.58)
+                            slot.ring:Show()
+
+                            slot.bg:SetSize(9.5, 9.5)
+                            slot.bg:SetVertexColor(0.04, 0.05, 0.08, 0.94)
+                            slot.bg:Show()
+
+                            slot.icon:SetTexture(PIN_GEM)
+                            slot.icon:SetSize(6.5, 6.5)
+                            slot.icon:SetVertexColor(c[1] * 0.45 + 0.55, c[2] * 0.45 + 0.55, c[3] * 0.45 + 0.55, 1.0)
+                            slot.icon:Show()
+                        end
                     else
                         local tex = (st.kind == "turnin") and PIN_TURNIN or PIN_ACCEPT
                         slot.btn:SetSize(13, 13)
+                        slot.ring:SetBlendMode("BLEND")
                         slot.ring:SetTexture(tex)
                         slot.ring:SetSize(13, 13)
                         slot.ring:SetVertexColor(c[1], c[2], c[3], 0.96)

@@ -413,6 +413,42 @@ progFill:SetPoint("TOPLEFT", progBg, "TOPLEFT", 0, 0)
 progFill:SetHeight(2)
 progFill:SetWidth(2)
 
+-- Sleek interactive "Live / Directo" micro-pill shown only when guiding via Blizzard's live waypoint
+local liveBadge = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+liveBadge:SetHeight(16)
+liveBadge:SetPoint("TOPRIGHT", progBg, "BOTTOMRIGHT", 0, -5)
+liveBadge:EnableMouse(true)
+WF.Theme.StyleBox(liveBadge, { 0.05, 0.20, 0.23, 0.90 }, { 0.28, 0.86, 0.78, 0.65 }, 0.95)
+
+local liveDot = liveBadge:CreateTexture(nil, "OVERLAY")
+liveDot:SetSize(5, 5)
+liveDot:SetPoint("LEFT", liveBadge, "LEFT", 5, 0)
+liveDot:SetTexture("Interface\\AddOns\\Runepath\\Media\\dot_orb.png")
+liveDot:SetVertexColor(0.32, 0.95, 0.86, 1.0)
+
+local liveBadgeLbl = liveBadge:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(liveBadgeLbl, 9.5)
+liveBadgeLbl:SetPoint("LEFT", liveDot, "RIGHT", 4, 0)
+liveBadgeLbl:SetTextColor(0.68, 0.97, 0.93)
+liveBadgeLbl:SetText(WF.L("Live", "Directo"))
+liveBadge:SetWidth(math.max(46, math.ceil((liveBadgeLbl:GetStringWidth() or 32) + 18)))
+
+liveBadge:SetScript("OnEnter", function(self)
+    WF.Theme.StyleBox(self, { 0.08, 0.28, 0.32, 0.96 }, { 0.42, 0.96, 0.88, 0.95 }, 0.98)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Live Game Guidance", "Guía en directo (Blizzard)"), 0.32, 0.94, 0.85)
+    GameTooltip:AddLine(WF.L(
+        "This quest is very new or doesn't have every objective in the database yet. Runepath is guiding you with the game's built-in waypoint, which may be more general than our usual step-by-step guide.",
+        "Esta misión es muy nueva o aún no tiene todos sus objetivos en la base de datos. Runepath te guía con la marca directa del propio juego, que puede ser más general que nuestra guía habitual."
+    ), 0.90, 0.92, 0.95, true)
+    GameTooltip:Show()
+end)
+liveBadge:SetScript("OnLeave", function(self)
+    WF.Theme.StyleBox(self, { 0.05, 0.20, 0.23, 0.90 }, { 0.28, 0.86, 0.78, 0.65 }, 0.95)
+    GameTooltip:Hide()
+end)
+liveBadge:Hide()
+
 local missionTitle = frame:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(missionTitle, 14)
 missionTitle:SetPoint("TOPLEFT", progBg, "BOTTOMLEFT", 0, -5)
@@ -980,9 +1016,20 @@ function GF.Refresh()
         badgeDist:SetTextColor(p.text[1], p.text[2], p.text[3])
 
         local lvlTag = cur.level and (" |cFF8E96A4[" .. cur.level .. "]|r") or ""
-        local liveTag = cur.isLive and (" |cFF46DCC8" .. WF.L("LIVE", "VIVO") .. "|r") or ""
         local newStepKey = tostring(cur.kind or "") .. ":" .. tostring(cur.questID or 0) .. ":" .. tostring(cur.title or "")
-        missionTitle:SetText((cur.title or "") .. lvlTag .. liveTag)
+        missionTitle:ClearAllPoints()
+        missionTitle:SetPoint("TOPLEFT", progBg, "BOTTOMLEFT", 0, -5)
+        if cur.isLive then
+            local badgeTxt = WF.L("Live", "Directo")
+            liveBadgeLbl:SetText(badgeTxt)
+            liveBadge:SetWidth(math.max(46, math.ceil((liveBadgeLbl:GetStringWidth() or 32) + 18)))
+            liveBadge:Show()
+            missionTitle:SetPoint("RIGHT", liveBadge, "LEFT", -6, 0)
+        else
+            liveBadge:Hide()
+            missionTitle:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+        end
+        missionTitle:SetText((cur.title or "") .. lvlTag)
         if frame._rpLastStepKey and frame._rpLastStepKey ~= newStepKey and WF.Theme and WF.Theme.Anim then
             WF.Theme.Anim.FlashSweep(frame, col, 0.38)
             WF.Theme.Anim.FadeText(missionTitle, 0.22)

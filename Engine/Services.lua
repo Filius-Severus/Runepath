@@ -415,9 +415,26 @@ function Svc.AutoRouteIfFar(step)
     return Svc.GoToPoint(step, true)
 end
 
--- Auto-advance multi-stage travel when player lands from taxi, crosses continents, or reaches the port
+-- Auto-advance multi-stage travel when player takes off on taxi, lands, crosses continents, or reaches the port
+local function AdvanceOnTaxiTakeoff()
+    local j = Svc.journey
+    if not j then return end
+    if not (UnitOnTaxi and UnitOnTaxi("player")) then return end
+    if not (WF.Nav and WF.Nav.manualTarget) then return end
+    if j.stage == "flight_to_dest" then
+        j.usedFlightSameCont = true
+        ApplyNextJourneyStage()
+        if WF.GuideFrame then WF.GuideFrame.Refresh() end
+    elseif j.stage == "flight_to_port" then
+        j.usedFlightToPort = true
+        ApplyNextJourneyStage()
+        if WF.GuideFrame then WF.GuideFrame.Refresh() end
+    end
+end
+
 local journeyWatcher = CreateFrame("Frame")
 journeyWatcher:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+journeyWatcher:RegisterEvent("PLAYER_CONTROL_LOST")
 journeyWatcher:RegisterEvent("PLAYER_CONTROL_GAINED")
 journeyWatcher:RegisterEvent("TAXIMAP_CLOSED")
 journeyWatcher:SetScript("OnEvent", function(_, event)
@@ -431,9 +448,25 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
         Svc.journey = nil
         return
     end
+    if event == "PLAYER_CONTROL_LOST" then
+        -- Fires the exact instant the player mounts a gryphon/wyvern: flip arrow forward to destination!
+        AdvanceOnTaxiTakeoff()
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.25, AdvanceOnTaxiTakeoff)
+        end
+        return
+    elseif event == "TAXIMAP_CLOSED" then
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.25, AdvanceOnTaxiTakeoff)
+        end
+        return
+    end
     if event == "PLAYER_CONTROL_GAINED" or event == "ZONE_CHANGED_NEW_AREA" then
         local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
-        if onTaxi then return end
+        if onTaxi then
+            AdvanceOnTaxiTakeoff()
+            return
+        end
         if j.stage == "flight_to_dest" then
             local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
             local tInst, twx, twy = WF.Nav.MapToWorld(j.finalStep.mapID, j.finalStep.x, j.finalStep.y)

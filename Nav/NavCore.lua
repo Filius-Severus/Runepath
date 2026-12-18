@@ -239,7 +239,33 @@ driver:SetScript("OnUpdate", function(_, dt)
     end
 
     local now = GetTime and GetTime() or 0
-    local needRecompute = (Nav.polyline == nil)
+    local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
+    if onTaxi then
+        -- Airborne on a Flight Path: draw a clean, direct aerial line from the gryphon to the destination
+        -- (never stretch a 3D ground road path backwards from the sky!). Clears corridor so landing triggers a fresh 3D path.
+        origCorridor = nil
+        is3DPath = false
+        pathComplete = false
+        if Nav.polyline and #Nav.polyline == 2 then
+            Nav.polyline[1].wx, Nav.polyline[1].wy = pwx, pwy
+            Nav.polyline[2].wx, Nav.polyline[2].wy = twx, twy
+        else
+            Nav.polyline = { { wx = pwx, wy = pwy }, { wx = twx, wy = twy } }
+        end
+        Nav.distance = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
+        local dx, dy = twx - pwx, twy - pwy
+        local facing = GetPlayerFacing and GetPlayerFacing() or 0
+        if WF.IsSecret(facing) then facing = 0 end
+        local rel = math.atan2(dy, dx) - facing
+        while rel > math.pi do rel = rel - TWO_PI end
+        while rel < -math.pi do rel = rel + TWO_PI end
+        Nav.angle   = rel
+        Nav.arrived = false
+        Nav.sameMap = (pMap == t.mapID)
+        return
+    end
+
+    local needRecompute = (Nav.polyline == nil) or (origCorridor == nil and not asyncInFlight)
 
     if not needRecompute and Nav.polyline and #Nav.polyline >= 2 then
         -- 1. Measure TRUE stray distance against the immutable original corridor (never the elastic pts[1]!)
@@ -340,11 +366,11 @@ driver:SetScript("OnUpdate", function(_, dt)
         -- 3. Check stray off original corridor -> recompute fresh 3D/2D path cleanly!
         local p2 = Nav.polyline[2]
         local dotGoal = (p2.wx - pwx) * (twx - pwx) + (p2.wy - pwy) * (twy - pwy)
-        local straySq = is3DPath and 576 or 576 -- >24 yd off original corridor triggers immediate fresh recompute
+        local straySq = 324 -- >18 yd off original corridor triggers snappy fresh recompute (no rubber-band!)
         local offTooFar = (not didSightCut) and (offDistSq > straySq)
-        local backwardV = (not is3DPath) and (not didSightCut) and (#Nav.polyline > 2) and (dotGoal < 0) and (offDistSq > 256)
+        local backwardV = (not is3DPath) and (not didSightCut) and (#Nav.polyline > 2) and (dotGoal < 0) and (offDistSq > 196)
 
-        local minGap = is3DPath and 1.2 or 1.0
+        local minGap = is3DPath and 0.65 or 0.55
         if (offTooFar or backwardV) and (now - lastRecomputeAt) >= minGap and not asyncInFlight then
             needRecompute = true
         elseif not pathComplete and not asyncInFlight and (partialAcc >= 2.2 or (#Nav.polyline >= 2 and ((Nav.polyline[#Nav.polyline].wx - pwx) ^ 2 + (Nav.polyline[#Nav.polyline].wy - pwy) ^ 2) < 160 * 160)) then
@@ -367,6 +393,7 @@ driver:SetScript("OnUpdate", function(_, dt)
             WF.PathEngine.RequestAsync(pInst, pwx, pwy, twx, twy, function(pts, totalDist, complete, used3D)
                 asyncInFlight = false
                 if Nav.target ~= reqTarget then return end
+                if UnitOnTaxi and UnitOnTaxi("player") then return end
                 -- Snapshot immutable corridor BEFORE elastic pts[1] updates
                 origCorridor = nil
                 if pts and #pts >= 2 then
@@ -466,12 +493,11 @@ driver:SetScript("OnUpdate", function(_, dt)
     Nav.arrived  = (directDist <= 14) and (not zOff)
     Nav.sameMap  = (pMap == t.mapID)
 
-    -- Live proximity auto-switch (every ~35 yd walked): re-snap every active quest to its closest live spawn
-    -- so simply walking into another quest's zone immediately promotes that quest to the top of the Guide Box!
-    if proxAcc >= 1.2 then
+    -- Live proximity auto-switch (every ~55 yd walked): re-snap active quests without twitchy flip-flopping
+    if proxAcc >= 1.8 then
         proxAcc = 0
         local movedSq = (lastProxWX and lastProxWY) and ((pwx - lastProxWX) ^ 2 + (pwy - lastProxWY) ^ 2) or 99999
-        if movedSq >= 1225 and not Nav.manualTarget and WF.Router and WF.Router.activeMapID == pMap
+        if movedSq >= 3025 and not Nav.manualTarget and WF.Router and WF.Router.activeMapID == pMap
             and WF.Router.steps and #WF.Router.steps >= 2 then
             lastProxWX, lastProxWY = pwx, pwy
             WF.Router.Rebuild()

@@ -290,13 +290,39 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
 
     if #clusters == 0 then return false end
 
-    if #clusters > MAX_CLUSTERS_PER_OBJ then
-        table.sort(clusters, function(a, b) return a.count > b.count end)
+    -- Always rank densest farming camps first!
+    table.sort(clusters, function(a, b) return a.count > b.count end)
+    local maxCount = clusters[1].count or 1
+
+    -- Smart sparse-spawn filter: when good camps exist (maxCount >= 5), hide lonely 1-2 mob outliers
+    -- so the World Map stays clean and focused on real farming spots (never hides unique 1-spawn bosses!).
+    local filtered = {}
+    for i = 1, #clusters do
+        local cl = clusters[i]
+        local isLonelyOutlier = (maxCount >= 5) and (cl.count <= 2) and (cl.count < maxCount * 0.22) and (#filtered >= 2)
+        if not isLonelyOutlier then
+            filtered[#filtered + 1] = cl
+        end
     end
+    if #filtered == 0 then filtered = clusters end
+
+    -- Detect single-target objectives (e.g. "0/1 Ombassa's Hide") so we never label a unique boss as "Low Density / Best Farm Spot"!
+    local reqCount = type(objText) == "string" and tonumber(objText:match("/(%d+)")) or nil
+    local isSingleTarget = (reqCount == 1)
 
     local emitted = 0
-    for i = 1, math.min(#clusters, MAX_CLUSTERS_PER_OBJ) do
-        local cl = clusters[i]
+    for i = 1, math.min(#filtered, MAX_CLUSTERS_PER_OBJ) do
+        local cl = filtered[i]
+        local farmTier = nil
+        if (not isSingleTarget) and maxCount >= 4 then
+            if cl.count >= math.max(4, math.floor(maxCount * 0.72 + 0.5)) then
+                farmTier = "best"
+            elseif cl.count >= math.max(3, math.floor(maxCount * 0.35 + 0.5)) then
+                farmTier = "good"
+            else
+                farmTier = "low"
+            end
+        end
         table.sort(cl.sources, function(a, b)
             return (a.chance or 0) > (b.chance or 0)
         end)
@@ -344,6 +370,20 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
             end
         end
 
+        -- Snap pin position to the real spawn nearest the camp centroid (medoid)
+        -- so curved camps (coastlines/rivers) never place a pin in empty space!
+        local pinX, pinY = cl.x, cl.y
+        local bestMedSq = 1e12
+        for p = 1, #cl.pts - 1, 2 do
+            local sx, sy = cl.pts[p], cl.pts[p + 1]
+            local ddx, ddy = sx - cl.x, sy - cl.y
+            local dSq = ddx * ddx + ddy * ddy
+            if dSq < bestMedSq then
+                bestMedSq = dSq
+                pinX, pinY = sx, sy
+            end
+        end
+
         out[#out + 1] = {
             kind         = "objective",
             objKind      = objKind,
@@ -351,8 +391,8 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
             title        = questTitle,
             level        = questLvl,
             mapID        = mapID,
-            x            = cl.x,
-            y            = cl.y,
+            x            = pinX,
+            y            = pinY,
             radius       = zoneRadius,
             hull         = hullPts,
             fillPts      = fillPts,
@@ -364,6 +404,8 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
             minLvl       = cl.minLvl,
             maxLvl       = cl.maxLvl,
             spawnCount   = cl.count,
+            maxCampCount = maxCount,
+            farmTier     = farmTier,
             isPreFarm    = isPreFarm and true or false,
             isHighLevel  = highLvl,
             dangerReason = cl.hasElite and "elite" or dangerReason,
@@ -374,8 +416,9 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
 end
 
 -- Build and cache all Atlas Lens markers for `mapID`
-function AL.GetMarkers(mapID)
-    if not mapID or not (WF.db and WF.db.atlasLens) then return EMPTY end
+function AL.GetMarkers(mapID, ignoreToggle)
+    if not mapID then return EMPTY end
+    if (not ignoreToggle) and not (WF.db and WF.db.atlasLens) then return EMPTY end
     if cache[mapID] then return cache[mapID] end
 
     local DB = WF.Data
@@ -524,6 +567,93 @@ function AL.GetMarkers(mapID)
         end
     end
 
+    -- Combo-Spot Detector: highlight camps where multiple objectives of the same quest overlap,
+    -- and track cross-quest overlap so routing prefers spots where multiple active quests converge!
+    for i = 1, #markers do
+        local a = markers[i]
+        if a.kind == "objective" and not a.isPreFarm and a.questID and a.x and a.y then
+            for j = i + 1, #markers do
+                local b = markers[j]
+                if b.kind == "objective" and not b.isPreFarm and b.questID and b.x and b.y then
+                    local dx = a.x - b.x
+                    local dy = a.y - b.y
+                    if (dx * dx + dy * dy) <= 42.25 then -- within 6.5 map units
+                        if b.questID == a.questID and b.objText ~= a.objText then
+                            a.isComboSpot = true
+                            b.isComboSpot = true
+                        elseif b.questID ~= a.questID then
+                            a.crossQuestOverlap = (a.crossQuestOverlap or 0) + 1
+                            b.crossQuestOverlap = (b.crossQuestOverlap or 0) + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+
     cache[mapID] = markers
     return markers
+end
+
+-- Unified routing target selector: picks the best real camp (Combo Spot > Best Farm Spot > Good > Closest)
+-- snapped directly to a real spawn inside the camp so the route trail & pin match Atlas Lens 1:1.
+function AL.GetBestObjectiveCamp(questID, mapID, refX, refY, safeMobs)
+    if not (questID and mapID) then return nil end
+    local markers = AL.GetMarkers(mapID, true)
+    if not markers or #markers == 0 then return nil end
+
+    refX = refX or 50
+    refY = refY or 50
+
+    local bestSafe, bestSafeScore = nil, 1e12
+    local bestAny,  bestAnyScore  = nil, 1e12
+
+    for i = 1, #markers do
+        local m = markers[i]
+        if m.kind == "objective" and m.questID == questID and not m.isPreFarm and m.x and m.y then
+            local rawDist = math.sqrt((m.x - refX) ^ 2 + (m.y - refY) ^ 2)
+            local weight = 1.0
+            if m.isComboSpot then
+                weight = 0.42
+            elseif m.farmTier == "best" then
+                weight = 0.55
+            elseif m.farmTier == "good" then
+                weight = 0.78
+            elseif m.farmTier == "low" then
+                weight = 1.45
+            end
+            if (m.crossQuestOverlap or 0) > 0 then
+                weight = weight * 0.88
+            end
+
+            -- Base offset (+6) prevents a nearby 2-mob camp from beating a rich Best Farm Spot just down the road
+            local score = (rawDist + 6.0) * weight
+
+            if score < bestAnyScore then
+                bestAnyScore = score
+                bestAny = m
+            end
+            local isSafe = (not safeMobs) or (not m.isHighLevel)
+            if isSafe and score < bestSafeScore then
+                bestSafeScore = score
+                bestSafe = m
+            end
+        end
+    end
+
+    local chosen = bestSafe or bestAny
+    if not chosen then return nil end
+
+    return {
+        mapID       = mapID,
+        x           = chosen.x,
+        y           = chosen.y,
+        name        = chosen.npcName,
+        kind        = (chosen.objKind == "object") and "object" or "npc",
+        minLvl      = chosen.minLvl,
+        maxLvl      = chosen.maxLvl,
+        farmTier    = chosen.farmTier,
+        isComboSpot = chosen.isComboSpot,
+        spawnCount  = chosen.spawnCount,
+    }
 end
