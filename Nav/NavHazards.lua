@@ -1,0 +1,224 @@
+-- =============================================================================
+-- Runepath // NavHazards (Combat-Aware Avoidance Provider)
+-- Combines:
+--   1. High-level / elite hostile mob clusters on the active map (never blocks
+--      the target area itself or mobs belonging to the active quest!).
+--   2. Live self-healing stuck cells from NavTelemetry.
+-- Zero per-frame allocation: bucketed spatial grid (64x64 yd) rebuilt only on
+-- map change, level-up, or active target change.
+-- =============================================================================
+
+local _, WF = ...
+
+local Hazards = {}
+WF.NavHazards = Hazards
+
+local BUCKET = 64.0
+local SAFE_GOAL_SQ = 48 * 48 -- never penalize the destination area itself
+local SAFE_START_SQ = 18 * 18
+local DANGER_RAD_SQ = 28 * 28
+
+local floor = math.floor
+
+local cachedMapID = nil
+local cachedInstID = nil
+local cachedLevel = nil
+local cachedQuestID = nil
+local buckets = {}
+local hazardCount = 0
+
+local function BucketKey(bx, by)
+    return bx * 10000 + by
+end
+
+-- Build compact spatial hazard index of high-level/elite hostile NPCs on mapID
+function Hazards.Rebuild(mapID, instID, activeQuestID)
+    if not (mapID and instID and WF.Data and WF.Nav and WF.Nav.MapToWorld) then return end
+    local pLvl = (UnitLevel and UnitLevel("player")) or 1
+    if cachedMapID == mapID and cachedInstID == instID and cachedLevel == pLvl and cachedQuestID == activeQuestID then
+        return
+    end
+    cachedMapID, cachedInstID, cachedLevel, cachedQuestID = mapID, instID, pLvl, activeQuestID
+    wipe(buckets)
+    hazardCount = 0
+
+    if WF.db and WF.db.safeMobs == false then
+        if _G.RunepathNav3D and _G.RunepathNav3D.BumpHazardVersion then
+            _G.RunepathNav3D.BumpHazardVersion()
+        end
+        return
+    end
+
+    local pFac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
+    local friendlyCode = (pFac == "Horde") and "H" or "A"
+
+    -- Skip NPC IDs tied to the active quest so we NEVER steer away from quest targets
+    local questNpcSkip = {}
+    if activeQuestID and WF.Data.GetQuest then
+        local q = WF.Data.GetQuest(activeQuestID)
+        if q then
+            if type(q.objectives) == "table" then
+                for _, obj in ipairs(q.objectives) do
+                    if obj.kind == "kill" and obj.target then
+                        questNpcSkip[obj.target] = true
+                    end
+                end
+            end
+            if q.finisher and q.finisher.kind == "npc" and q.finisher.id then
+                questNpcSkip[q.finisher.id] = true
+            end
+        end
+    end
+
+    local listFn = WF.Data.GetMapHostiles
+    local npcs = listFn and listFn(mapID) or nil
+    if type(npcs) ~= "table" then
+        local qdb = _G.QuestieLoader and _G.QuestieLoader.ImportModule
+        if not qdb then return end
+        local okD, QuestieDB = pcall(qdb, "QuestieDB")
+        if not (okD and QuestieDB and QuestieDB.NpcPointers and QuestieDB.QueryNPCSingle) then return end
+        local maxScan = 1800
+        local scanned = 0
+        for npcID in pairs(QuestieDB.NpcPointers) do
+            scanned = scanned + 1
+            if scanned > maxScan then break end
+            if not questNpcSkip[npcID] then
+                local spawns = QuestieDB.QueryNPCSingle(npcID, "spawns")
+                local coords = spawns and spawns[mapID]
+                if coords and #coords > 0 then
+                    local rank = QuestieDB.QueryNPCSingle(npcID, "rank") or 0
+                    local minL = QuestieDB.QueryNPCSingle(npcID, "minLevel") or 0
+                    local fac  = QuestieDB.QueryNPCSingle(npcID, "friendlyToFaction")
+                    local hostile = (fac ~= friendlyCode and fac ~= "AH")
+                    local dangerous = hostile and ((rank >= 1 and minL >= pLvl - 1) or (minL >= pLvl + 3))
+                    if dangerous then
+                        local pen = (rank >= 1) and 1.8 or ((minL >= pLvl + 5) and 1.6 or 0.9)
+                        for s = 1, math.min(#coords, 6) do
+                            local pt = coords[s]
+                            if pt and pt[1] and pt[2] then
+                                local cInst, wx, wy = WF.Nav.MapToWorld(mapID, pt[1], pt[2])
+                                if cInst == instID and wx and wy then
+                                    local bk = BucketKey(floor(wx / BUCKET), floor(wy / BUCKET))
+                                    local list = buckets[bk]
+                                    if not list then list = {}; buckets[bk] = list end
+                                    list[#list + 1] = { wx = wx, wy = wy, pen = pen }
+                                    hazardCount = hazardCount + 1
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    else
+        for _, n in ipairs(npcs) do
+            if n and not questNpcSkip[n.id] then
+                local rank = n.rank or 0
+                local minL = n.minLvl or 0
+                local dangerous = (rank >= 1 and minL >= pLvl - 1) or (minL >= pLvl + 3)
+                if dangerous and n.x and n.y then
+                    local cInst, wx, wy = WF.Nav.MapToWorld(mapID, n.x, n.y)
+                    if cInst == instID and wx and wy then
+                        local pen = (rank >= 1) and 1.8 or ((minL >= pLvl + 5) and 1.6 or 0.9)
+                        local bk = BucketKey(floor(wx / BUCKET), floor(wy / BUCKET))
+                        local list = buckets[bk]
+                        if not list then list = {}; buckets[bk] = list end
+                        list[#list + 1] = { wx = wx, wy = wy, pen = pen }
+                        hazardCount = hazardCount + 1
+                    end
+                end
+            end
+        end
+    end
+
+    if _G.RunepathNav3D and _G.RunepathNav3D.BumpHazardVersion then
+        _G.RunepathNav3D.BumpHazardVersion()
+    end
+end
+
+-- Fast rectangle check used by Runepath_Nav `hz.Charged`:
+-- skips per-cell hazard lookups completely in clean clusters (zero FPS cost!).
+function Hazards.HasAnyInRect(instID, x0, y0, x1, y1)
+    local st = WF.db and WF.db.navTelemetry
+    if st and st.blocked then
+        local minX, maxX = math.min(x0, x1), math.max(x0, x1)
+        local minY, maxY = math.min(y0, y1), math.max(y0, y1)
+        local gx0, gx1 = floor(minX / 8.0), floor(maxX / 8.0)
+        local gy0, gy1 = floor(minY / 8.0), floor(maxY / 8.0)
+        local prefix = instID .. ":"
+        for key in pairs(st.blocked) do
+            if key:sub(1, #prefix) == prefix then
+                local rest = key:sub(#prefix + 1)
+                local bx, by = rest:match("^(-?%d+):(-?%d+)$")
+                bx, by = tonumber(bx), tonumber(by)
+                if bx and by and bx >= gx0 and bx <= gx1 and by >= gy0 and by <= gy1 then
+                    return true
+                end
+            end
+        end
+    end
+    if hazardCount == 0 or instID ~= cachedInstID then return false end
+    local minX, maxX = math.min(x0, x1) - 28, math.max(x0, x1) + 28
+    local minY, maxY = math.min(y0, y1) - 28, math.max(y0, y1) + 28
+    local bx0, bx1 = floor(minX / BUCKET), floor(maxX / BUCKET)
+    local by0, by1 = floor(minY / BUCKET), floor(maxY / BUCKET)
+    for bx = bx0, bx1 do
+        for by = by0, by1 do
+            if buckets[BucketKey(bx, by)] then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Fast O(1) point penalty queried by Runepath_Nav Bridge.lua (`hz.Point`)
+function Hazards.GetPenalty(instID, wx, wy, swx, swy, gwx, gwy)
+    local total = 0
+    if WF.NavTelemetry and WF.NavTelemetry.GetBlockedPenalty then
+        total = total + WF.NavTelemetry.GetBlockedPenalty(instID, wx, wy)
+    end
+    if hazardCount > 0 and instID == cachedInstID then
+        if gwx and gwy and ((wx - gwx) ^ 2 + (wy - gwy) ^ 2) <= SAFE_GOAL_SQ then
+            return total
+        end
+        if swx and swy and ((wx - swx) ^ 2 + (wy - swy) ^ 2) <= SAFE_START_SQ then
+            return total
+        end
+        local bx, by = floor(wx / BUCKET), floor(wy / BUCKET)
+        local best = 0
+        for dx = -1, 1 do
+            for dy = -1, 1 do
+                local list = buckets[BucketKey(bx + dx, by + dy)]
+                if list then
+                    for i = 1, #list do
+                        local h = list[i]
+                        local dSq = (wx - h.wx) ^ 2 + (wy - h.wy) ^ 2
+                        if dSq <= DANGER_RAD_SQ and h.pen > best then
+                            best = h.pen
+                        end
+                    end
+                end
+            end
+        end
+        total = total + best
+    end
+    return total
+end
+
+function Hazards.GetCount()
+    return hazardCount
+end
+
+-- Register ourselves as the hazard provider for Runepath_Nav whenever it finishes loading
+function Hazards.RegisterBridge()
+    local N3 = _G.RunepathNav3D
+    if N3 and N3.SetHazardProvider then
+        N3.SetHazardProvider({
+            Point   = Hazards.GetPenalty,
+            Charged = Hazards.HasAnyInRect,
+        })
+        return true
+    end
+    return false
+end

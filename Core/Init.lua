@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "1.3.0-beta"
+WF.Version = "1.4.0-beta"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -52,6 +52,7 @@ local DEFAULTS = {
     autoAimHere      = true,       -- Silent automatic nearby turn-in/accept prioritization (220 yd)
     hideBlizzTracker = false,      -- Hide Blizzard Objective Tracker cleanly
     tooltipCursor    = false,      -- Anchor default GameTooltip to mouse cursor
+    useSPF           = false,      -- Optional: opt-in via /rp spf to delegate routing to Shortest Path Forever
     animations       = true,       -- Smooth modern UI transitions & quest-complete shimmer
     autoQuest        = true,       -- Auto-accept / auto-turn-in (hold Shift to pause)
     hereRadius       = 220,        -- Fixed optimal nearby detection radius (220 yd)
@@ -161,11 +162,44 @@ SlashCmdList["RUNEPATH"] = function(msg)
                 and WF.L("Minimap button hidden (/rp minimap to show).", "Botón de minimapa oculto (/rp minimap para mostrar).")
                 or  WF.L("Minimap button shown.", "Botón de minimapa visible."))
         end
+    elseif cmd == "spf" then
+        if WF.db then
+            WF.db.useSPF = (WF.db.useSPF ~= true)
+            local B = WF.SPFBridge
+            if not WF.db.useSPF and B then B.Cancel() end
+            if WF.Nav then WF.Nav.polyline = nil; WF.Nav.ResolveTarget() end
+            if B and not B.Installed() then
+                WF.Print(WF.L("Shortest Path Forever is not installed; using Runepath's own routing.",
+                              "Shortest Path Forever no está instalado; se usa la ruta propia de Runepath."))
+            else
+                WF.Print(WF.db.useSPF
+                    and WF.L("Routing: Shortest Path Forever (on).", "Rutas: Shortest Path Forever (activado).")
+                    or  WF.L("Routing: Runepath built-in engine.", "Rutas: motor propio de Runepath."))
+            end
+        end
     elseif cmd == "reset" then
         if WF.GuideFrame then WF.GuideFrame.ResetPosition() end
         if WF.RadarFrame then WF.RadarFrame.ResetPosition() end
         if WF.Arrow then WF.Arrow.ResetPosition() end
         WF.Print(WF.L("Window positions reset.", "Posiciones de ventanas restablecidas."))
+    elseif cmd == "navstats" then
+        if WF.NavTelemetry and WF.NavTelemetry.PrintStats then
+            WF.NavTelemetry.PrintStats()
+        end
+        if WF.NavHazards and WF.NavHazards.GetCount then
+            WF.Print(string.format(
+                WF.L("Combat avoidance zones indexed: %d", "Zonas de peligro hostil indexadas: %d"),
+                WF.NavHazards.GetCount()
+            ))
+        end
+    elseif cmd == "navclear" then
+        if WF.NavTelemetry and WF.NavTelemetry.Clear then
+            WF.NavTelemetry.Clear()
+            if _G.RunepathNav3D and _G.RunepathNav3D.BumpHazardVersion then
+                _G.RunepathNav3D.BumpHazardVersion()
+            end
+            WF.Print(WF.L("Nav telemetry cleared.", "Telemetría de navegación borrada."))
+        end
     elseif cmd == "atlas" then
         local A = WF.Atlas
         local N = WF.Nav

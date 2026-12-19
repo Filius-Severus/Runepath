@@ -471,7 +471,25 @@ function AL.GetMarkers(mapID, ignoreToggle)
                     local liveObjs = DB.GetLiveObjectives(qId)
                     local addedForQuest = false
 
-                    if q and type(q.objectives) == "table" and #q.objectives > 0 then
+                    local qPt = WF.RunepathFixes and WF.RunepathFixes.questPoints and WF.RunepathFixes.questPoints[qId]
+                    if qPt and qPt.mapID == mapID and qPt.x and qPt.y then
+                        local liveText = (liveObjs and liveObjs[1] and liveObjs[1].text) or nil
+                        markers[#markers + 1] = {
+                            kind    = "objective",
+                            objKind = "kill",
+                            questID = qId,
+                            title   = qTitle,
+                            level   = qLvl,
+                            mapID   = mapID,
+                            x       = qPt.x,
+                            y       = qPt.y,
+                            radius  = 2.6,
+                            npcName = qPt.name,
+                            objText = liveText,
+                            objs    = liveObjs,
+                        }
+                        addedForQuest = true
+                    elseif q and type(q.objectives) == "table" and #q.objectives > 0 then
                         for idx, obj in ipairs(q.objectives) do
                             local live = liveObjs and liveObjs[idx]
                             local isFinished = live and live.finished

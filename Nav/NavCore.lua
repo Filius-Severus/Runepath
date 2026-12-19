@@ -55,20 +55,64 @@ function Nav.SetManualTarget(step)
     Nav.ResolveTarget()
 end
 
-function Nav.ClearManualTarget()
+function Nav.ClearManualTarget(skipAutoTravel)
+    local wasAutoJourney = (WF.Services and WF.Services.journey and WF.Services.journey.isAuto) and true or false
+    if WF.Services and WF.Services.journey and not skipAutoTravel then
+        if wasAutoJourney and WF.Services.DismissAutoTravel then
+            WF.Services.DismissAutoTravel()
+        end
+        WF.Services.journey = nil
+    end
     Nav.manualTarget = nil
     Nav.ResolveTarget()
+    if not skipAutoTravel and not wasAutoJourney and WF.Services and WF.Services.AutoRouteIfFar
+        and WF.Router and WF.Router.steps and WF.Router.steps[1] then
+        WF.Services.AutoRouteIfFar(WF.Router.steps[1])
+    end
 end
 
 local cachedTargetInst, cachedTargetWX, cachedTargetWY = nil, nil, nil
 local pathComplete = false
 local is3DPath = false
 local asyncInFlight = false
-local origCorridor = nil -- immutable copy of computed polyline so stray distance is ALWAYS accurate!
-local trackedZ = nil     -- remembered player Z height along 3D bridges/floors/caves
+local asyncStartedAt = 0
+local fullRoute = nil     -- immutable computed polyline { { wx, wy, wz, turnDeg? }, ... }
+local progressSeg = 1     -- monotonic active segment index along fullRoute
+local progressT = 0       -- interpolation factor [0..1] along progressSeg -> progressSeg+1
+local lastSliceKey = nil  -- avoid rebuilding Nav.polyline when player barely moved along segment
+local trackedZ = nil      -- remembered player Z height from real SampleFloor only
 local trackedZInst = nil
 local lastPlayerWX, lastPlayerWY = nil, nil
 local lastRecomputeAt = -100
+local lastFailWX, lastFailWY = nil, nil
+local forceRecompute = false
+local hazardBridgeReady = false
+
+-- Player vector-intent state (exponentially smoothed velocity)
+local velX, velY, velSpd = 0, 0, 0
+local lastVelWX, lastVelWY, lastVelAt = nil, nil, nil
+local awaySince = nil
+
+function Nav.RequestRecompute()
+    forceRecompute = true
+    lastFailWX, lastFailWY = nil, nil
+end
+
+local function ResetRouteState()
+    Nav.polyline = nil
+    fullRoute = nil
+    progressSeg = 1
+    progressT = 0
+    lastSliceKey = nil
+    pathComplete = false
+    is3DPath = false
+    asyncInFlight = false
+    lastFailWX, lastFailWY = nil, nil
+    awaySince = nil
+    Nav.targetZ = nil
+    Nav.targetDeltaZ = nil
+    Nav.targetSpatial = nil
+end
 
 function Nav.GetTrackedZ()
     return trackedZ
@@ -90,29 +134,22 @@ function Nav.ResolveTarget()
     -- 1. If user manually focused a quest/service and it's still active/relevant, keep it
     if not chosen and Nav.manualTarget then
         local qId = Nav.manualTarget.questID
-        if qId and (WF.Engine.IsCompleted(qId) or (Nav.manualTarget.kind == "accept" and WF.Engine.IsOnQuest(qId))) then
+        local isStaleFlight = (Nav.manualTarget.kind == "service" and Nav.manualTarget.service == "flight"
+            and (UnitOnTaxi and UnitOnTaxi("player")) and not (WF.Services and WF.Services.journey))
+        if isStaleFlight or (qId and (WF.Engine.IsCompleted(qId) or (Nav.manualTarget.kind == "accept" and WF.Engine.IsOnQuest(qId)))) then
             Nav.manualTarget = nil
         else
             chosen = Nav.manualTarget
         end
     end
 
-    -- 2. Auto-aim "While you're here" ONLY if the nearby NPC is actually closer than our active field objective
-    --    (never pull the player away from mobs they are literally standing right on top of!)
+    -- 2. Auto-aim "While you're here" ONLY if the NPC is literally right beside you (<= 65 yd)
+    --    and NEVER hijack you away from an active step you're already locked onto!
     if not chosen and cfg.autoAimHere ~= false and R and R.nearby and #R.nearby > 0 then
         local nb = R.nearby[1]
         local firstStep = R.steps and R.steps[1]
-        local allowNearby = true
-        if firstStep and firstStep.kind == "objective" and firstStep.mapID == nb.mapID and firstStep.x and firstStep.y then
-            local pMap, px, py = WF.Engine.GetPlayerPosition()
-            if pMap == firstStep.mapID and px and py then
-                local dx, dy = (firstStep.x - px) * 28, (firstStep.y - py) * 19
-                local objDist = math.sqrt(dx * dx + dy * dy)
-                if objDist <= 95 or objDist < (nb.distYards or 9999) then
-                    allowNearby = false
-                end
-            end
-        end
+        local allowNearby = (nb.distYards and nb.distYards <= 65) and (not firstStep or firstStep.kind == "done"
+            or (nb.questID == firstStep.questID and nb.kind == firstStep.kind))
         if allowNearby then
             chosen = nb
         end
@@ -135,62 +172,140 @@ function Nav.ResolveTarget()
             and Nav.target.questID == chosen.questID and Nav.target.kind == chosen.kind
         Nav.target = chosen
         if not sameTarget then
-            Nav.polyline = nil
-            origCorridor = nil
-            pathComplete = false
-            is3DPath = false
-            asyncInFlight = false
-            Nav.targetZ = nil
-            Nav.targetDeltaZ = nil
-            Nav.targetSpatial = nil
+            ResetRouteState()
             lastRecomputeAt = -100
             cachedTargetInst, cachedTargetWX, cachedTargetWY = Nav.MapToWorld(chosen.mapID, chosen.x, chosen.y)
             if WF.PathEngine then WF.PathEngine.Invalidate() end
         end
     else
         Nav.target = nil
-        Nav.polyline = nil
-        origCorridor = nil
-        is3DPath = false
-        asyncInFlight = false
-        Nav.targetZ = nil
-        Nav.targetDeltaZ = nil
-        Nav.targetSpatial = nil
+        ResetRouteState()
         cachedTargetInst, cachedTargetWX, cachedTargetWY = nil, nil, nil
         if WF.PathEngine and WF.PathEngine.CancelAsync then WF.PathEngine.CancelAsync() end
     end
 
+    if WF.SPFBridge then WF.SPFBridge.Submit(Nav.target) end
     WF.Emit("NAV_TARGET_CHANGED", Nav.target)
 end
 
--- Project (px, py) onto polyline pts and return (bestSegIdx, projDistSq, projX, projY)
-local function ProjectOntoPolyline(px, py, pts)
-    local bestSeg, bestDistSq = 1, math.huge
-    local bestPX, bestPY = pts[1].wx, pts[1].wy
+-- Project (px, py) onto an immutable corridor route starting near minSeg.
+-- Uses a soft Z penalty (never a hard lock!) so multi-floor bridges/caves pick the
+-- right surface while open terrain/ramps can NEVER freeze vertex advancement.
+-- Returns: bestSeg, bestT, bestDistSq, projX, projY, projZ
+local Z_MISMATCH_PENALTY = 1600 -- ~40 yd^2 soft preference for matching floor
+local function ProjectOntoCorridor(px, py, curZ, route, minSeg, use3D)
+    local n = #route
+    local startIdx = math.max(1, math.min(n - 1, minSeg or 1))
+    local bestSeg, bestT = startIdx, 0
+    local bestDistSq = math.huge
+    local bestScore = math.huge
+    local bestPX, bestPY, bestPZ = route[startIdx].wx, route[startIdx].wy, route[startIdx].wz
 
-    for i = 1, #pts - 1 do
-        local ax, ay = pts[i].wx, pts[i].wy
-        local bx, by = pts[i + 1].wx, pts[i + 1].wy
-        local dx, dy = bx - ax, by - ay
+    for i = startIdx, n - 1 do
+        local a, b = route[i], route[i + 1]
+        local dx, dy = b.wx - a.wx, b.wy - a.wy
         local lenSq = dx * dx + dy * dy
         local t = 0
         if lenSq > 0.001 then
-            t = ((px - ax) * dx + (py - ay) * dy) / lenSq
+            t = ((px - a.wx) * dx + (py - a.wy) * dy) / lenSq
             if t < 0 then t = 0 elseif t > 1 then t = 1 end
         end
-        local cx, cy = ax + t * dx, ay + t * dy
+        local cx = a.wx + t * dx
+        local cy = a.wy + t * dy
+        local cz = (a.wz and b.wz) and (a.wz + t * (b.wz - a.wz)) or (a.wz or b.wz)
         local dSq = (px - cx) ^ 2 + (py - cy) ^ 2
-        -- Slight forward tie-breaker (HYST: 4yd) so passing a corner advances cleanly without flipping!
-        if dSq < bestDistSq - 16 or (i == 1 and bestSeg == 1 and dSq < bestDistSq) then
+
+        local score = dSq
+        if use3D and curZ and cz then
+            local dz = math.abs(cz - curZ)
+            if dz > 6.0 then
+                score = score + Z_MISMATCH_PENALTY
+            end
+        end
+        -- Slight forward tie-breaker (HYST: 4 yd) so passing a corner advances cleanly
+        if score < bestScore - 16 or (i == startIdx and score < bestScore) then
+            bestScore = score
             bestDistSq = dSq
             bestSeg = i
-            bestPX, bestPY = cx, cy
+            bestT = t
+            bestPX, bestPY, bestPZ = cx, cy, cz
         end
     end
-    return bestSeg, bestDistSq, bestPX, bestPY
+    return bestSeg, bestT, bestDistSq, bestPX, bestPY, bestPZ
 end
 
--- Smooth corridor follower (~16 Hz): true segment projection + open-ground forward look-ahead + instant stray recovery!
+-- Build a clean forward-only polyline starting AT the projected point on `route`
+-- (NEVER rubber-banded sideways or backwards to the player's raw position!).
+local function BuildAheadPolyline(route, seg, t, projX, projY, projZ)
+    if not (route and #route >= 2) then return nil, 0 end
+    local n = #route
+    if seg >= n then seg = n - 1; t = 1 end
+    local out = { { wx = projX, wy = projY, wz = projZ } }
+    local startNext = (t >= 0.995 and seg + 2 <= n) and (seg + 2) or (seg + 1)
+    for i = startNext, n do
+        local p = route[i]
+        out[#out + 1] = { wx = p.wx, wy = p.wy, wz = p.wz, turnDeg = p.turnDeg }
+    end
+    if #out < 2 then
+        local last = route[n]
+        out[2] = { wx = last.wx, wy = last.wy, wz = last.wz }
+    end
+    local rem = 0
+    for i = 1, #out - 1 do
+        local a, b = out[i], out[i + 1]
+        rem = rem + math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2)
+    end
+    return out, rem
+end
+
+-- Helper: smooth line-of-sight look-ahead for 3D paths (SPF-style SightAim + PassesBends + BeforeCave)
+-- Only skips bends outdoors on matching floor height Z with verified clear terrain line-of-sight.
+local SIGHT_AIM_AHEAD = 4
+local SIGHT_REACH_SQ  = 25 * 25
+local function FindSightAim3D(nav3D, pInst, pwx, pwy, curZ, pts)
+    if not (nav3D and nav3D.Sight and curZ and pts and #pts >= 3) then return nil, nil end
+    local outdoors = IsOutdoors and IsOutdoors()
+    if not (outdoors and not WF.IsSecret(outdoors)) then return nil, nil end
+
+    -- Never skip past a cave mouth transition (open sky -> under terrain)
+    local p2 = pts[2]
+    local p2IsCave = (p2.wz and nav3D.IsCavePoint) and nav3D.IsCavePoint(pInst, p2.wx, p2.wy, p2.wz) or false
+    if p2IsCave then return nil, nil end
+
+    local last = 2
+    local limit = math.min(#pts, 2 + SIGHT_AIM_AHEAD)
+    for i = 3, limit do
+        local pi = pts[i]
+        if not pi.wz or pi.wz ~= curZ then break end
+        if nav3D.IsCavePoint and nav3D.IsCavePoint(pInst, pi.wx, pi.wy, pi.wz) then break end
+        last = i
+    end
+    for i = last, 3, -1 do
+        local pi = pts[i]
+        -- PassesBends: ensure straight line stays within 25 yd of every intermediate bend in order
+        local dx, dy = pi.wx - pwx, pi.wy - pwy
+        local lenSq = dx * dx + dy * dy
+        if lenSq > 1 then
+            local okBends, prevT = true, 0
+            for j = 2, i - 1 do
+                local pj = pts[j]
+                local bx, by = pj.wx - pwx, pj.wy - pwy
+                local t = (bx * dx + by * dy) / lenSq
+                if t < prevT or t > 1 or ((bx - t * dx) ^ 2 + (by - t * dy) ^ 2) > SIGHT_REACH_SQ then
+                    okBends = false
+                    break
+                end
+                prevT = t
+            end
+            if okBends and nav3D.Sight(pInst, pwx, pwy, curZ, pi.wx, pi.wy, pi.wz) then
+                return pi.wx, pi.wy
+            end
+        end
+    end
+    return nil, nil
+end
+
+-- Smooth corridor follower (~16 Hz): true segment projection + real 3D floor tracking + SightAim!
 local acc = 0
 local partialAcc = 0
 local proxAcc = 0
@@ -215,19 +330,89 @@ driver:SetScript("OnUpdate", function(_, dt)
 
     local pInst, pwx, pwy, pMap = Nav.GetPlayerWorldPos()
     -- Reset remembered Z floor height on continent change or teleport (>120 yd jump)
+    local nav3DFloor = _G.RunepathNav3D
     if pInst ~= trackedZInst then
         trackedZ = nil
         trackedZInst = pInst
+        if nav3DFloor and nav3DFloor.ResetFloor then nav3DFloor.ResetFloor() end
     elseif lastPlayerWX and lastPlayerWY and pwx and pwy then
         if ((pwx - lastPlayerWX) ^ 2 + (pwy - lastPlayerWY) ^ 2) > 14400 then
             trackedZ = nil
+            if nav3DFloor and nav3DFloor.ResetFloor then nav3DFloor.ResetFloor() end
         end
     end
     lastPlayerWX, lastPlayerWY = pwx, pwy
+
+    -- Real 3D connected-floor sampling (reads already-decoded clusters only; zero frame stutter!)
+    local liveFloorZ = nil
+    if pInst and pwx and pwy and nav3DFloor and nav3DFloor.SampleFloor then
+        local falling = (IsFalling and IsFalling()) and true or false
+        local floorZ = nav3DFloor.SampleFloor(pInst, pwx, pwy, falling)
+        if type(floorZ) == "number" then
+            liveFloorZ = floorZ
+            trackedZ = floorZ
+        end
+    end
     if not cachedTargetInst then
         cachedTargetInst, cachedTargetWX, cachedTargetWY = Nav.MapToWorld(t.mapID, t.x, t.y)
     end
     local tInst, twx, twy = cachedTargetInst, cachedTargetWX, cachedTargetWY
+
+    -- Shortest Path Forever route (opt-in via /rp spf): follow SPF's planned walk for the current leg
+    if pInst and pwx and pwy and WF.SPFBridge and WF.SPFBridge.Enabled()
+        and not (UnitOnTaxi and UnitOnTaxi("player")) then
+        local spts, ax, ay, legZ, isFinalLeg = WF.SPFBridge.GetPolyline(pInst, pwx, pwy)
+        if spts then
+            if asyncInFlight and WF.PathEngine and WF.PathEngine.CancelAsync then WF.PathEngine.CancelAsync() end
+            asyncInFlight = false
+            fullRoute = nil
+            progressSeg = 1
+            progressT = 0
+            lastSliceKey = nil
+            is3DPath = true
+            Nav.polyline = spts
+            local rem = 0
+            for i = 1, #spts - 1 do
+                local a, b = spts[i], spts[i + 1]
+                rem = rem + math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2)
+            end
+            local sameInst = (tInst == pInst and twx and twy)
+            local last = spts[#spts]
+            -- Only add final tail distance when SPF's current leg actually ends at our destination;
+            -- on multi-leg flight/boat journeys, show the accurate distance to the current leg's boarding point!
+            if isFinalLeg and sameInst then
+                rem = rem + math.sqrt((twx - last.wx) ^ 2 + (twy - last.wy) ^ 2)
+            end
+            Nav.distance = rem
+            if legZ then
+                Nav.targetZ = legZ
+                Nav.targetDeltaZ = (spts[2] and spts[2].wz) and (legZ - spts[2].wz) or nil
+            else
+                Nav.targetZ = nil
+                Nav.targetDeltaZ = nil
+            end
+            local steerX, steerY = ax or spts[2].wx, ay or spts[2].wy
+            local facing = GetPlayerFacing and GetPlayerFacing() or 0
+            if WF.IsSecret(facing) then facing = 0 end
+            local rel = math.atan2(steerY - pwy, steerX - pwx) - facing
+            while rel > math.pi do rel = rel - TWO_PI end
+            while rel < -math.pi do rel = rel + TWO_PI end
+            local directDist = (isFinalLeg and sameInst) and math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2) or rem
+            Nav.angle   = rel
+            Nav.arrived = (isFinalLeg and sameInst and directDist <= 14) or false
+            Nav.sameMap = (pMap == t.mapID)
+            if proxAcc >= 1.8 then
+                proxAcc = 0
+                local movedSq = (lastProxWX and lastProxWY) and ((pwx - lastProxWX) ^ 2 + (pwy - lastProxWY) ^ 2) or 99999
+                if movedSq >= 3025 and not Nav.manualTarget and WF.Router and WF.Router.activeMapID == pMap
+                    and WF.Router.steps and #WF.Router.steps >= 2 then
+                    lastProxWX, lastProxWY = pwx, pwy
+                    WF.Router.Rebuild()
+                end
+            end
+            return
+        end
+    end
 
     if not (pInst and pwx and pwy and tInst and twx and twy and pInst == tInst) then
         Nav.distance = nil
@@ -239,11 +424,41 @@ driver:SetScript("OnUpdate", function(_, dt)
     end
 
     local now = GetTime and GetTime() or 0
+    -- Update live smoothed movement velocity vector (Innovation 5: Vector-Intent Following)
+    if lastVelWX and lastVelWY and lastVelAt and (now - lastVelAt) >= 0.08 then
+        local dtV = now - lastVelAt
+        local dvx, dvy = pwx - lastVelWX, pwy - lastVelWY
+        local stepD = math.sqrt(dvx * dvx + dvy * dvy)
+        if stepD >= 0.35 and stepD <= 30.0 then
+            local ivx, ivy = dvx / dtV, dvy / dtV
+            velX = velX * 0.65 + ivx * 0.35
+            velY = velY * 0.65 + ivy * 0.35
+            velSpd = math.sqrt(velX * velX + velY * velY)
+        elseif stepD > 30.0 then
+            velX, velY, velSpd = 0, 0, 0
+            awaySince = nil
+        else
+            velX, velY = velX * 0.5, velY * 0.5
+            velSpd = math.sqrt(velX * velX + velY * velY)
+        end
+        lastVelWX, lastVelWY, lastVelAt = pwx, pwy, now
+    elseif not lastVelAt then
+        lastVelWX, lastVelWY, lastVelAt = pwx, pwy, now
+    end
+
+    -- Lazily register combat/telemetry hazard bridge once Runepath_Nav finishes loading
+    if not hazardBridgeReady and WF.NavHazards and WF.NavHazards.RegisterBridge then
+        hazardBridgeReady = WF.NavHazards.RegisterBridge()
+    end
+
     local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
     if onTaxi then
         -- Airborne on a Flight Path: draw a clean, direct aerial line from the gryphon to the destination
         -- (never stretch a 3D ground road path backwards from the sky!). Clears corridor so landing triggers a fresh 3D path.
-        origCorridor = nil
+        fullRoute = nil
+        progressSeg = 1
+        progressT = 0
+        lastSliceKey = nil
         is3DPath = false
         pathComplete = false
         if Nav.polyline and #Nav.polyline == 2 then
@@ -265,115 +480,128 @@ driver:SetScript("OnUpdate", function(_, dt)
         return
     end
 
-    local needRecompute = (Nav.polyline == nil) or (origCorridor == nil and not asyncInFlight)
-
-    if not needRecompute and Nav.polyline and #Nav.polyline >= 2 then
-        -- 1. Measure TRUE stray distance against the immutable original corridor (never the elastic pts[1]!)
-        local trueOffDistSq = 0
-        if origCorridor and #origCorridor >= 2 then
-            local _, dSq = ProjectOntoPolyline(pwx, pwy, origCorridor)
-            trueOffDistSq = dSq
-        end
-
-        -- 2. Advance past any corner pts[2] the player has already passed or bypassed:
-        --    NOTE: never project against synthetic segment 1 ([player -> pts[2]]) because its distSq is always ~0!
-        --    Instead, check real route segments [pts[2]->pts[3]], [pts[3]->pts[4]]... and hairpin/past-corner tests.
-        if #Nav.polyline >= 3 then
-            local bestRealSeg, bestRealDistSq = nil, math.huge
-            for i = 2, #Nav.polyline - 1 do
-                local ax, ay = Nav.polyline[i].wx, Nav.polyline[i].wy
-                local bx, by = Nav.polyline[i + 1].wx, Nav.polyline[i + 1].wy
-                local dx, dy = bx - ax, by - ay
-                local lenSq = dx * dx + dy * dy
-                local u = 0
-                if lenSq > 0.001 then
-                    u = ((pwx - ax) * dx + (pwy - ay) * dy) / lenSq
-                    if u < 0 then u = 0 elseif u > 1 then u = 1 end
+    local needRecompute = forceRecompute
+    if forceRecompute then
+        forceRecompute = false
+    end
+    if asyncInFlight and (now - asyncStartedAt) > 4.0 then
+        asyncInFlight = false
+    end
+    if not asyncInFlight then
+        if fullRoute == nil or #fullRoute < 2 then
+            -- If a previous search failed/was unreachable here, only retry after moving >= 25 yd
+            if lastFailWX and lastFailWY then
+                local movedFromFailSq = (pwx - lastFailWX) ^ 2 + (pwy - lastFailWY) ^ 2
+                if movedFromFailSq >= 625 and (now - lastRecomputeAt) >= 1.0 then
+                    needRecompute = true
                 end
-                local cx, cy = ax + u * dx, ay + u * dy
-                local dSq = (pwx - cx) ^ 2 + (pwy - cy) ^ 2
-                if dSq <= bestRealDistSq then
-                    bestRealDistSq = dSq
-                    bestRealSeg = i
-                end
-            end
-            -- If player is close to a later real segment (<= 28 yd), drop all earlier passed corners!
-            if bestRealSeg and bestRealDistSq <= 784 then
-                local dropCount = bestRealSeg - 1
-                for _ = 1, dropCount do
-                    if #Nav.polyline > 2 then
-                        table.remove(Nav.polyline, 2)
-                    end
-                end
-            end
-        end
-
-        -- Advance past reached or hairpin-backtrack pts[2] (within 20 yd OR obtuse turn back toward player)
-        while #Nav.polyline > 2 do
-            local p2 = Nav.polyline[2]
-            local p3 = Nav.polyline[3]
-            local d2Sq = (p2.wx - pwx) ^ 2 + (p2.wy - pwy) ^ 2
-            local v1x, v1y = p2.wx - pwx, p2.wy - pwy
-            local v2x, v2y = p3.wx - p2.wx, p3.wy - p2.wy
-            -- Hairpin: going to p2 and then immediately turning >105 deg back toward p3 while p3 is close!
-            local isHairpin = ((v1x * v2x + v1y * v2y) < 0) and (d2Sq <= 2500)
-                and (((p3.wx - pwx) ^ 2 + (p3.wy - pwy) ^ 2) <= ((p3.wx - p2.wx) ^ 2 + (p3.wy - p2.wy) ^ 2) + 400)
-            if d2Sq <= 400 or isHairpin then
-                table.remove(Nav.polyline, 2)
             else
-                break
+                needRecompute = true
+            end
+        end
+    end
+
+    local curOffDistSq = 0
+    local curProjX, curProjY, curProjZ = pwx, pwy, trackedZ
+    local segFloorZ = trackedZ
+
+    if not needRecompute and fullRoute and #fullRoute >= 2 then
+        -- 1. Project player onto the immutable corridor starting from progressSeg (with 1-seg grace backwards)
+        local minScan = math.max(1, progressSeg - 1)
+        local bestSeg, bestT, offDistSq, projX, projY, projZ =
+            ProjectOntoCorridor(pwx, pwy, trackedZ, fullRoute, minScan, is3DPath)
+        curOffDistSq = offDistSq
+        curProjX, curProjY, curProjZ = projX, projY, projZ
+        if not segFloorZ then segFloorZ = projZ end
+
+        -- 2. Advance progress monotonically along fullRoute (never snap back across already-walked segments!)
+        if offDistSq <= 625 then
+            if bestSeg > progressSeg or (bestSeg == progressSeg and bestT > progressT) then
+                progressSeg = bestSeg
+                progressT = bestT
+            elseif bestSeg == progressSeg and bestT < progressT - 0.15 and (projX - pwx) ^ 2 + (projY - pwy) ^ 2 <= 100 then
+                -- Allow gentle slight back-step within the same segment if player truly backed up on the path
+                progressT = bestT
             end
         end
 
-        -- Track player's 3D floor height (Z) smoothly along the active 3D corridor
-        if is3DPath and Nav.polyline and #Nav.polyline >= 2 then
-            local p1, p2 = Nav.polyline[1], Nav.polyline[2]
-            if p1.wz and p2.wz then
-                local dx, dy = p2.wx - p1.wx, p2.wy - p1.wy
-                local lSq = dx * dx + dy * dy
-                local u = (lSq > 0.01) and (((pwx - p1.wx) * dx + (pwy - p1.wy) * dy) / lSq) or 0
-                if u < 0 then u = 0 elseif u > 1 then u = 1 end
-                trackedZ = p1.wz + (p2.wz - p1.wz) * u
-            elseif p2.wz then
-                trackedZ = p2.wz
-            elseif p1.wz then
-                trackedZ = p1.wz
-            end
-        end
-
-        Nav.polyline[1].wx = pwx
-        Nav.polyline[1].wy = pwy
-        if trackedZ then Nav.polyline[1].wz = trackedZ end
-        local offDistSq = trueOffDistSq
-
-        -- 2. Open-ground forward look-ahead (ONLY for legacy 2D paths — never override 3D multi-floor bridges/caves!)
+        -- 3. Vector-Intent Forward Slide: if player takes a shortcut (10..25 yd off path) moving directly
+        --    toward a future corridor vertex on the same floor with clear sight, slide progressSeg forward!
         local didSightCut = false
-        if (not is3DPath) and #Nav.polyline >= 3 and WF.PathEngine and WF.PathEngine.HasWorldSight then
-            local maxProbe = math.min(#Nav.polyline, 7)
-            for k = maxProbe, 3, -1 do
-                local pk = Nav.polyline[k]
-                local d2 = (pk.wx - pwx) ^ 2 + (pk.wy - pwy) ^ 2
-                if d2 <= 25600 and WF.PathEngine.HasWorldSight(pInst, pwx, pwy, pk.wx, pk.wy) then
-                    for _ = 1, k - 2 do
-                        table.remove(Nav.polyline, 2)
+        if velSpd >= 4.0 and offDistSq >= 100 and offDistSq <= 625 and (progressSeg + 2) <= #fullRoute then
+            local vux, vuy = velX / velSpd, velY / velSpd
+            local nav3D = _G.RunepathNav3D
+            local maxSlide = math.min(#fullRoute, progressSeg + 5)
+            for k = maxSlide, progressSeg + 2, -1 do
+                local pk = fullRoute[k]
+                local bx, by = pk.wx - pwx, pk.wy - pwy
+                local bd = math.sqrt(bx * bx + by * by)
+                if bd >= 8 and bd <= 110 then
+                    local align = (bx * vux + by * vuy) / bd
+                    local sameF = (not is3DPath) or (not segFloorZ) or (not pk.wz) or (math.abs(pk.wz - segFloorZ) <= 4.0)
+                    if align >= 0.72 and sameF then
+                        local okSight = false
+                        if is3DPath then
+                            if nav3D and nav3D.Sight and segFloorZ and pk.wz then
+                                local cA = nav3D.IsCavePoint and nav3D.IsCavePoint(pInst, pwx, pwy, segFloorZ) or false
+                                local cB = nav3D.IsCavePoint and nav3D.IsCavePoint(pInst, pk.wx, pk.wy, pk.wz) or false
+                                if cA == cB then
+                                    okSight = nav3D.Sight(pInst, pwx, pwy, segFloorZ, pk.wx, pk.wy, pk.wz) == true
+                                end
+                            end
+                        elseif WF.PathEngine and WF.PathEngine.HasWorldSight then
+                            okSight = WF.PathEngine.HasWorldSight(pInst, pwx, pwy, pk.wx, pk.wy) == true
+                        end
+                        if okSight then
+                            progressSeg = k - 1
+                            progressT = 1.0
+                            curProjX, curProjY, curProjZ = pk.wx, pk.wy, pk.wz
+                            didSightCut = true
+                            awaySince = nil
+                            break
+                        end
                     end
-                    didSightCut = true
-                    break
                 end
             end
         end
 
-        -- 3. Check stray off original corridor -> recompute fresh 3D/2D path cleanly!
-        local p2 = Nav.polyline[2]
-        local dotGoal = (p2.wx - pwx) * (twx - pwx) + (p2.wy - pwy) * (twy - pwy)
-        local straySq = 324 -- >18 yd off original corridor triggers snappy fresh recompute (no rubber-band!)
-        local offTooFar = (not didSightCut) and (offDistSq > straySq)
-        local backwardV = (not is3DPath) and (not didSightCut) and (#Nav.polyline > 2) and (dotGoal < 0) and (offDistSq > 196)
+        -- 4. Rebuild forward-only Nav.polyline slice whenever player moves >= ~2 yd along active segment
+        local aPt, bPt = fullRoute[progressSeg], fullRoute[progressSeg + 1]
+        local segLen = (aPt and bPt) and math.sqrt((bPt.wx - aPt.wx) ^ 2 + (bPt.wy - aPt.wy) ^ 2) or 1
+        local sKey = progressSeg .. ":" .. math.floor((progressT * segLen) / 2.0 + 0.5)
+        if sKey ~= lastSliceKey or not Nav.polyline then
+            lastSliceKey = sKey
+            local slice, rem = BuildAheadPolyline(fullRoute, progressSeg, progressT, curProjX, curProjY, curProjZ)
+            Nav.polyline = slice
+            Nav.distance = rem
+        end
 
-        local minGap = is3DPath and 0.65 or 0.55
-        if (offTooFar or backwardV) and (now - lastRecomputeAt) >= minGap and not asyncInFlight then
+        -- 5. Decide if player genuinely strayed off the corridor or deliberately walked away -> recompute from live pos
+        local aimPt = (Nav.polyline and Nav.polyline[2]) or fullRoute[#fullRoute]
+        local s2x, s2y = aimPt.wx - pwx, aimPt.wy - pwy
+        local s2d = math.sqrt(s2x * s2x + s2y * s2y)
+        local headingAway = false
+        if (not didSightCut) and velSpd >= 4.0 and s2d > 1 and offDistSq >= 256 then -- >= 16 yd off corridor
+            local moveAlign = (s2x * (velX / velSpd) + s2y * (velY / velSpd)) / s2d
+            if moveAlign < 0.25 then
+                if not awaySince then awaySince = now end
+                if (now - awaySince) >= 1.0 then
+                    headingAway = true
+                end
+            else
+                awaySince = nil
+            end
+        else
+            awaySince = nil
+        end
+
+        local straySq = 625 -- >= 25 yd off corridor triggers fresh recompute from player's live pos
+        local offTooFar = (not didSightCut) and (offDistSq > straySq)
+        local minGap = 1.0
+        if (offTooFar or headingAway) and (now - lastRecomputeAt) >= minGap and not asyncInFlight then
+            awaySince = nil
             needRecompute = true
-        elseif not pathComplete and not asyncInFlight and (partialAcc >= 2.2 or (#Nav.polyline >= 2 and ((Nav.polyline[#Nav.polyline].wx - pwx) ^ 2 + (Nav.polyline[#Nav.polyline].wy - pwy) ^ 2) < 160 * 160)) then
+        elseif not pathComplete and not asyncInFlight and (partialAcc >= 2.2 or ((fullRoute[#fullRoute].wx - pwx) ^ 2 + (fullRoute[#fullRoute].wy - pwy) ^ 2) < 160 * 160) then
             needRecompute = true
         end
     end
@@ -381,47 +609,60 @@ driver:SetScript("OnUpdate", function(_, dt)
     if needRecompute and WF.PathEngine then
         partialAcc = 0
         lastRecomputeAt = now
+        -- Rebuild combat/elite avoidance index for active map (cached, zero lag when unchanged)
+        if WF.NavHazards and WF.NavHazards.Rebuild then
+            WF.NavHazards.Rebuild(pMap or t.mapID, pInst, t.questID)
+        end
         if WF.PathEngine.RequestAsync and WF.PathEngine.Is3DReady and WF.PathEngine.Is3DReady(pInst) then
-            -- Keep existing polyline or clean direct sketch while async 3D HPA* finishes in ~2-4 frames
-            if not Nav.polyline then
-                Nav.polyline = { { wx = pwx, wy = pwy }, { wx = twx, wy = twy } }
-                Nav.distance = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
-                is3DPath = false
-            end
+            -- Never draw a straight fallback sketch while async 3D calculates: keep existing points or draw nothing
             asyncInFlight = true
+            asyncStartedAt = now
             local reqTarget = t
+            local reqWX, reqWY = pwx, pwy
+            -- On deviation recompute, only pass liveFloorZ sampled RIGHT NOW (never a stale Z from a previous hill/town!)
+            local reqFromZ = (fullRoute ~= nil and curOffDistSq > 625) and liveFloorZ or (liveFloorZ or trackedZ)
             WF.PathEngine.RequestAsync(pInst, pwx, pwy, twx, twy, function(pts, totalDist, complete, used3D)
                 asyncInFlight = false
                 if Nav.target ~= reqTarget then return end
                 if UnitOnTaxi and UnitOnTaxi("player") then return end
-                -- Snapshot immutable corridor BEFORE elastic pts[1] updates
-                origCorridor = nil
+                -- Store immutable corridor; NEVER overwrite pts[1] with raw player coords!
                 if pts and #pts >= 2 then
-                    origCorridor = {}
-                    for i = 1, #pts do
-                        origCorridor[i] = { wx = pts[i].wx, wy = pts[i].wy, wz = pts[i].wz }
+                    lastFailWX, lastFailWY = nil, nil
+                    fullRoute = pts
+                    progressSeg = 1
+                    progressT = 0
+                    lastSliceKey = nil
+                    local cInst, cwx, cwy = Nav.GetPlayerWorldPos()
+                    local sx, sy = (cInst == pInst and cwx and cwy) and cwx or reqWX,
+                                   (cInst == pInst and cwx and cwy) and cwy or reqWY
+                    local bSeg, bT, _, px, py, pz =
+                        ProjectOntoCorridor(sx, sy, trackedZ, fullRoute, 1, used3D == true)
+                    progressSeg = bSeg
+                    progressT = bT
+                    lastSliceKey = bSeg .. ":" .. math.floor(bT * 20 + 0.5)
+                    local slice, rem = BuildAheadPolyline(fullRoute, bSeg, bT, px, py, pz)
+                    Nav.polyline = slice
+                    Nav.distance = rem
+                    if WF.Log then
+                        local p1, p2, pN = fullRoute[1], fullRoute[2], fullRoute[#fullRoute]
+                        WF.Log("NAV", string.format(
+                            "3D=%s n=%d seg=%d start=(%.0f,%.0f) p1=(%.0f,%.0f) p2=(%.0f,%.0f) end=(%.0f,%.0f) rem=%.0f",
+                            tostring(used3D), #fullRoute, bSeg, sx, sy, p1.wx, p1.wy, p2.wx, p2.wy, pN.wx, pN.wy, rem or 0
+                        ))
                     end
-                    if pts[1].wz then trackedZ = pts[1].wz end
+                else
+                    lastFailWX, lastFailWY = reqWX, reqWY
+                    fullRoute = nil
+                    Nav.polyline = nil
+                    Nav.distance = totalDist
+                    Nav.targetZ = nil
+                    Nav.targetDeltaZ = nil
+                    Nav.targetSpatial = nil
                 end
-                -- Catch up to player's live position if they walked while the 3D search ran
-                local cInst, cwx, cwy = Nav.GetPlayerWorldPos()
-                if cInst == pInst and cwx and cwy and pts and #pts >= 2 then
-                    local bestS = ProjectOntoPolyline(cwx, cwy, pts)
-                    if bestS > 1 then
-                        for _ = 1, bestS - 1 do
-                            if #pts > 2 then table.remove(pts, 1) end
-                        end
-                    end
-                    pts[1].wx = cwx
-                    pts[1].wy = cwy
-                    if pts[1].wz then trackedZ = pts[1].wz end
-                end
-                Nav.polyline = pts
-                Nav.distance = totalDist
                 pathComplete = complete
                 is3DPath = used3D and true or false
-                if used3D and pts and #pts >= 2 then
-                    local lastPt = pts[#pts]
+                if used3D and fullRoute and #fullRoute >= 2 then
+                    local lastPt = fullRoute[#fullRoute]
                     Nav.targetZ = lastPt.wz
                     if Nav.targetZ and trackedZ then
                         Nav.targetDeltaZ = Nav.targetZ - trackedZ
@@ -441,38 +682,50 @@ driver:SetScript("OnUpdate", function(_, dt)
                 if WF.WorldMapTrail and WF.WorldMapTrail.Draw then
                     WF.WorldMapTrail.Draw()
                 end
-            end, trackedZ)
+            end, reqFromZ)
         else
             local pts, totalDist, complete = WF.PathEngine.Compute(pInst, pwx, pwy, twx, twy, false, pMap or t.mapID)
-            origCorridor = nil
             if pts and #pts >= 2 then
-                origCorridor = {}
-                for i = 1, #pts do
-                    origCorridor[i] = { wx = pts[i].wx, wy = pts[i].wy }
-                end
+                lastFailWX, lastFailWY = nil, nil
+                fullRoute = pts
+                local bSeg, bT, _, px, py, pz = ProjectOntoCorridor(pwx, pwy, nil, fullRoute, 1, false)
+                progressSeg = bSeg
+                progressT = bT
+                lastSliceKey = bSeg .. ":" .. math.floor(bT * 20 + 0.5)
+                local slice, rem = BuildAheadPolyline(fullRoute, bSeg, bT, px, py, pz)
+                Nav.polyline = slice
+                Nav.distance = rem
+            else
+                lastFailWX, lastFailWY = pwx, pwy
+                fullRoute = nil
+                Nav.polyline = nil
+                Nav.distance = totalDist
             end
-            Nav.polyline = pts
-            Nav.distance = totalDist
             pathComplete = complete
             is3DPath = false
         end
-    elseif Nav.polyline and #Nav.polyline >= 2 then
-        -- Recompute remaining distance cheaply along existing polyline
-        local rem = 0
-        for i = 1, #Nav.polyline - 1 do
-            local a, b = Nav.polyline[i], Nav.polyline[i + 1]
-            rem = rem + math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2)
-        end
-        Nav.distance = rem
     end
 
     local directDist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
     if not Nav.distance then Nav.distance = directDist end
 
     local steerX, steerY = twx, twy
-    if WF.PathEngine and Nav.polyline and #Nav.polyline >= 2 then
+    local activeAimZ = segFloorZ or trackedZ
+    if is3DPath and Nav.polyline and #Nav.polyline >= 2 then
+        local nav3D = _G.RunepathNav3D
+        local sx, sy = FindSightAim3D(nav3D, pInst, pwx, pwy, activeAimZ, Nav.polyline)
+        if not sx and WF.PathEngine then
+            sx, sy = WF.PathEngine.GetSteeringPoint(Nav.polyline)
+        end
+        if sx and sy then steerX, steerY = sx, sy end
+    elseif WF.PathEngine and Nav.polyline and #Nav.polyline >= 2 then
         local sx, sy = WF.PathEngine.GetSteeringPoint(Nav.polyline)
         if sx and sy then steerX, steerY = sx, sy end
+    end
+    -- Only pull steering straight back onto the corridor projection if genuinely >20 yd off;
+    -- within 20 yd, keep steering cleanly forward along the path ahead!
+    if fullRoute and curOffDistSq > 400 and curProjX and curProjY then
+        steerX, steerY = curProjX, curProjY
     end
 
     local dx = steerX - pwx
@@ -492,6 +745,11 @@ driver:SetScript("OnUpdate", function(_, dt)
     Nav.angle    = rel
     Nav.arrived  = (directDist <= 14) and (not zOff)
     Nav.sameMap  = (pMap == t.mapID)
+
+    -- Live self-healing navigation telemetry (records confirmed walkable edges & stuck cells)
+    if WF.NavTelemetry and WF.NavTelemetry.Update then
+        WF.NavTelemetry.Update(pInst, pwx, pwy, now, true, Nav.arrived)
+    end
 
     -- Live proximity auto-switch (every ~55 yd walked): re-snap active quests without twitchy flip-flopping
     if proxAcc >= 1.8 then

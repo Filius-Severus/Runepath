@@ -84,6 +84,8 @@ f:SetScript("OnLeave", function() GameTooltip:Hide() end)
 local pulseT = 0
 local arrowAcc = 0
 local lastLabel, lastDistStr = nil, nil
+local isBehind = false -- TurnAround hysteresis: dim at >120 deg, restore at <=100 deg
+local dispAngle = nil  -- shortest-arc exponentially smoothed display angle
 
 f:SetScript("OnUpdate", function(_, dt)
     arrowAcc = arrowAcc + dt
@@ -137,13 +139,27 @@ f:SetScript("OnUpdate", function(_, dt)
         end
     else
         arriveGlow:Hide()
-        ptr:SetRotation(N.angle or 0)
-        if N.distance <= 45 then
-            ptr:SetVertexColor(p.ok[1], p.ok[2], p.ok[3], 1.0)
-            distText:SetTextColor(p.ok[1], p.ok[2], p.ok[3])
+        local ang = N.angle or 0
+        if dispAngle == nil then
+            dispAngle = ang
         else
-            ptr:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 1.0)
-            distText:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+            local diff = ang - dispAngle
+            while diff > math.pi do diff = diff - math.pi * 2 end
+            while diff < -math.pi do diff = diff + math.pi * 2 end
+            local k = 1 - math.exp(-14 * stepDt)
+            dispAngle = dispAngle + diff * k
+        end
+        ptr:SetRotation(dispAngle)
+        -- Subtle TurnAround cue (inspired by Shortest Path Forever): gently dim arrow when facing >120 deg away
+        local deg = math.abs(ang) * (180 / math.pi)
+        isBehind = (deg > 120) or (isBehind and deg >= 100)
+        local alpha = isBehind and 0.68 or 1.0
+        if N.distance <= 45 then
+            ptr:SetVertexColor(p.ok[1], p.ok[2], p.ok[3], alpha)
+            distText:SetTextColor(p.ok[1], p.ok[2], p.ok[3], math.max(0.65, alpha))
+        else
+            ptr:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], alpha)
+            distText:SetTextColor(p.accent[1], p.accent[2], p.accent[3], math.max(0.65, alpha))
         end
 
         local distYd = math.floor(N.distance + 0.5)
@@ -157,7 +173,24 @@ f:SetScript("OnUpdate", function(_, dt)
                 etaStr = string.format("  |cFF9AA0AA(%dm%02ds)|r", math.floor(secs / 60), secs % 60)
             end
         end
-        local dStr = distYd .. " yd" .. etaStr
+        -- Subtle cave/interior/elevation cue when target is underground, inside a structure, or on another floor
+        local spCue = ""
+        local sp = N.targetSpatial
+        local dz = N.targetDeltaZ
+        if sp then
+            if sp.ceilingKind == "terrain" then
+                spCue = " · " .. WF.L("Cave", "Cueva")
+            elseif sp.ceilingKind == "structure" then
+                spCue = " · " .. WF.L("Indoors", "Interior")
+            elseif sp.groundRel == "up" and dz and dz >= 6 then
+                spCue = string.format(" · +%d yd", math.floor(dz + 0.5))
+            elseif sp.groundRel == "down" and dz and dz <= -6 then
+                spCue = string.format(" · %d yd", math.floor(dz - 0.5))
+            end
+        elseif dz and math.abs(dz) >= 8 then
+            spCue = string.format(" · %s%d yd", dz > 0 and "+" or "", math.floor(dz + 0.5))
+        end
+        local dStr = distYd .. " yd" .. spCue .. etaStr
         if dStr ~= lastDistStr then
             lastDistStr = dStr
             distText:SetText(dStr)

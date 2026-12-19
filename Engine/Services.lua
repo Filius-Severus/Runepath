@@ -127,6 +127,99 @@ end
 
 -- Compare real walking ETA vs taking the nearest Flight Master -> destination Flight Master.
 -- Returns savedSeconds (integer > 0) when flying genuinely saves time, or nil otherwise.
+-- =============================================================================
+-- Observed Real Flight Times & Accurate Travel Estimator (SPF TaxiTimes-style)
+-- Remembers the exact duration of every flight route you actually fly in
+-- WF.db.flightTimes["fromID:toID"], and uses real ~30.5 yd/s gryphon speed +
+-- curved-path factor for routes you haven't timed yet.
+-- =============================================================================
+local activeTaxiFlight = nil -- { fromId = number, startedAt = number }
+
+local function FindFlightMasterNear(pInst, pwx, pwy, maxYd)
+    Svc.EnsureIndex()
+    local flights = Svc.byKind["flight"]
+    if not (flights and pInst and pwx and pwy) then return nil, math.huge end
+    local best, bestD = nil, maxYd or 220
+    for i = 1, #flights do
+        local f = flights[i]
+        if not f.instID then
+            f.instID, f.wx, f.wy = WF.Nav.MapToWorld(f.mapID, f.x, f.y)
+        end
+        if f.instID == pInst and f.wx and f.wy then
+            local d = math.sqrt((f.wx - pwx) ^ 2 + (f.wy - pwy) ^ 2)
+            if d < bestD then bestD, best = d, f end
+        end
+    end
+    return best, bestD
+end
+
+local function EstimateHopSeconds(fromFM, toFM, straightDist)
+    local ft = WF.db and WF.db.flightTimes
+    if ft and fromFM and toFM and fromFM.id and toFM.id then
+        local exact = ft[tostring(fromFM.id) .. ":" .. tostring(toFM.id)]
+        if type(exact) == "number" and exact >= 5 and exact <= 3600 then
+            return exact, true
+        end
+    end
+    -- WoW Classic/Forever gryphons & wyverns fly at ~30.5 yd/s along slightly curved splines (~1.14x)
+    return (straightDist * 1.14) / 30.5, false
+end
+
+local taxiTimer = CreateFrame("Frame")
+taxiTimer:RegisterEvent("PLAYER_CONTROL_LOST")
+taxiTimer:RegisterEvent("PLAYER_CONTROL_GAINED")
+taxiTimer:SetScript("OnEvent", function(_, event)
+    if not (WF.Nav and WF.Nav.GetPlayerWorldPos) then return end
+    local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
+    local now = GetTime and GetTime() or 0
+    if event == "PLAYER_CONTROL_LOST" then
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.2, function()
+                if UnitOnTaxi and UnitOnTaxi("player") and not activeTaxiFlight then
+                    local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+                    local fm = FindFlightMasterNear(pInst, pwx, pwy, 220)
+                    if fm and fm.id then
+                        activeTaxiFlight = { fromId = fm.id, startedAt = GetTime and GetTime() or now }
+                    end
+                end
+            end)
+        end
+    elseif event == "PLAYER_CONTROL_GAINED" and not onTaxi and activeTaxiFlight then
+        local elapsed = now - activeTaxiFlight.startedAt
+        local fromId = activeTaxiFlight.fromId
+        activeTaxiFlight = nil
+        if elapsed >= 5 and elapsed <= 3600 then
+            local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+            local fm = FindFlightMasterNear(pInst, pwx, pwy, 220)
+            if fm and fm.id and fm.id ~= fromId and WF.db then
+                WF.db.flightTimes = WF.db.flightTimes or {}
+                local key = tostring(fromId) .. ":" .. tostring(fm.id)
+                local prev = WF.db.flightTimes[key]
+                -- Smooth with prior observation if already recorded
+                WF.db.flightTimes[key] = (type(prev) == "number")
+                    and math.floor((prev * 0.4 + elapsed * 0.6) + 0.5)
+                    or  math.floor(elapsed + 0.5)
+            end
+        end
+    end
+end)
+
+-- Returns true if Hearthstone (itemID 6948) is ready in bags and bound to a known location
+function Svc.GetHearthstoneInfo()
+    local getCount = (C_Item and C_Item.GetItemCount) or _G.GetItemCount
+    if not getCount or (getCount(6948) or 0) <= 0 then return false, nil end
+    local getCD = (C_Container and C_Container.GetItemCooldown) or _G.GetItemCooldown
+    if getCD then
+        local start, dur = getCD(6948)
+        if start and start > 0 and dur and dur > 1.5 then
+            return false, nil
+        end
+    end
+    local bind = GetBindLocation and GetBindLocation()
+    if type(bind) ~= "string" or bind == "" then return false, nil end
+    return true, bind
+end
+
 function Svc.EvaluateFlightSavings(walkDistYd, targetMapID, targetX, targetY)
     if not (walkDistYd and walkDistYd >= 900 and targetMapID and targetX and targetY) then return nil end
     if not (WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.MapToWorld) then return nil end
@@ -158,11 +251,12 @@ function Svc.EvaluateFlightSavings(walkDistYd, targetMapID, targetX, targetY)
     local pLvl = (UnitLevel and UnitLevel("player")) or 1
     local groundSpeed = (speed >= 9.0) and speed or ((pLvl >= 40) and 11.2 or 7.0)
     local flightDist = math.sqrt((bestEnd.wx - bestStart.wx) ^ 2 + (bestEnd.wy - bestStart.wy) ^ 2)
+    local hopSec = EstimateHopSeconds(bestStart, bestEnd, flightDist)
 
     local walkSec = walkDistYd / groundSpeed
-    local flySec  = (bestStartD / groundSpeed) + 12 + (flightDist / 26.0) + (bestEndD / groundSpeed)
+    local flySec  = (bestStartD / groundSpeed) + 4 + hopSec + (bestEndD / groundSpeed)
     local saved   = math.floor(walkSec - flySec + 0.5)
-    if saved >= 35 then
+    if saved >= 30 then
         return saved, bestEnd
     end
     return nil
@@ -359,11 +453,11 @@ local function ApplyNextJourneyStage()
         end
     end
 
-    -- 3. Final leg: direct 3D path to the service NPC (or seamlessly resume live guide if auto-routed)!
+    -- 3. Final leg: direct 3D path to the service NPC (or seamlessly resume live guide if auto-routed or user clicked Flight pill)!
     j.stage = "final"
-    if j.isAuto then
+    if j.isAuto or j.resumeGuide then
         Svc.journey = nil
-        if WF.Nav and WF.Nav.ClearManualTarget then WF.Nav.ClearManualTarget() end
+        if WF.Nav and WF.Nav.ClearManualTarget then WF.Nav.ClearManualTarget(true) end
         return
     end
     WF.Nav.SetManualTarget(fin)
@@ -376,8 +470,20 @@ end
 local dismissedAutoZoneKey = nil
 local lastAutoJourneyKey   = nil
 
+function Svc.DismissAutoTravel()
+    if lastAutoJourneyKey then
+        dismissedAutoZoneKey = lastAutoJourneyKey
+    end
+end
+
+function Svc.ResetDismissed()
+    dismissedAutoZoneKey = nil
+end
+
 function Svc.AutoRouteIfFar(step)
     if not (step and step.mapID and step.x and step.y) then return false end
+    -- Shortest Path Forever already plans flights, boats and portals when it is actively guiding
+    if WF.SPFBridge and WF.SPFBridge.IsGuiding and WF.SPFBridge.IsGuiding() then return false end
     if step.kind == "service" then return false end
     if not (WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.MapToWorld) then return false end
     if WF.Nav.manualTarget then return false end
@@ -420,6 +526,7 @@ local function AdvanceOnTaxiTakeoff()
     local j = Svc.journey
     if not j then return end
     if not (UnitOnTaxi and UnitOnTaxi("player")) then return end
+    j.wasOnTaxi = true
     if not (WF.Nav and WF.Nav.manualTarget) then return end
     if j.stage == "flight_to_dest" then
         j.usedFlightSameCont = true
@@ -428,6 +535,10 @@ local function AdvanceOnTaxiTakeoff()
     elseif j.stage == "flight_to_port" then
         j.usedFlightToPort = true
         ApplyNextJourneyStage()
+        if WF.GuideFrame then WF.GuideFrame.Refresh() end
+    elseif j.stage == "final" and j.finalStep and j.finalStep.service == "flight" then
+        Svc.journey = nil
+        if WF.Nav and WF.Nav.ClearManualTarget then WF.Nav.ClearManualTarget(true) end
         if WF.GuideFrame then WF.GuideFrame.Refresh() end
     end
 end
@@ -449,15 +560,17 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
         return
     end
     if event == "PLAYER_CONTROL_LOST" then
-        -- Fires the exact instant the player mounts a gryphon/wyvern: flip arrow forward to destination!
+        -- Fires the exact instant the player mounts a gryphon/wyvern: flip arrow forward and clear flight pill!
         AdvanceOnTaxiTakeoff()
         if C_Timer and C_Timer.After then
             C_Timer.After(0.25, AdvanceOnTaxiTakeoff)
+            C_Timer.After(0.80, AdvanceOnTaxiTakeoff)
         end
         return
     elseif event == "TAXIMAP_CLOSED" then
         if C_Timer and C_Timer.After then
             C_Timer.After(0.25, AdvanceOnTaxiTakeoff)
+            C_Timer.After(0.80, AdvanceOnTaxiTakeoff)
         end
         return
     end
@@ -470,7 +583,8 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
         if j.stage == "flight_to_dest" then
             local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
             local tInst, twx, twy = WF.Nav.MapToWorld(j.finalStep.mapID, j.finalStep.x, j.finalStep.y)
-            if pInst == tInst and pwx and twx and math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2) < 950 then
+            local nearDest = (pInst == tInst and pwx and twx and math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2) < 950)
+            if j.wasOnTaxi or nearDest then
                 j.usedFlightSameCont = true
                 ApplyNextJourneyStage()
                 if WF.GuideFrame then WF.GuideFrame.Refresh() end
@@ -478,7 +592,8 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
         elseif j.stage == "flight_to_port" and j.port then
             local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
             local ptInst, ptwx, ptwy = WF.Nav.MapToWorld(j.port.mapID, j.port.x, j.port.y)
-            if pInst == ptInst and pwx and ptwx and math.sqrt((ptwx - pwx) ^ 2 + (ptwy - pwy) ^ 2) < 600 then
+            local nearPort = (pInst == ptInst and pwx and ptwx and math.sqrt((ptwx - pwx) ^ 2 + (ptwy - pwy) ^ 2) < 600)
+            if j.wasOnTaxi or nearPort then
                 j.usedFlightToPort = true
                 ApplyNextJourneyStage()
                 if WF.GuideFrame then WF.GuideFrame.Refresh() end
@@ -490,17 +605,34 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
                 ApplyNextJourneyStage()
                 if WF.GuideFrame then WF.GuideFrame.Refresh() end
             end
+        elseif j.stage == "final" and j.finalStep and j.finalStep.kind == "service" then
+            local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+            local tInst, twx, twy = WF.Nav.MapToWorld(j.finalStep.mapID, j.finalStep.x, j.finalStep.y)
+            if j.wasOnTaxi or (pInst == tInst and pwx and twx and math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2) < 45) then
+                Svc.journey = nil
+                if WF.Nav and WF.Nav.ClearManualTarget then WF.Nav.ClearManualTarget(true) end
+                if WF.GuideFrame then WF.GuideFrame.Refresh() end
+            end
         end
     end
 end)
 
-function Svc.GoToPoint(step, isAuto)
+function Svc.GoToPoint(step, isAuto, resumeGuideOnFinish)
     if not (step and step.mapID and step.x and step.y) then return false end
+    if WF.SPFBridge and WF.SPFBridge.IsGuiding and WF.SPFBridge.IsGuiding() then
+        if isAuto then return false end
+        Svc.journey = nil
+        WF.Nav.SetManualTarget(step)
+        if WF.GuideFrame then WF.GuideFrame.Refresh() end
+        return true
+    end
     if not isAuto then dismissedAutoZoneKey = nil end
     Svc.journey = {
         finalStep          = step,
         stage              = "init",
         isAuto             = isAuto and true or false,
+        resumeGuide        = resumeGuideOnFinish and true or false,
+        wasOnTaxi          = false,
         usedFlightSameCont = false,
         usedFlightToPort   = false,
     }

@@ -739,6 +739,13 @@ local function GetRow(idx)
                      "Disponibles: |cFF44FF44%d|r  |  Activas: |cFF46DCC8%d|r  |  Hechas: %d/%d"),
                 ev.avail, ev.active, ev.done, ev.total
             ), 0.9, 0.9, 0.9)
+            if ev.availChain and ev.availChain > 0 then
+                GameTooltip:AddLine(string.format(
+                    WF.L("  Now: %d  |  Follow-up chains: %d",
+                         "  Ahora mismo: %d  |  En cadena: %d"),
+                    ev.availNow or 0, ev.availChain
+                ), 0.72, 0.88, 0.74)
+            end
             if (ev.hiddenOpt + ev.hiddenHigh + ev.hiddenGrey + ev.hiddenPre) > 0 then
                 GameTooltip:AddLine(" ")
                 GameTooltip:AddLine(WF.L("Hidden by your filters:", "Ocultas por tus filtros:"), p.accent[1], p.accent[2], p.accent[3])

@@ -79,6 +79,20 @@ function Router.InvalidateWalkCache()
     walkCostKey = nil
     walkCostInFlightKey = nil
     wipe(walkCostMap)
+    if WF.PathEngine and WF.PathEngine.CancelBatch then
+        WF.PathEngine.CancelBatch()
+    end
+end
+
+-- Clear transient hysteresis/decision bias when the player explicitly switches mode (Auto <-> Manual)
+-- so every mode toggle always produces the exact same deterministic route!
+function Router.ResetDecisionState()
+    Router.InvalidateWalkCache()
+    wipe(Router.steps)
+    wipe(Router.nearby)
+    wipe(Router.coLocated)
+    lastProgressQuestID = nil
+    lastProgressAt = 0
 end
 
 -- Build a live Shopping List for active incomplete passive-gather quests (AH / Craft / Vendor items)
@@ -409,9 +423,9 @@ function Router.ClearSkippedInMap(mapID)
 end
 
 -- Recompute dynamic In-Site route for Router.activeMapID
-function Router.Rebuild(fromWalkCost)
+function Router.Rebuild(fromWalkCost, resetHysteresis)
     -- Remember current #1 step for anti-jitter hysteresis (prevents flipping targets every 2 steps!)
-    local prevTop = Router.steps and Router.steps[1]
+    local prevTop = (not resetHysteresis) and Router.steps and Router.steps[1] or nil
     local prevTopKey = (prevTop and prevTop.kind ~= "done") and StepCostKey(prevTop) or nil
 
     wipe(Router.steps)
@@ -660,12 +674,14 @@ function Router.Rebuild(fromWalkCost)
     highField = OrderNearest(highField, startX, startY)
 
     -- Determine whether the player still has local mini-zone / hub work to finish
+    -- (strictly bounded within 550 yd so a zone-wide Quest Log header never pulls 1500 yd away!)
     local localHubRadius = 460
+    local localHardCap   = 550
     local minLocalLvl = 999
     local localWorkCount = 0
     for _, s in ipairs(fieldWork) do
         local d = DistYards(startX, startY, s.x, s.y)
-        if s.inCurrentSubZone or d <= localHubRadius then
+        if (s.inCurrentSubZone and d <= localHardCap) or d <= localHubRadius then
             s.isLocalHub = true
             localWorkCount = localWorkCount + 1
             local lv = tonumber(s.level) or playerLvl
@@ -674,14 +690,14 @@ function Router.Rebuild(fromWalkCost)
     end
     for _, s in ipairs(turnIns) do
         local d = DistYards(startX, startY, s.x, s.y)
-        if s.inCurrentSubZone or d <= localHubRadius then
+        if (s.inCurrentSubZone and d <= localHardCap) or d <= localHubRadius then
             s.isLocalHub = true
             localWorkCount = localWorkCount + 1
         end
     end
     for _, s in ipairs(accepts) do
         local d = DistYards(startX, startY, s.x, s.y)
-        if not s.isBreadcrumb and (s.inCurrentSubZone or d <= 320) then
+        if not s.isBreadcrumb and ((s.inCurrentSubZone and d <= localHardCap) or d <= localHubRadius) then
             s.isLocalHub = true
         end
     end
@@ -701,8 +717,9 @@ function Router.Rebuild(fromWalkCost)
     for _, s in ipairs(accepts)   do pool[#pool + 1] = s end
     for _, s in ipairs(fieldWork) do pool[#pool + 1] = s end
 
+    local modeKey = isManualMode and "M" or "A"
     local curWalkKey = (pMap == mapID and px and py)
-        and (tostring(mapID) .. ":" .. tostring(math.floor(px / 1.25)) .. ":" .. tostring(math.floor(py / 1.25)))
+        and (tostring(mapID) .. ":" .. modeKey .. ":" .. tostring(math.floor(px / 3.0)) .. ":" .. tostring(math.floor(py / 3.0)))
         or nil
     local hasLiveWalkCosts = (curWalkKey ~= nil and walkCostKey == curWalkKey)
 
@@ -768,9 +785,10 @@ function Router.Rebuild(fromWalkCost)
                 end
             elseif s.kind == "accept" then
                 if s.isBreadcrumb then
-                    -- Defer hub-exit transition quests until local mini-zone work is done
+                    -- Defer hub-exit transition quests until local mini-zone work is done;
+                    -- soften gently only if literally standing right beside the NPC (<= 80 yd).
                     if localRemaining then
-                        bias = bias + 1200
+                        bias = bias + ((d <= 80) and 450 or 1200)
                     else
                         mult = 0.80
                     end
@@ -781,6 +799,11 @@ function Router.Rebuild(fromWalkCost)
                         bias = bias - 100
                     else
                         mult = (d <= 120) and 0.78 or 0.90
+                    end
+                    -- Pass-by efficiency: prioritize ! NPCs right beside you (<= 65 yd),
+                    -- kept well below hysteresis lock (-320..-480) so walking to an objective NEVER flips mid-stride!
+                    if d <= 65 then
+                        bias = bias - 140
                     end
                     local qlvl = tonumber(s.level)
                     if qlvl and qlvl >= (playerLvl + 2) and minLocalLvl <= playerLvl and localRemaining then
@@ -826,10 +849,11 @@ function Router.Rebuild(fromWalkCost)
                 bias = bias + 5000
             end
 
-            -- Anti-jitter hysteresis: keep the current #1 step locked unless another option is genuinely
-            -- much better (e.g. >165 yd closer, freshly progressed, or current step completed).
+            -- Anti-jitter hysteresis: once Runepath commits to guiding you toward a turn-in or camp,
+            -- keep it locked so walking along a road never makes it change its mind halfway there!
             if isFirstPick and prevTopKey and StepCostKey(s) == prevTopKey then
-                bias = bias - 165
+                local lockBonus = (s.kind == "turnin") and 480 or (fromWalkCost and 380 or 320)
+                bias = bias - lockBonus
             end
 
             local score = d * mult + bias
@@ -847,6 +871,76 @@ function Router.Rebuild(fromWalkCost)
         end
     end
     AppendList(highField)
+
+    -- Innovation 4C: Lightweight 2-opt TSP refinement over consecutive active field objectives
+    -- (leaves step #1 untouched so hysteresis lock stays rock-solid; reduces cross-zone zig-zag!).
+    if #Router.steps >= 4 then
+        local function StepDist(a, b)
+            if not (a and b and a.x and a.y and b.x and b.y) then return 9999 end
+            return DistYards(a.x, a.y, b.x, b.y)
+        end
+        local runStart = nil
+        local function OptimizeRun(i0, i1)
+            if i1 - i0 < 2 then return end -- need >= 3 steps to reverse an interior pair cleanly
+            local improved = true
+            local passes = 0
+            while improved and passes < 4 do
+                improved = false
+                passes = passes + 1
+                for i = i0, i1 - 2 do
+                    for j = i + 1, i1 - 1 do
+                        local before = Router.steps[i - 1]
+                        local a, b = Router.steps[i], Router.steps[j]
+                        local after = Router.steps[j + 1]
+                        local curLen = StepDist(before, a) + (after and StepDist(b, after) or 0)
+                        local newLen = StepDist(before, b) + (after and StepDist(a, after) or 0)
+                        if newLen + 15 < curLen then
+                            local l, r = i, j
+                            while l < r do
+                                Router.steps[l], Router.steps[r] = Router.steps[r], Router.steps[l]
+                                l = l + 1
+                                r = r - 1
+                            end
+                            improved = true
+                        end
+                    end
+                end
+            end
+        end
+        for idx = 2, #Router.steps do
+            local st = Router.steps[idx]
+            local eligible = st and st.kind == "objective" and not st.isPassiveGather and not st.isLocalHub and st.x and st.y
+            if eligible then
+                if not runStart then runStart = idx end
+            else
+                if runStart then
+                    OptimizeRun(runStart, idx - 1)
+                    runStart = nil
+                end
+            end
+        end
+        if runStart then
+            OptimizeRun(runStart, #Router.steps)
+        end
+    end
+
+    -- Populate Router.nearby with immediate ! / ? NPCs within 85 yd (informational / zero mid-walk hijack)
+    if pMap == mapID and px and py then
+        local nearRadius = math.min(tonumber(cfg.hereRadius) or 220, 85)
+        for i = 1, #Router.steps do
+            local st = Router.steps[i]
+            if st and (st.kind == "accept" or st.kind == "turnin") and not st.isBreadcrumb and st.x and st.y then
+                local dPlayer = DistYards(px, py, st.x, st.y)
+                if dPlayer <= nearRadius then
+                    st.distYards = math.floor(dPlayer + 0.5)
+                    Router.nearby[#Router.nearby + 1] = st
+                end
+            end
+        end
+        table.sort(Router.nearby, function(a, b)
+            return (a.distYards or 9999) < (b.distYards or 9999)
+        end)
+    end
 
     -- Detect co-located active objective quests right here in the player's current area (multi-quest overlap!)
     if pMap == mapID and px and py and #Router.steps >= 2 then
@@ -887,9 +981,16 @@ function Router.Rebuild(fromWalkCost)
             end
             if #targets >= 2 then
                 walkCostInFlightKey = curWalkKey
+                local startWX, startWY = pwx, pwy
+                local startModeKey = modeKey
                 local fromZ = WF.Nav.GetTrackedZ and WF.Nav.GetTrackedZ() or nil
                 WF.PathEngine.FindManyAsync(pInst, pwx, pwy, targets, function(costs)
                     if walkCostInFlightKey ~= curWalkKey then return end
+                    local curManual = (WF.db and WF.db.guideMode == "manual") and "M" or "A"
+                    if curManual ~= startModeKey or Router.activeMapID ~= mapID then
+                        walkCostInFlightKey = nil
+                        return
+                    end
                     walkCostInFlightKey = nil
                     if type(costs) ~= "table" then return end
                     wipe(walkCostMap)
@@ -902,8 +1003,14 @@ function Router.Rebuild(fromWalkCost)
                             anyMeasured = true
                         end
                     end
-                    if anyMeasured and Router.activeMapID == mapID then
-                        Router.Rebuild(true)
+                    if anyMeasured then
+                        -- If the player hasn't moved far (<12 yd) since the initial 2D decision, allow the
+                        -- exact 3D cost to pick the true winner cleanly; otherwise apply hysteresis so we
+                        -- never flip targets mid-stride!
+                        local cInst, cwx, cwy = WF.Nav.GetPlayerWorldPos()
+                        local movedSq = (cInst == pInst and cwx and cwy and startWX and startWY)
+                            and ((cwx - startWX) ^ 2 + (cwy - startWY) ^ 2) or 99999
+                        Router.Rebuild(true, movedSq <= 144)
                     end
                 end, fromZ)
             end

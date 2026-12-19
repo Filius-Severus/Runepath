@@ -30,10 +30,10 @@ local zoneBlobs = {}
 local MAX_HULL_DOTS = 640
 local hullDots = {}
 
-local MAX_TRAIL_MARKS = 44
+local MAX_TRAIL_MARKS = 96
 local trailMarks = {}
 
-local MAX_TRAIL_LINES = 32
+local MAX_TRAIL_LINES = 96
 local trailLines = {}
 
 local CIRCLE_TEX       = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask"
@@ -605,8 +605,19 @@ local function DrawWorldTrail(w, h, invScale, isOpenMap, O, shownMapID, p)
         end
 
         local spacing = 14 * invScale
+        local totalPx = 0
+        for i = 1, #cPts - 1 do
+            local dx = cPts[i + 1].x - cPts[i].x
+            local dy = cPts[i + 1].y - cPts[i].y
+            totalPx = totalPx + math.sqrt(dx * dx + dy * dy)
+        end
+        -- Auto-expand spacing on long detours so the entire route reaches the destination pin (never cut off mid-air!)
+        local maxSlots = MAX_TRAIL_MARKS - 2
+        if maxSlots > 0 and (totalPx / spacing) > maxSlots then
+            spacing = totalPx / maxSlots
+        end
         local mIdx = 0
-        local carry = 10 * invScale
+        local carry = math.min(10 * invScale, spacing * 0.5)
 
         for i = 1, #cPts - 1 do
             local x1, y1 = cPts[i].x, cPts[i].y

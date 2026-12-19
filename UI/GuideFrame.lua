@@ -559,7 +559,9 @@ local function FindUsableQuestBagItem(questID)
             local info = C_Container.GetContainerItemInfo and C_Container.GetContainerItemInfo(bag, slot)
             if info and info.itemID and info.hyperlink then
                 local qInfo = C_Container.GetContainerItemQuestInfo and C_Container.GetContainerItemQuestInfo(bag, slot)
-                local matchesQuest = (qInfo and qInfo.questID == questID) or (objItems and objItems[info.itemID])
+                -- Never treat collectible/turn-in objective items (e.g. food/stews/potions) as usable quest tools!
+                local isCollectibleObj = (objItems and objItems[info.itemID]) and true or false
+                local matchesQuest = (not isCollectibleObj) and (qInfo and qInfo.questID == questID)
                 if matchesQuest and GetSpell then
                     local spellName = GetSpell(info.itemID)
                     if spellName and spellName ~= "" then
@@ -585,7 +587,8 @@ local function UpdateQuestItemButton(questID)
     end
     pendingQItemQuest = nil
 
-    if not (questID and WF.Engine.IsOnQuest(questID) and frame:IsShown()) then
+    if not (questID and WF.Engine.IsOnQuest(questID) and frame:IsShown())
+        or (WF.Engine.IsQuestReadyToTurnIn and WF.Engine.IsQuestReadyToTurnIn(questID)) then
         qItemBtn._link = nil
         qItemBtn:Hide()
         return
@@ -1047,7 +1050,13 @@ function GF.Refresh()
                     lines[#lines + 1] = "|cFF" .. cHex .. "• " .. o.text .. "|r"
                 end
             end
-            if cur.questID and WF.Data and WF.Data.GetQuestSummary then
+            local qNote = cur.questID and WF.RunepathFixes and WF.RunepathFixes.questNotes and WF.RunepathFixes.questNotes[cur.questID]
+            if qNote then
+                local tipTxt = (WF.IsSpanish and qNote.es) or qNote.en or qNote.es
+                if tipTxt and tipTxt ~= "" then
+                    subLines[#subLines + 1] = "|cFFE8CA78" .. tipTxt .. "|r"
+                end
+            elseif cur.questID and WF.Data and WF.Data.GetQuestSummary then
                 local summary = WF.Data.GetQuestSummary(cur.questID)
                 if summary and summary ~= "" then
                     if #summary > 165 then
@@ -1188,11 +1197,12 @@ function GF.Refresh()
     local tCont = WF.Data.GetContinentKey(mapID)
     local diffCont = (pCont and tCont and pCont ~= tCont)
     local flightSavedSec = nil
-    if (not diffCont) and N and N.distance and N.distance >= 900 and cur and cur.mapID and cur.x and cur.y
+    local onTaxi = (UnitOnTaxi and UnitOnTaxi("player")) and true or false
+    if (not diffCont) and (not onTaxi) and N and N.distance and N.distance >= 900 and cur and cur.mapID and cur.x and cur.y
         and WF.Services and WF.Services.EvaluateFlightSavings then
         flightSavedSec = WF.Services.EvaluateFlightSavings(N.distance, cur.mapID, cur.x, cur.y)
     end
-    local farSameCont = (not diffCont) and ((flightSavedSec ~= nil) or (N and N.distance and N.distance > 1400 and pMap ~= mapID))
+    local farSameCont = (not diffCont) and (not onTaxi) and (flightSavedSec ~= nil)
     local alert = WF.Services and WF.Services.GetAlert and WF.Services.GetAlert() or nil
     local isDead = UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
 
@@ -1225,7 +1235,7 @@ function GF.Refresh()
         }
     end
     if not pillManual then
-        if diffCont and not isDead and not (N and N.manualTarget) then
+        if diffCont and not isDead and not onTaxi and not (N and N.manualTarget) then
             local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
             local portHint
             if fac == "Horde" then
@@ -1245,7 +1255,7 @@ function GF.Refresh()
                 accent = p.accent,
                 data   = cur,
             }
-        elseif farSameCont and not isDead and not (N and N.manualTarget) then
+        elseif farSameCont and not isDead and not onTaxi and not (N and N.manualTarget) then
             local saveTag = ""
             if flightSavedSec and flightSavedSec >= 60 then
                 saveTag = string.format(" (-%dm %ds)", math.floor(flightSavedSec / 60), flightSavedSec % 60)
@@ -1508,12 +1518,23 @@ local function SetGuideMode(newMode)
     if not WF.db then return end
     if WF.db.guideMode == newMode then return end
     WF.db.guideMode = newMode
-    if newMode == "manual" and WF.Nav and WF.Nav.manualTarget and WF.Nav.manualTarget.kind == "accept" then
+    -- Clear stale manual/auto-travel targets cleanly so switching Auto <-> Manual is 100% deterministic
+    if WF.Services and WF.Services.journey and WF.Services.journey.isAuto then
+        WF.Services.journey = nil
+        if WF.Nav then WF.Nav.manualTarget = nil end
+    elseif newMode == "manual" and WF.Nav and WF.Nav.manualTarget and WF.Nav.manualTarget.kind == "accept" then
         WF.Nav.manualTarget = nil
     end
+    if WF.Services and WF.Services.ResetDismissed then
+        WF.Services.ResetDismissed()
+    end
     StyleModePill()
-    if WF.Router and WF.Router.InvalidateWalkCache then WF.Router.InvalidateWalkCache() end
-    if WF.Router and WF.Router.Rebuild then WF.Router.Rebuild() end
+    if WF.Router and WF.Router.ResetDecisionState then
+        WF.Router.ResetDecisionState()
+    elseif WF.Router and WF.Router.InvalidateWalkCache then
+        WF.Router.InvalidateWalkCache()
+    end
+    if WF.Router and WF.Router.Rebuild then WF.Router.Rebuild(false, true) end
     if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
     if WF.Arrow and WF.Arrow.RefreshVisibility then WF.Arrow.RefreshVisibility() end
     if WF.Waypoint3D and WF.Waypoint3D.Sync then WF.Waypoint3D.Sync(true) end
@@ -2108,7 +2129,8 @@ for i = 1, MAX_SHOP_ROWS do
             end
         elseif act.kind == "travel" and WF.Services then
             if act.data and WF.Services.GoToPoint then
-                WF.Services.GoToPoint(act.data)
+                -- resumeGuideOnFinish = true: clear the Flight pill cleanly as soon as the flight takes off!
+                WF.Services.GoToPoint(act.data, false, true)
             else
                 WF.Services.Go("flight", WF.L("Flight Master", "Maestro Vuelo"))
             end

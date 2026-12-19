@@ -320,8 +320,12 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
     end
 
     local orange, yellow, green, grey = 0, 0, 0, 0
+    local availNow = 0
     for _, entry in ipairs(candidates) do
         if reachable[entry.id] then
+            if Engine.ArePrereqsMet(entry.prereqs, nil) then
+                availNow = availNow + 1
+            end
             local col = Engine.GetDifficultyColor(entry.level, playerLvl)
             if col == "orange" then orange = orange + 1
             elseif col == "yellow" then yellow = yellow + 1
@@ -336,6 +340,8 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
     return {
         zone        = zone,
         avail       = avail,
+        availNow    = availNow,
+        availChain  = math.max(0, avail - availNow),
         active      = activeCount,
         ready       = readyCount,
         done        = doneCount,
@@ -485,6 +491,18 @@ function Engine.ResolveObjectivePoint(questID, targetMapID, playerLvl, mode, saf
     local pMap, px, py = Engine.GetPlayerPosition()
     local refX = (pMap == targetMapID and px) or 50
     local refY = (pMap == targetMapID and py) or 50
+
+    -- Layer 0a: Curated exact trigger/summon point (e.g. whistle hilltop)
+    local qPt = WF.RunepathFixes and WF.RunepathFixes.questPoints and WF.RunepathFixes.questPoints[questID]
+    if qPt and qPt.x and qPt.y and (not targetMapID or qPt.mapID == targetMapID) then
+        return {
+            mapID = qPt.mapID,
+            x     = qPt.x,
+            y     = qPt.y,
+            name  = qPt.name,
+            kind  = "npc",
+        }
+    end
 
     -- Layer 0 (Unified Brain): route directly to the best clustered camp (Combo Spot / Best Farm Spot)
     -- snapped onto a real spawn inside the camp so the route trail & World Map pin match Atlas Lens 1:1.

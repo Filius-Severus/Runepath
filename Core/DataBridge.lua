@@ -560,6 +560,19 @@ function DB.GetItem(itemID)
     if not r and ShouldUseDelta() and WF.ForeverDBDelta.items and WF.ForeverDBDelta.items[itemID] then
         r = WF.ForeverDBDelta.items[itemID]
     end
+    -- Priority 1.5: Curated WoW Forever gap-filler (strictly fill-gaps-only)
+    local fix = WF.RunepathFixes and WF.RunepathFixes.itemSources and WF.RunepathFixes.itemSources[itemID]
+    if r and fix then
+        if (type(r.vendors) ~= "table" or #r.vendors == 0) and type(fix.vendors) == "table" and #fix.vendors > 0 then
+            r.vendors = fix.vendors
+        end
+        if type(r.sources) ~= "table" or #r.sources == 0 then
+            AppendSourcesFromLists(r, fix.npcDrops, fix.objectDrops)
+            if type(fix.vendors) == "table" and #fix.vendors > 0 then
+                AppendSourcesFromLists(r, fix.vendors, nil)
+            end
+        end
+    end
     -- Priority 2: MIT-licensed Classic quest vendor & extra drop fallback (shagu/pfQuest)
     local mit = WF.QuestVendorsMIT and WF.QuestVendorsMIT[itemID]
     if r and mit then

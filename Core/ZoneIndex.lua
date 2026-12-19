@@ -113,15 +113,12 @@ function Index.BuildAsync()
 
                     local startPt = (not isItemOnlyStart) and DB.ResolveEntityPoint(q.start) or nil
                     local homeMap = startPt and startPt.mapID or nil
-                    -- If quest starts from an item or city breadcrumb, resolve homeMap from finish ONLY for zone tracking,
-                    -- NEVER turn the turn-in NPC into a fake "Talk to NPC to accept" startPt for item-only quests!
+                    -- If quest has no known giver (e.g. item-start or missing start), resolve homeMap from finish ONLY
+                    -- for zone tracking — NEVER turn the turn-in NPC into a fake "Talk to NPC to accept" startPt!
                     if (not homeMap or DB.CITY_MAPS[homeMap]) and q.finish then
                         local finPt = DB.ResolveEntityPoint(q.finish)
                         if finPt and finPt.mapID and not DB.CITY_MAPS[finPt.mapID] and not DB.EXCLUDED_MAPS[finPt.mapID] then
                             homeMap = finPt.mapID
-                            if (not startPt) and (not isItemOnlyStart) then
-                                startPt = finPt
-                            end
                         end
                     end
 
