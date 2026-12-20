@@ -86,6 +86,7 @@ local arrowAcc = 0
 local lastLabel, lastDistStr = nil, nil
 local isBehind = false -- TurnAround hysteresis: dim at >120 deg, restore at <=100 deg
 local dispAngle = nil  -- shortest-arc exponentially smoothed display angle
+local lastAppliedRot = nil
 
 f:SetScript("OnUpdate", function(_, dt)
     arrowAcc = arrowAcc + dt
@@ -93,7 +94,7 @@ f:SetScript("OnUpdate", function(_, dt)
     local stepDt = arrowAcc
     arrowAcc = 0
 
-    if not (WF.db and WF.db.customArrow) then
+    if not (WF.db and WF.db.customArrow) or (WF.db and WF.db.routePaused) then
         f:Hide()
         return
     end
@@ -149,7 +150,10 @@ f:SetScript("OnUpdate", function(_, dt)
             local k = 1 - math.exp(-14 * stepDt)
             dispAngle = dispAngle + diff * k
         end
-        ptr:SetRotation(dispAngle)
+        if lastAppliedRot == nil or math.abs(dispAngle - lastAppliedRot) >= 0.004 then
+            lastAppliedRot = dispAngle
+            ptr:SetRotation(dispAngle)
+        end
         -- Subtle TurnAround cue (inspired by Shortest Path Forever): gently dim arrow when facing >120 deg away
         local deg = math.abs(ang) * (180 / math.pi)
         isBehind = (deg > 120) or (isBehind and deg >= 100)
@@ -206,7 +210,7 @@ end
 
 function Arrow.RefreshVisibility()
     Arrow.ApplyScale()
-    if WF.db and WF.db.customArrow and WF.Nav and WF.Nav.target then
+    if WF.db and WF.db.customArrow and not WF.db.routePaused and WF.Nav and WF.Nav.target then
         f:Show()
     else
         f:Hide()

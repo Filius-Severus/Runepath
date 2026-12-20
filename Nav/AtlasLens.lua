@@ -571,11 +571,24 @@ function AL.GetMarkers(mapID, ignoreToggle)
                                         or itRec.name or ("Item #" .. obj.target)
                                     local objText = string.format("%d/%d %s", have, need, itemName)
                                     local cands = CollectSpawnSources(obj, mapID)
-                                    ClusterObjectiveSpawns(
-                                        mapID, qId, qTitle, qLvl,
-                                        "item", objText, cands,
-                                        true, maxMobLvl, safeMobs, markers
-                                    )
+                                    -- Skip unknown/tiny random world drops (< 10%, e.g. Healing Potion on beasts)
+                                    local goodCands = {}
+                                    if type(cands) == "table" then
+                                        for ci = 1, #cands do
+                                            local cd = cands[ci]
+                                            local ch = cd and tonumber(cd.chance)
+                                            if ch and ch >= 10 then
+                                                goodCands[#goodCands + 1] = cd
+                                            end
+                                        end
+                                    end
+                                    if #goodCands > 0 then
+                                        ClusterObjectiveSpawns(
+                                            mapID, qId, qTitle, qLvl,
+                                            "item", objText, goodCands,
+                                            true, maxMobLvl, safeMobs, markers
+                                        )
+                                    end
                                 end
                             end
                         end

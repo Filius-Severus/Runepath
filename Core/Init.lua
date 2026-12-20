@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "1.4.0-beta"
+WF.Version = "1.4.1-beta"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -45,6 +45,7 @@ local DEFAULTS = {
     -- Navigation & HUD
     nav3D            = true,       -- Blizzard native 3D UserWaypoint
     customArrow      = true,       -- Runepath tactical arrow
+    routePaused      = false,      -- Pause mode: hides custom arrow & marks HUD as paused
     minimapDots      = true,       -- Animated minimap route trail
     atlasLens        = true,       -- Full World Map clustered objective & spawn pins
     armoryLens       = true,       -- Smart class/spec gear upgrade advisor & quest reward scorer
@@ -199,6 +200,25 @@ SlashCmdList["RUNEPATH"] = function(msg)
                 _G.RunepathNav3D.BumpHazardVersion()
             end
             WF.Print(WF.L("Nav telemetry cleared.", "Telemetría de navegación borrada."))
+        end
+    elseif cmd == "pause" or cmd == "play" or cmd == "resume" then
+        if WF.db then
+            if cmd == "pause" then
+                WF.db.routePaused = true
+            elseif cmd == "play" or cmd == "resume" then
+                WF.db.routePaused = false
+            else
+                WF.db.routePaused = not WF.db.routePaused
+            end
+            if not WF.db.routePaused and WF.Nav and WF.Nav.ResolveTarget then
+                WF.Nav.ResolveTarget()
+            end
+            if WF.Arrow and WF.Arrow.RefreshVisibility then WF.Arrow.RefreshVisibility() end
+            if WF.Waypoint3D and WF.Waypoint3D.Sync then WF.Waypoint3D.Sync(true) end
+            if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+            WF.Print(WF.db.routePaused
+                and WF.L("Route paused (arrows & minimap trail hidden).", "Ruta pausada (flechas, rastro y marca 3D ocultos).")
+                or  WF.L("Route resumed.", "Ruta reanudada."))
         end
     elseif cmd == "atlas" then
         local A = WF.Atlas

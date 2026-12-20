@@ -25,8 +25,11 @@ local floor = math.floor
 local anchorWX, anchorWY, anchorInst = nil, nil, nil
 local anchorAt = 0
 local lastCellKey = nil
+local lastCellInst, lastCellGX, lastCellGY = nil, nil, nil
 local lastMoveInst, lastMoveWX, lastMoveWY = nil, nil, nil
 local lastBlockReportAt = -100
+local blockedCount, edgeCount = nil, nil
+local blockedVersion = 0
 
 local function EnsureStore()
     if not WF.db then return nil end
@@ -45,10 +48,14 @@ local function CellKey(instID, wx, wy)
     return instID .. ":" .. floor(wx / CELL_YD) .. ":" .. floor(wy / CELL_YD)
 end
 
-local function TrimMap(tbl, maxCount, scoreFn)
-    local count = 0
-    for _ in pairs(tbl) do count = count + 1 end
-    if count <= maxCount then return end
+local function CountMap(tbl)
+    local c = 0
+    for _ in pairs(tbl) do c = c + 1 end
+    return c
+end
+
+local function TrimMap(tbl, count, maxCount, scoreFn)
+    if count <= maxCount then return count end
     local items = {}
     for k, v in pairs(tbl) do
         items[#items + 1] = { k = k, s = scoreFn(v) }
@@ -58,11 +65,13 @@ local function TrimMap(tbl, maxCount, scoreFn)
     for i = 1, toDrop do
         tbl[items[i].k] = nil
     end
+    return maxCount
 end
 
 local function RecordBlocked(instID, wx, wy)
     local st = EnsureStore()
     if not st then return end
+    if blockedCount == nil then blockedCount = CountMap(st.blocked) end
     local now = time and time() or 0
     local key = CellKey(instID, wx, wy)
     local rec = st.blocked[key]
@@ -71,9 +80,10 @@ local function RecordBlocked(instID, wx, wy)
         rec.t = now
     else
         st.blocked[key] = { c = 1, t = now }
-        TrimMap(st.blocked, MAX_BLOCKED, function(v) return (v.c or 1) * 1000000 + (v.t or 0) end)
+        blockedCount = TrimMap(st.blocked, blockedCount + 1, MAX_BLOCKED, function(v) return (v.c or 1) * 1000000 + (v.t or 0) end)
     end
     st.stats.blockedHits = (st.stats.blockedHits or 0) + 1
+    blockedVersion = blockedVersion + 1
     if _G.RunepathNav3D and _G.RunepathNav3D.BumpHazardVersion then
         _G.RunepathNav3D.BumpHazardVersion()
     end
@@ -82,6 +92,7 @@ end
 local function RecordEdge(keyA, keyB)
     local st = EnsureStore()
     if not st or keyA == keyB then return end
+    if edgeCount == nil then edgeCount = CountMap(st.edges) end
     local eKey = (keyA < keyB) and (keyA .. ">" .. keyB) or (keyB .. ">" .. keyA)
     local now = time and time() or 0
     local rec = st.edges[eKey]
@@ -90,9 +101,13 @@ local function RecordEdge(keyA, keyB)
         rec.t = now
     else
         st.edges[eKey] = { c = 1, t = now }
-        TrimMap(st.edges, MAX_EDGES, function(v) return (v.c or 1) * 1000000 + (v.t or 0) end)
+        edgeCount = TrimMap(st.edges, edgeCount + 1, MAX_EDGES, function(v) return (v.c or 1) * 1000000 + (v.t or 0) end)
     end
     st.stats.edgeHits = (st.stats.edgeHits or 0) + 1
+end
+
+function Tel.GetBlockedVersion()
+    return blockedVersion
 end
 
 -- Fast lookup called by Bridge.lua (3D Path.Find) and PathEngine.lua (2D A*)
@@ -126,25 +141,26 @@ function Tel.Update(instID, wx, wy, now, hasTarget, arrived)
         return
     end
 
-    -- 1. Confirmed walkable edge recording
-    local cKey = CellKey(instID, wx, wy)
+    -- 1. Confirmed walkable edge recording (integer cell compare first = ZERO string GC while inside same cell!)
+    local gx, gy = floor(wx / CELL_YD), floor(wy / CELL_YD)
     if lastMoveInst == instID and lastMoveWX and lastMoveWY then
-        local mdSq = (wx - lastMoveWX) ^ 2 + (wy - lastMoveWY) ^ 2
-        if mdSq >= 16 and mdSq <= 900 then -- 4..30 yd smooth walk (skip teleports!)
-            if lastCellKey and lastCellKey ~= cKey then
-                RecordEdge(lastCellKey, cKey)
+        if gx ~= lastCellGX or gy ~= lastCellGY then
+            local mdSq = (wx - lastMoveWX) ^ 2 + (wy - lastMoveWY) ^ 2
+            local cKey = instID .. ":" .. gx .. ":" .. gy
+            if mdSq >= 16 and mdSq <= 900 then -- 4..30 yd smooth walk (skip teleports!)
+                if lastCellKey and lastCellKey ~= cKey then
+                    RecordEdge(lastCellKey, cKey)
+                end
             end
-            lastCellKey = cKey
-            lastMoveWX, lastMoveWY = wx, wy
-        elseif mdSq > 900 then
-            -- Teleport / flight jump
+            lastCellInst, lastCellGX, lastCellGY = instID, gx, gy
             lastCellKey = cKey
             lastMoveWX, lastMoveWY = wx, wy
         end
     else
         lastMoveInst = instID
         lastMoveWX, lastMoveWY = wx, wy
-        lastCellKey = cKey
+        lastCellInst, lastCellGX, lastCellGY = instID, gx, gy
+        lastCellKey = instID .. ":" .. gx .. ":" .. gy
     end
 
     -- 2. Stuck-spot detection (only while actively trying to move toward a route target)
@@ -191,6 +207,9 @@ function Tel.Clear()
     end
     anchorWX, anchorWY, anchorInst = nil, nil, nil
     lastCellKey = nil
+    lastCellInst, lastCellGX, lastCellGY = nil, nil, nil
+    blockedCount, edgeCount = 0, 0
+    blockedVersion = blockedVersion + 1
 end
 
 function Tel.PrintStats()

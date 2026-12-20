@@ -1113,10 +1113,19 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "GOSSIP_CLOSED" then
         ReturnToGuideIfService(function(s) return s == "inn" end)
     elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" or event == "PLAYER_ENTERING_WORLD" then
-        C_Timer.After(0.4, function()
+        local function TrySyncTravel()
             if WF.Nav then WF.Nav.ResolveTarget() end
+            if event ~= "PLAYER_DEAD" and WF.Router and WF.Router.steps and WF.Router.steps[1] then
+                Svc.AutoRouteIfFar(WF.Router.steps[1])
+            end
             if WF.GuideFrame then WF.GuideFrame.Refresh() end
-        end)
+        end
+        C_Timer.After(0.4, TrySyncTravel)
+        if event == "PLAYER_ENTERING_WORLD" then
+            -- Retry after login/loading screen settles so C_Map world coords & LibForeverData are guaranteed ready
+            C_Timer.After(1.6, TrySyncTravel)
+            C_Timer.After(3.2, TrySyncTravel)
+        end
     else
         if WF.GuideFrame then WF.GuideFrame.Refresh() end
     end

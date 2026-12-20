@@ -309,14 +309,36 @@ end
 local acc = 0
 local partialAcc = 0
 local proxAcc = 0
+local corpseAcc = 0
 local lastProxWX, lastProxWY = nil, nil
+-- Throttle SightAim3D: cave/LOS probes stay crisp without hammering every single tick!
+local lastSightAimAt = -100
+local lastSightX, lastSightY = nil, nil
+local lastSightSeg = -1
+local lastSightRoute = nil
 local driver = CreateFrame("Frame")
 driver:SetScript("OnUpdate", function(_, dt)
     acc = acc + dt
     partialAcc = partialAcc + dt
     proxAcc = proxAcc + dt
-    if acc < 0.06 then return end
+    corpseAcc = corpseAcc + dt
+    if acc < 0.08 then return end
     acc = 0
+
+    -- Failsafe: if dead/ghost and Nav.target isn't pointing at the corpse yet (e.g. died while paused
+    -- or released spirit slowly), re-resolve immediately every ~0.6s until corpse coords are ready!
+    if corpseAcc >= 0.6 then
+        corpseAcc = 0
+        local isDead = (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) and true or false
+        local curT = Nav.target
+        if isDead and (not curT or curT.kind ~= "corpse") then
+            Nav.ResolveTarget()
+            if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+        elseif (not isDead) and curT and curT.kind == "corpse" then
+            Nav.ResolveTarget()
+            if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+        end
+    end
 
     local t = Nav.target
     if not (t and t.mapID and t.x and t.y) or (IsInInstance and select(1, IsInInstance())) then
@@ -713,7 +735,16 @@ driver:SetScript("OnUpdate", function(_, dt)
     local activeAimZ = segFloorZ or trackedZ
     if is3DPath and Nav.polyline and #Nav.polyline >= 2 then
         local nav3D = _G.RunepathNav3D
-        local sx, sy = FindSightAim3D(nav3D, pInst, pwx, pwy, activeAimZ, Nav.polyline)
+        local sx, sy = nil, nil
+        if (now - lastSightAimAt) >= 0.22 or lastSightRoute ~= fullRoute or lastSightSeg ~= progressSeg then
+            lastSightAimAt = now
+            lastSightRoute = fullRoute
+            lastSightSeg = progressSeg
+            sx, sy = FindSightAim3D(nav3D, pInst, pwx, pwy, activeAimZ, Nav.polyline)
+            lastSightX, lastSightY = sx, sy
+        else
+            sx, sy = lastSightX, lastSightY
+        end
         if not sx and WF.PathEngine then
             sx, sy = WF.PathEngine.GetSteeringPoint(Nav.polyline)
         end

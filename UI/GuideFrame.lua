@@ -335,6 +335,93 @@ btnWowhead:SetScript("OnClick", function()
 end)
 btnWowhead:ApplyTheme()
 
+-- Sleek Pause/Play micro-pill centered directly beneath the 2x3 icon grid (44x16)
+-- Pauses ONLY the custom arrow and shows "Route paused" / "Ruta pausada" in the HUD box.
+local btnPause = CreateFrame("Button", "RunepathPauseButton", frame, "BackdropTemplate")
+btnPause:SetSize(44, 16)
+btnPause:SetPoint("TOPRIGHT", btnParty, "BOTTOMRIGHT", 0, -4)
+
+local pauseBarL = btnPause:CreateTexture(nil, "OVERLAY")
+pauseBarL:SetSize(2.5, 8)
+pauseBarL:SetPoint("CENTER", btnPause, "CENTER", -3, 0)
+pauseBarL:SetColorTexture(1, 1, 1, 0.95)
+
+local pauseBarR = btnPause:CreateTexture(nil, "OVERLAY")
+pauseBarR:SetSize(2.5, 8)
+pauseBarR:SetPoint("CENTER", btnPause, "CENTER", 3, 0)
+pauseBarR:SetColorTexture(1, 1, 1, 0.95)
+
+local playIcon = btnPause:CreateTexture(nil, "OVERLAY")
+playIcon:SetSize(10, 10)
+playIcon:SetPoint("CENTER", btnPause, "CENTER", 1, 0)
+playIcon:SetTexture("Interface\\AddOns\\Runepath\\Media\\trail_chevron.png")
+playIcon:SetRotation(-math.pi * 0.5)
+playIcon:Hide()
+
+btnPause.ApplyTheme = function(self)
+    local p = WF.Theme.Get()
+    local op = math.max(0.65, WF.Theme.GetOpacity())
+    local paused = WF.db and WF.db.routePaused == true
+    if paused then
+        local amber = p.warn or { 0.96, 0.78, 0.30, 1.0 }
+        WF.Theme.StyleBox(self, { amber[1] * 0.28, amber[2] * 0.28, amber[3] * 0.28, 0.96 }, amber, op)
+        pauseBarL:Hide()
+        pauseBarR:Hide()
+        playIcon:SetVertexColor(amber[1], amber[2], amber[3], 1.0)
+        playIcon:Show()
+    else
+        WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
+        playIcon:Hide()
+        pauseBarL:SetColorTexture(p.textDim[1], p.textDim[2], p.textDim[3], 0.95)
+        pauseBarR:SetColorTexture(p.textDim[1], p.textDim[2], p.textDim[3], 0.95)
+        pauseBarL:Show()
+        pauseBarR:Show()
+    end
+end
+
+btnPause:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    local paused = WF.db and WF.db.routePaused == true
+    local col = paused and (p.warn or { 0.96, 0.78, 0.30, 1.0 }) or p.accent
+    WF.Theme.StyleBox(self, p.cardHover, col, 0.96)
+    if paused then
+        playIcon:SetVertexColor(col[1], col[2], col[3], 1.0)
+    else
+        pauseBarL:SetColorTexture(col[1], col[2], col[3], 1.0)
+        pauseBarR:SetColorTexture(col[1], col[2], col[3], 1.0)
+    end
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(
+        paused and WF.L("Resume Route", "Reanudar ruta") or WF.L("Pause Route", "Pausar ruta"),
+        col[1], col[2], col[3]
+    )
+    GameTooltip:AddLine(
+        paused
+            and WF.L("Route is paused (arrows & trails hidden). Click to resume.",
+                     "La ruta está pausada (flechas, rastro y marca 3D ocultos). Haz clic para reanudar.")
+            or  WF.L("Hides the arrow, minimap trail and Blizzard 3D pin while paused (/rp pause).",
+                     "Oculta flecha, rastro del minimapa y marca 3D de Blizzard en pausa (/rp pause)."),
+        0.90, 0.91, 0.94, true
+    )
+    GameTooltip:Show()
+end)
+btnPause:SetScript("OnLeave", function(self)
+    self:ApplyTheme()
+    GameTooltip:Hide()
+end)
+btnPause:SetScript("OnClick", function(self)
+    if not WF.db then return end
+    WF.db.routePaused = not WF.db.routePaused
+    self:ApplyTheme()
+    if not WF.db.routePaused and WF.Nav and WF.Nav.ResolveTarget then
+        WF.Nav.ResolveTarget()
+    end
+    if WF.Arrow and WF.Arrow.RefreshVisibility then WF.Arrow.RefreshVisibility() end
+    if WF.Waypoint3D and WF.Waypoint3D.Sync then WF.Waypoint3D.Sync(true) end
+    if GF and GF.Refresh then GF.Refresh() end
+end)
+btnPause:ApplyTheme()
+
 btnSkip:SetScript("OnClick", function()
     if WF.Auto and WF.Auto.SkipOrAbandonCurrentStep then
         WF.Auto.SkipOrAbandonCurrentStep()
@@ -886,29 +973,35 @@ local function GetKindVisual(kind, p)
 end
 
 -- Live yard distance ticker (10 Hz)
+local lastDistBadgeStr = nil
 local distAcc = 0
 frame:SetScript("OnUpdate", function(_, dt)
     distAcc = distAcc + dt
-    if distAcc < 0.12 then return end
+    if distAcc < 0.16 then return end
     distAcc = 0
     local N = WF.Nav
+    local txt
     if N and N.distance then
         local dz = N.targetDeltaZ
         if N.arrived then
-            badgeDist:SetText(WF.L("HERE", "AQUÍ"))
+            txt = WF.L("HERE", "AQUÍ")
         elseif dz and math.abs(dz) >= 6 and N.distance <= 28 then
             local dir = (dz > 0) and WF.L("UP", "SUBE") or WF.L("DN", "BAJA")
-            badgeDist:SetText(string.format("|cFFFFD666%s %dy|r", dir, math.floor(math.abs(dz) + 0.5)))
+            txt = string.format("|cFFFFD666%s %dy|r", dir, math.floor(math.abs(dz) + 0.5))
         else
-            badgeDist:SetText(string.format("%dy", math.floor(N.distance + 0.5)))
+            txt = string.format("%dy", math.floor(N.distance + 0.5))
         end
     else
         local t = N and N.target
         if t and t.x and t.y then
-            badgeDist:SetText(string.format("%.0f,%.0f", t.x, t.y))
+            txt = string.format("%.0f,%.0f", t.x, t.y)
         else
-            badgeDist:SetText("--")
+            txt = "--"
         end
+    end
+    if txt ~= lastDistBadgeStr then
+        lastDistBadgeStr = txt
+        badgeDist:SetText(txt)
     end
 end)
 
@@ -949,6 +1042,7 @@ function GF.ApplyTheme()
     btnSkip:ApplyTheme()
     btnParty:ApplyTheme()
     btnWowhead:ApplyTheme()
+    btnPause:ApplyTheme()
 
     for i = 1, MAX_QUEUE do
         WF.Theme.StyleBox(qRows[i], p.bg, p.border, op)
@@ -996,9 +1090,15 @@ function GF.Refresh()
 
     local mapID = R.activeMapID
     local zName = mapID and WF.Data.GetMapName(mapID) or WF.L("NO ZONE SELECTED", "SIN ZONA ACTIVA")
+    local isPaused = WF.db and WF.db.routePaused == true
     local ev = R.zoneEval
     local pct = 0
-    if ev and ev.total > 0 then
+    if isPaused then
+        if ev and ev.total > 0 then
+            pct = math.floor((ev.done / ev.total) * 100 + 0.5)
+        end
+        zoneMeta:SetText(string.format("|cFFFFCF5C%s|r  •  %s", WF.L("ROUTE PAUSED", "RUTA PAUSADA"), zName:upper()))
+    elseif ev and ev.total > 0 then
         pct = math.floor((ev.done / ev.total) * 100 + 0.5)
         zoneMeta:SetText(string.format("%s  •  %d/%d (%d%%)  •  %d %s",
             zName:upper(), ev.done, ev.total, pct, ev.avail, WF.L("left", "disp.")))
@@ -1012,8 +1112,9 @@ function GF.Refresh()
     local cur = (N and N.target) or R.steps[1]
     if cur then
         local col, glyph = GetKindVisual(cur.kind, p)
-        rail:SetColorTexture(col[1], col[2], col[3], 1.0)
-        SetBadgeWashColor(col)
+        local railCol = isPaused and (p.warn or { 0.96, 0.78, 0.30, 1.0 }) or col
+        rail:SetColorTexture(railCol[1], railCol[2], railCol[3], isPaused and 0.80 or 1.0)
+        SetBadgeWashColor(railCol)
         badgeGlyph:SetText(glyph)
         badgeGlyph:SetTextColor(col[1], col[2], col[3])
         badgeDist:SetTextColor(p.text[1], p.text[2], p.text[3])
@@ -1187,7 +1288,7 @@ function GF.Refresh()
     local dH = math.max(14, missionDetail:GetStringHeight() or 14)
     local sH = missionSummary:IsShown() and (math.max(13, missionSummary:GetStringHeight() or 13) + 12) or 0
     local cH = frame._coExtraH or 0
-    frame:SetHeight(math.max(82, math.ceil(46 + tH + dH + sH + cH)))
+    frame:SetHeight(math.max(98, math.ceil(46 + tH + dH + sH + cH)))
 
     -- Top floating pill: Manual Focus > Cross-Continent/Long Travel > Repair/Bags Alert > "While you're here"
     nearPill._alert = nil
@@ -1215,7 +1316,11 @@ function GF.Refresh()
     local shopList = (WF.Router and WF.Router.GetShoppingList) and WF.Router.GetShoppingList() or nil
     local actions = {}
 
-    if N and N.manualTarget then
+    local j = WF.Services and WF.Services.journey
+    local isAutoTravel = (j and (j.isAuto or j.resumeGuide) and cur and cur.kind == "service") and true or false
+    local isCurService = (cur and cur.kind == "service") and true or false
+
+    if N and N.manualTarget and not isAutoTravel then
         actions[#actions + 1] = {
             kind   = "manual",
             title  = WF.L("Manual Focus Active", "Foco manual activo"),
@@ -1235,7 +1340,7 @@ function GF.Refresh()
         }
     end
     if not pillManual then
-        if diffCont and not isDead and not onTaxi and not (N and N.manualTarget) then
+        if diffCont and not isDead and not onTaxi and not isCurService and not (N and N.manualTarget) then
             local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
             local portHint
             if fac == "Horde" then
@@ -1255,7 +1360,7 @@ function GF.Refresh()
                 accent = p.accent,
                 data   = cur,
             }
-        elseif farSameCont and not isDead and not onTaxi and not (N and N.manualTarget) then
+        elseif farSameCont and not isDead and not onTaxi and not isCurService and not (N and N.manualTarget) then
             local saveTag = ""
             if flightSavedSec and flightSavedSec >= 60 then
                 saveTag = string.format(" (-%dm %ds)", math.floor(flightSavedSec / 60), flightSavedSec % 60)

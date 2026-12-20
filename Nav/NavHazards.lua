@@ -23,38 +23,46 @@ local floor = math.floor
 local cachedMapID = nil
 local cachedInstID = nil
 local cachedLevel = nil
-local cachedQuestID = nil
+local cachedSafeMobs = nil
 local buckets = {}
 local hazardCount = 0
+local questNpcSkip = {} -- updated cheaply in O(objectives) without re-scanning QuestieDB!
+local blockedBuckets = {}
+local lastBlockedVer = -1
+local lastBlockedRef = nil
+local hasAnyBlocked = false
 
 local function BucketKey(bx, by)
     return bx * 10000 + by
 end
 
--- Build compact spatial hazard index of high-level/elite hostile NPCs on mapID
-function Hazards.Rebuild(mapID, instID, activeQuestID)
-    if not (mapID and instID and WF.Data and WF.Nav and WF.Nav.MapToWorld) then return end
-    local pLvl = (UnitLevel and UnitLevel("player")) or 1
-    if cachedMapID == mapID and cachedInstID == instID and cachedLevel == pLvl and cachedQuestID == activeQuestID then
-        return
-    end
-    cachedMapID, cachedInstID, cachedLevel, cachedQuestID = mapID, instID, pLvl, activeQuestID
-    wipe(buckets)
-    hazardCount = 0
-
-    if WF.db and WF.db.safeMobs == false then
-        if _G.RunepathNav3D and _G.RunepathNav3D.BumpHazardVersion then
-            _G.RunepathNav3D.BumpHazardVersion()
+local function RefreshBlockedBuckets()
+    local st = WF.db and WF.db.navTelemetry
+    local blk = st and st.blocked
+    local ver = (WF.NavTelemetry and WF.NavTelemetry.GetBlockedVersion and WF.NavTelemetry.GetBlockedVersion()) or 0
+    if blk == lastBlockedRef and ver == lastBlockedVer then return end
+    lastBlockedRef = blk
+    lastBlockedVer = ver
+    wipe(blockedBuckets)
+    hasAnyBlocked = false
+    if not blk then return end
+    for key in pairs(blk) do
+        local instStr, bxStr, byStr = key:match("^(-?%d+):(-?%d+):(-?%d+)$")
+        if instStr then
+            local instN, gx, gy = tonumber(instStr), tonumber(bxStr), tonumber(byStr)
+            if instN and gx and gy then
+                local bkt = BucketKey(floor((gx * 8.0) / BUCKET), floor((gy * 8.0) / BUCKET))
+                local k2 = instN * 100000000 + bkt
+                blockedBuckets[k2] = true
+                hasAnyBlocked = true
+            end
         end
-        return
     end
+end
 
-    local pFac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
-    local friendlyCode = (pFac == "Horde") and "H" or "A"
-
-    -- Skip NPC IDs tied to the active quest so we NEVER steer away from quest targets
-    local questNpcSkip = {}
-    if activeQuestID and WF.Data.GetQuest then
+local function UpdateQuestNpcSkip(activeQuestID)
+    wipe(questNpcSkip)
+    if activeQuestID and WF.Data and WF.Data.GetQuest then
         local q = WF.Data.GetQuest(activeQuestID)
         if q then
             if type(q.objectives) == "table" then
@@ -69,6 +77,31 @@ function Hazards.Rebuild(mapID, instID, activeQuestID)
             end
         end
     end
+end
+
+-- Build compact spatial hazard index of high-level/elite hostile NPCs on mapID.
+-- Cached strictly by (mapID, instID, pLvl, safeMobs) so changing quests NEVER rescans QuestieDB!
+function Hazards.Rebuild(mapID, instID, activeQuestID)
+    if not (mapID and instID and WF.Data and WF.Nav and WF.Nav.MapToWorld) then return end
+    UpdateQuestNpcSkip(activeQuestID)
+    local pLvl = (UnitLevel and UnitLevel("player")) or 1
+    local safeOn = not (WF.db and WF.db.safeMobs == false)
+    if cachedMapID == mapID and cachedInstID == instID and cachedLevel == pLvl and cachedSafeMobs == safeOn then
+        return
+    end
+    cachedMapID, cachedInstID, cachedLevel, cachedSafeMobs = mapID, instID, pLvl, safeOn
+    wipe(buckets)
+    hazardCount = 0
+
+    if not safeOn then
+        if _G.RunepathNav3D and _G.RunepathNav3D.BumpHazardVersion then
+            _G.RunepathNav3D.BumpHazardVersion()
+        end
+        return
+    end
+
+    local pFac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
+    local friendlyCode = (pFac == "Horde") and "H" or "A"
 
     local listFn = WF.Data.GetMapHostiles
     local npcs = listFn and listFn(mapID) or nil
@@ -82,28 +115,26 @@ function Hazards.Rebuild(mapID, instID, activeQuestID)
         for npcID in pairs(QuestieDB.NpcPointers) do
             scanned = scanned + 1
             if scanned > maxScan then break end
-            if not questNpcSkip[npcID] then
-                local spawns = QuestieDB.QueryNPCSingle(npcID, "spawns")
-                local coords = spawns and spawns[mapID]
-                if coords and #coords > 0 then
-                    local rank = QuestieDB.QueryNPCSingle(npcID, "rank") or 0
-                    local minL = QuestieDB.QueryNPCSingle(npcID, "minLevel") or 0
-                    local fac  = QuestieDB.QueryNPCSingle(npcID, "friendlyToFaction")
-                    local hostile = (fac ~= friendlyCode and fac ~= "AH")
-                    local dangerous = hostile and ((rank >= 1 and minL >= pLvl - 1) or (minL >= pLvl + 3))
-                    if dangerous then
-                        local pen = (rank >= 1) and 1.8 or ((minL >= pLvl + 5) and 1.6 or 0.9)
-                        for s = 1, math.min(#coords, 6) do
-                            local pt = coords[s]
-                            if pt and pt[1] and pt[2] then
-                                local cInst, wx, wy = WF.Nav.MapToWorld(mapID, pt[1], pt[2])
-                                if cInst == instID and wx and wy then
-                                    local bk = BucketKey(floor(wx / BUCKET), floor(wy / BUCKET))
-                                    local list = buckets[bk]
-                                    if not list then list = {}; buckets[bk] = list end
-                                    list[#list + 1] = { wx = wx, wy = wy, pen = pen }
-                                    hazardCount = hazardCount + 1
-                                end
+            local spawns = QuestieDB.QueryNPCSingle(npcID, "spawns")
+            local coords = spawns and spawns[mapID]
+            if coords and #coords > 0 then
+                local rank = QuestieDB.QueryNPCSingle(npcID, "rank") or 0
+                local minL = QuestieDB.QueryNPCSingle(npcID, "minLevel") or 0
+                local fac  = QuestieDB.QueryNPCSingle(npcID, "friendlyToFaction")
+                local hostile = (fac ~= friendlyCode and fac ~= "AH")
+                local dangerous = hostile and ((rank >= 1 and minL >= pLvl - 1) or (minL >= pLvl + 3))
+                if dangerous then
+                    local pen = (rank >= 1) and 1.8 or ((minL >= pLvl + 5) and 1.6 or 0.9)
+                    for s = 1, math.min(#coords, 6) do
+                        local pt = coords[s]
+                        if pt and pt[1] and pt[2] then
+                            local cInst, wx, wy = WF.Nav.MapToWorld(mapID, pt[1], pt[2])
+                            if cInst == instID and wx and wy then
+                                local bk = BucketKey(floor(wx / BUCKET), floor(wy / BUCKET))
+                                local list = buckets[bk]
+                                if not list then list = {}; buckets[bk] = list end
+                                list[#list + 1] = { wx = wx, wy = wy, pen = pen, npcId = npcID }
+                                hazardCount = hazardCount + 1
                             end
                         end
                     end
@@ -112,7 +143,7 @@ function Hazards.Rebuild(mapID, instID, activeQuestID)
         end
     else
         for _, n in ipairs(npcs) do
-            if n and not questNpcSkip[n.id] then
+            if n then
                 local rank = n.rank or 0
                 local minL = n.minLvl or 0
                 local dangerous = (rank >= 1 and minL >= pLvl - 1) or (minL >= pLvl + 3)
@@ -123,7 +154,7 @@ function Hazards.Rebuild(mapID, instID, activeQuestID)
                         local bk = BucketKey(floor(wx / BUCKET), floor(wy / BUCKET))
                         local list = buckets[bk]
                         if not list then list = {}; buckets[bk] = list end
-                        list[#list + 1] = { wx = wx, wy = wy, pen = pen }
+                        list[#list + 1] = { wx = wx, wy = wy, pen = pen, npcId = n.id }
                         hazardCount = hazardCount + 1
                     end
                 end
@@ -136,32 +167,25 @@ function Hazards.Rebuild(mapID, instID, activeQuestID)
     end
 end
 
--- Fast rectangle check used by Runepath_Nav `hz.Charged`:
--- skips per-cell hazard lookups completely in clean clusters (zero FPS cost!).
+-- Fast O(1)-bucket rectangle check used by Runepath_Nav `hz.Charged`:
+-- ZERO pairs()/string.match loops during pathfinding!
 function Hazards.HasAnyInRect(instID, x0, y0, x1, y1)
-    local st = WF.db and WF.db.navTelemetry
-    if st and st.blocked then
-        local minX, maxX = math.min(x0, x1), math.max(x0, x1)
-        local minY, maxY = math.min(y0, y1), math.max(y0, y1)
-        local gx0, gx1 = floor(minX / 8.0), floor(maxX / 8.0)
-        local gy0, gy1 = floor(minY / 8.0), floor(maxY / 8.0)
-        local prefix = instID .. ":"
-        for key in pairs(st.blocked) do
-            if key:sub(1, #prefix) == prefix then
-                local rest = key:sub(#prefix + 1)
-                local bx, by = rest:match("^(-?%d+):(-?%d+)$")
-                bx, by = tonumber(bx), tonumber(by)
-                if bx and by and bx >= gx0 and bx <= gx1 and by >= gy0 and by <= gy1 then
+    RefreshBlockedBuckets()
+    local minX, maxX = math.min(x0, x1) - 28, math.max(x0, x1) + 28
+    local minY, maxY = math.min(y0, y1) - 28, math.max(y0, y1) + 28
+    local bx0, bx1 = floor(minX / BUCKET), floor(maxX / BUCKET)
+    local by0, by1 = floor(minY / BUCKET), floor(maxY / BUCKET)
+    if hasAnyBlocked then
+        local base = instID * 100000000
+        for bx = bx0, bx1 do
+            for by = by0, by1 do
+                if blockedBuckets[base + BucketKey(bx, by)] then
                     return true
                 end
             end
         end
     end
     if hazardCount == 0 or instID ~= cachedInstID then return false end
-    local minX, maxX = math.min(x0, x1) - 28, math.max(x0, x1) + 28
-    local minY, maxY = math.min(y0, y1) - 28, math.max(y0, y1) + 28
-    local bx0, bx1 = floor(minX / BUCKET), floor(maxX / BUCKET)
-    local by0, by1 = floor(minY / BUCKET), floor(maxY / BUCKET)
     for bx = bx0, bx1 do
         for by = by0, by1 do
             if buckets[BucketKey(bx, by)] then
@@ -175,7 +199,7 @@ end
 -- Fast O(1) point penalty queried by Runepath_Nav Bridge.lua (`hz.Point`)
 function Hazards.GetPenalty(instID, wx, wy, swx, swy, gwx, gwy)
     local total = 0
-    if WF.NavTelemetry and WF.NavTelemetry.GetBlockedPenalty then
+    if hasAnyBlocked and WF.NavTelemetry and WF.NavTelemetry.GetBlockedPenalty then
         total = total + WF.NavTelemetry.GetBlockedPenalty(instID, wx, wy)
     end
     if hazardCount > 0 and instID == cachedInstID then
@@ -193,9 +217,11 @@ function Hazards.GetPenalty(instID, wx, wy, swx, swy, gwx, gwy)
                 if list then
                     for i = 1, #list do
                         local h = list[i]
-                        local dSq = (wx - h.wx) ^ 2 + (wy - h.wy) ^ 2
-                        if dSq <= DANGER_RAD_SQ and h.pen > best then
-                            best = h.pen
+                        if not (h.npcId and questNpcSkip[h.npcId]) then
+                            local dSq = (wx - h.wx) ^ 2 + (wy - h.wy) ^ 2
+                            if dSq <= DANGER_RAD_SQ and h.pen > best then
+                                best = h.pen
+                            end
                         end
                     end
                 end

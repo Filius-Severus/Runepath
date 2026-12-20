@@ -486,7 +486,7 @@ overlay:SetScript("OnUpdate", function(_, dt)
     end
 
     acc = acc + dt
-    if acc < 0.065 then return end -- silky 15 Hz, zero stutter
+    if acc < 0.08 then return end -- silky 12.5 Hz, zero stutter
     local stepDt = acc
     acc = 0
 
@@ -502,7 +502,17 @@ overlay:SetScript("OnUpdate", function(_, dt)
         return
     end
 
-    local rotateMM = (GetCVar and GetCVar("rotateMinimap") == "1")
+    -- Cache infrequent minimap CVar/layout reads (~2 Hz instead of every tick!)
+    local nowMM = GetTime and GetTime() or 0
+    if not overlay._mmMetaAt or (nowMM - overlay._mmMetaAt) >= 0.25 then
+        overlay._mmMetaAt = nowMM
+        overlay._mmRotate = (GetCVar and GetCVar("rotateMinimap") == "1") and true or false
+        overlay._mmHalfW = (Minimap:GetWidth() or 140) * 0.5
+        overlay._mmHalfH = (Minimap:GetHeight() or 140) * 0.5
+        overlay._mmRadius = GetMinimapRadiusYards()
+        overlay._mmSq = IsSquareMinimap()
+    end
+    local rotateMM = overlay._mmRotate
     local cosF, sinF = 1, 0
     if rotateMM then
         local facing = GetPlayerFacing and GetPlayerFacing() or 0
@@ -511,11 +521,11 @@ overlay:SetScript("OnUpdate", function(_, dt)
         end
     end
 
-    local halfW = (Minimap:GetWidth() or 140) * 0.5
-    local halfH = (Minimap:GetHeight() or 140) * 0.5
-    local mmRadiusYd = GetMinimapRadiusYards()
+    local halfW = overlay._mmHalfW
+    local halfH = overlay._mmHalfH
+    local mmRadiusYd = overlay._mmRadius
     local pxPerYard = halfW / mmRadiusYd
-    local isSq = IsSquareMinimap()
+    local isSq = overlay._mmSq
 
     local function WorldToPx(wx, wy)
         local dNorth = wx - pwx
@@ -677,7 +687,7 @@ overlay:SetScript("OnUpdate", function(_, dt)
     -- =========================================================================
     -- 2. Curved Route Trail (only while traveling > 12 yd)
     -- =========================================================================
-    if not (showTrail and t and pts and #pts >= 2) then
+    if (WF.db and WF.db.routePaused) or not (showTrail and t and pts and #pts >= 2) then
         HideMarkers()
         HideRibbon()
         HideEndpoint()

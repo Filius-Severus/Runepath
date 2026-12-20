@@ -655,7 +655,9 @@ local function RebuildMobCache()
                                     or (GetItemInfo and GetItemInfo(obj.target))
                                     or itRec.name or ("Item #" .. obj.target)
                                 for _, src in ipairs(itRec.sources) do
-                                    if src.kind == "npc" and src.id and not targetNpcs[src.id] then
+                                    local ch = tonumber(src.chance)
+                                    -- Skip unknown/tiny random world drops (< 10%, e.g. Healing Potion on beasts)
+                                    if src.kind == "npc" and src.id and ch and ch >= 10 and not targetNpcs[src.id] then
                                         targetNpcs[src.id] = {
                                             quest     = qTitle,
                                             line      = itemName,
@@ -664,7 +666,7 @@ local function RebuildMobCache()
                                             have      = have,
                                             need      = need,
                                             prog      = string.format("%d/%d", have, need),
-                                            chance    = tonumber(src.chance),
+                                            chance    = ch,
                                         }
                                     end
                                 end

@@ -19,7 +19,7 @@ local function EnsureAlphaHook()
     st._wfAlphaHooked = true
     local function KeepSolid(self)
         if self._wfSettingAlpha then return end
-        if WF.db and WF.db.nav3D then
+        if WF.db and WF.db.nav3D and not WF.db.routePaused then
             local hasPos = C_Navigation and C_Navigation.HasValidScreenPosition and C_Navigation.HasValidScreenPosition()
             local tracking = C_SuperTrack and C_SuperTrack.IsSuperTrackingAnything and C_SuperTrack.IsSuperTrackingAnything()
             if hasPos and tracking and self:GetAlpha() < 0.99 then
@@ -68,7 +68,7 @@ function WP3D.Sync(force)
         return
     end
     pendingSync = false
-    if not (WF.db and WF.db.nav3D) then
+    if not (WF.db and WF.db.nav3D) or (WF.db and WF.db.routePaused) then
         WP3D.Clear()
         return
     end
@@ -101,7 +101,7 @@ function WP3D.Sync(force)
 end
 
 function WP3D.Apply()
-    local on = WF.db and WF.db.nav3D == true
+    local on = WF.db and WF.db.nav3D == true and not WF.db.routePaused
     ApplyCVar(on)
     if on then
         WP3D.Sync(true)
@@ -124,7 +124,7 @@ ev:SetScript("OnEvent", function(_, event)
             WP3D.Sync(true)
         end
     else
-        if WF.db and WF.db.nav3D then
+        if WF.db and WF.db.nav3D and not WF.db.routePaused then
             C_Timer.After(0.35, function() WP3D.Sync(false) end)
         end
     end
