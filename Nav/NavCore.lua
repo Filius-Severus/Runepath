@@ -547,13 +547,14 @@ driver:SetScript("OnUpdate", function(_, dt)
             end
         end
 
-        -- 3. Vector-Intent Forward Slide: if player takes a shortcut (10..25 yd off path) moving directly
-        --    toward a future corridor vertex on the same floor with clear sight, slide progressSeg forward!
+        -- 3. Vector-Intent Forward Slide (0 ms CPU — no A* recompute!): if player takes a shortcut
+        --    (>= 6 yd off path) moving directly toward a future vertex on the same floor with clear sight,
+        --    slide progressSeg forward smoothly.
         local didSightCut = false
-        if velSpd >= 4.0 and offDistSq >= 100 and offDistSq <= 625 and (progressSeg + 2) <= #fullRoute then
+        if velSpd >= 4.0 and offDistSq >= 36 and offDistSq <= 625 and (progressSeg + 2) <= #fullRoute then
             local vux, vuy = velX / velSpd, velY / velSpd
             local nav3D = _G.RunepathNav3D
-            local maxSlide = math.min(#fullRoute, progressSeg + 5)
+            local maxSlide = math.min(#fullRoute, progressSeg + 8)
             for k = maxSlide, progressSeg + 2, -1 do
                 local pk = fullRoute[k]
                 local bx, by = pk.wx - pwx, pk.wy - pwy
@@ -603,11 +604,11 @@ driver:SetScript("OnUpdate", function(_, dt)
         local s2x, s2y = aimPt.wx - pwx, aimPt.wy - pwy
         local s2d = math.sqrt(s2x * s2x + s2y * s2y)
         local headingAway = false
-        if (not didSightCut) and velSpd >= 4.0 and s2d > 1 and offDistSq >= 256 then -- >= 16 yd off corridor
+        if (not didSightCut) and velSpd >= 4.0 and s2d > 1 and offDistSq >= 81 then -- >= 9 yd off corridor
             local moveAlign = (s2x * (velX / velSpd) + s2y * (velY / velSpd)) / s2d
             if moveAlign < 0.25 then
                 if not awaySince then awaySince = now end
-                if (now - awaySince) >= 1.0 then
+                if (now - awaySince) >= 0.55 then
                     headingAway = true
                 end
             else
@@ -617,10 +618,14 @@ driver:SetScript("OnUpdate", function(_, dt)
             awaySince = nil
         end
 
-        local straySq = 625 -- >= 25 yd off corridor triggers fresh recompute from player's live pos
+        -- Multi-floor drop/stair transition (e.g. jumping off a Booty Bay balcony onto a lower deck/street):
+        -- recompute promptly when live settled Z differs > 5.5 yd from the active corridor segment.
+        local floorChanged = is3DPath and (liveFloorZ ~= nil) and (curProjZ ~= nil)
+            and (math.abs(liveFloorZ - curProjZ) > 5.5)
+        local straySq = 225 -- >= 15 yd off corridor triggers fresh recompute from player's live pos
         local offTooFar = (not didSightCut) and (offDistSq > straySq)
-        local minGap = 1.0
-        if (offTooFar or headingAway) and (now - lastRecomputeAt) >= minGap and not asyncInFlight then
+        local minGap = floorChanged and 0.40 or 0.65
+        if (offTooFar or headingAway or floorChanged) and (now - lastRecomputeAt) >= minGap and not asyncInFlight then
             awaySince = nil
             needRecompute = true
         elseif not pathComplete and not asyncInFlight and (partialAcc >= 2.2 or ((fullRoute[#fullRoute].wx - pwx) ^ 2 + (fullRoute[#fullRoute].wy - pwy) ^ 2) < 160 * 160) then
@@ -641,8 +646,9 @@ driver:SetScript("OnUpdate", function(_, dt)
             asyncStartedAt = now
             local reqTarget = t
             local reqWX, reqWY = pwx, pwy
-            -- On deviation recompute, only pass liveFloorZ sampled RIGHT NOW (never a stale Z from a previous hill/town!)
-            local reqFromZ = (fullRoute ~= nil and curOffDistSq > 625) and liveFloorZ or (liveFloorZ or trackedZ)
+            -- On deviation or floor-change recompute, only pass liveFloorZ sampled RIGHT NOW (never stale Z!)
+            local reqFromZ = (fullRoute ~= nil and (curOffDistSq > 225 or (liveFloorZ ~= nil and curProjZ ~= nil and math.abs(liveFloorZ - curProjZ) > 5.5)))
+                and liveFloorZ or (liveFloorZ or trackedZ)
             WF.PathEngine.RequestAsync(pInst, pwx, pwy, twx, twy, function(pts, totalDist, complete, used3D)
                 asyncInFlight = false
                 if Nav.target ~= reqTarget then return end

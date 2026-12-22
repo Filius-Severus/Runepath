@@ -103,11 +103,13 @@ function Router.GetShoppingList()
     if not DB then return out end
 
     local pMap = WF.Engine and WF.Engine.GetPlayerPosition and WF.Engine.GetPlayerPosition() or Router.activeMapID
-    local pCont = (pMap and DB.GetContinent) and DB.GetContinent(pMap) or nil
+    local pCont = (pMap and DB.GetContinentKey) and DB.GetContinentKey(pMap) or nil
     local pFac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
     local pFacCode = (pFac == "Horde") and "H" or "A"
     local GetItemCountFn = (C_Item and C_Item.GetItemCount) or _G.GetItemCount
     local GetItemNameFn = (C_Item and C_Item.GetItemNameByID) or _G.GetItemInfo
+    local GetInfoInstantFn = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
+    local GetItemInfoFn = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
     local seenItem = {}
 
     for _, st in ipairs(Router.steps) do
@@ -145,7 +147,7 @@ function Router.GetShoppingList()
                                             if facOk then
                                                 for mId, coords in pairs(npc.spawns) do
                                                     if type(coords) == "table" and #coords >= 2 then
-                                                        local cont = DB.GetContinent and DB.GetContinent(mId) or nil
+                                                        local cont = DB.GetContinentKey and DB.GetContinentKey(mId) or nil
                                                         local sc = (mId == pMap and 300) or (pCont and cont == pCont and 150) or 50
                                                         if sc > bestScore then
                                                             bestScore = sc
@@ -165,16 +167,31 @@ function Router.GetShoppingList()
                                     end
                                 end
 
-                                out[#out + 1] = {
-                                    questID    = st.questID,
-                                    questTitle = st.title or (DB.GetQuestTitle and DB.GetQuestTitle(st.questID)) or "",
-                                    itemID     = itemID,
-                                    itemName   = itemName,
-                                    have       = have,
-                                    need       = need,
-                                    sourceKind = bestVendor and "vendor" or "auction",
-                                    vendor     = bestVendor,
-                                }
+                                -- Never suggest the Auction House for Quest items (classID 12), BoP (1), Quest-bound (4),
+                                -- or database-flagged quest/dungeon drops — only true vendors or tradeable items!
+                                local allowAuction = false
+                                if not bestVendor then
+                                    local classID = GetInfoInstantFn and select(6, GetInfoInstantFn(itemID)) or nil
+                                    local bindType = GetItemInfoFn and select(14, GetItemInfoFn(itemID)) or nil
+                                    local isDbQuestItem = (itRec and (itRec.questItem == true or itRec.bop == true or itRec.bind == 1 or itRec.bind == 4))
+                                    local isSelfFound = (C_GameRules and C_GameRules.IsSelfFound and C_GameRules.IsSelfFound()) and true or false
+                                    if (not isSelfFound) and (not isDbQuestItem) and classID ~= 12 and bindType ~= 1 and bindType ~= 4 then
+                                        allowAuction = true
+                                    end
+                                end
+
+                                if bestVendor or allowAuction then
+                                    out[#out + 1] = {
+                                        questID    = st.questID,
+                                        questTitle = st.title or (DB.GetQuestTitle and DB.GetQuestTitle(st.questID)) or "",
+                                        itemID     = itemID,
+                                        itemName   = itemName,
+                                        have       = have,
+                                        need       = need,
+                                        sourceKind = bestVendor and "vendor" or "auction",
+                                        vendor     = bestVendor,
+                                    }
+                                end
                             end
                         end
                     end
