@@ -67,7 +67,7 @@ end
 
 -- Request an asynchronous 3D multi-floor HPA* path via Runepath_Nav (0 frame stutter!)
 -- Returns true if an async 3D search was started, false if unavailable (use fallback).
-function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ)
+function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ, opts)
     local directDist = math.sqrt((gwx - swx) ^ 2 + (gwy - swy) ^ 2)
     if directDist < 24 then
         Path.CancelAsync()
@@ -85,7 +85,7 @@ function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ)
     local N3 = _G.RunepathNav3D
     -- If player is already swimming in water, avoid penalizing water so we swim straight across to the target shore
     local inWater = (IsSwimming and IsSwimming()) and true or false
-    local function handleResult(pts, cost, allowRetryNoZ)
+    local function handleResult(pts, cost, retryStage)
         if myToken ~= active3DToken then return end
         active3DJob = nil
         if type(pts) == "table" and #pts >= 2 then
@@ -100,11 +100,16 @@ function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ)
                 end
             end
             if onDone then onDone(pts, total, true, true) end
-        elseif allowRetryNoZ and fromZ ~= nil then
-            -- If strict floor height Z failed to snap, retry once with auto-height before giving up
+        elseif retryStage == 1 and fromZ ~= nil then
+            -- If strict floor height Z failed to snap, retry once with auto-height while keeping surface preferences
             active3DJob = N3.Find(instID, swx, swy, gwx, gwy, function(pts2, cost2)
-                handleResult(pts2, cost2, false)
-            end, inWater, nil)
+                handleResult(pts2, cost2, opts and 2 or 3)
+            end, inWater, nil, opts)
+        elseif retryStage <= 2 and opts ~= nil then
+            -- Final safety retry with fully unconstrained surface selection (e.g. unusual indoor/submerged targets)
+            active3DJob = N3.Find(instID, swx, swy, gwx, gwy, function(pts3, cost3)
+                handleResult(pts3, cost3, 3)
+            end, inWater, nil, nil)
         else
             -- Off-mesh or unreachable point: do NOT draw a straight fallback line across mountains/terrain
             local d = math.sqrt((gwx - swx) ^ 2 + (gwy - swy) ^ 2)
@@ -115,8 +120,8 @@ function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ)
         if cost then return end
     end
     active3DJob = N3.Find(instID, swx, swy, gwx, gwy, function(pts, cost)
-        handleResult(pts, cost, true)
-    end, inWater, fromZ)
+        handleResult(pts, cost, 1)
+    end, inWater, fromZ, opts)
     return true
 end
 
