@@ -1257,6 +1257,9 @@ end)
 -- 8. Party Sync — Auto-Share, Automatic Objective Announcements & 1-Click Share
 -- =============================================================================
 local function GetGroupChatChannel()
+    if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then
+        return "INSTANCE_CHAT"
+    end
     if IsInRaid and IsInRaid() then return "RAID" end
     if IsInGroup and IsInGroup() then return "PARTY" end
     return nil
@@ -1264,56 +1267,97 @@ end
 
 local pendingPartyMsgs = {}
 
+local function SanitizeChatText(s)
+    if s == nil or WF.IsSecret(s) then return "" end
+    s = tostring(s)
+    -- Strip color/link escapes or raw pipes — WoW rejects unescaped '|' in SendChatMessage!
+    s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|", "/")
+    s = s:gsub("—", "-")
+    return s
+end
+
+local function SafeUtf8Truncate(s, maxBytes)
+    if #s <= maxBytes then return s end
+    local cut = maxBytes - 3
+    -- Avoid splitting a multi-byte UTF-8 character
+    while cut > 1 and (s:byte(cut) or 0) >= 128 and (s:byte(cut) or 0) < 192 do
+        cut = cut - 1
+    end
+    if cut > 1 and (s:byte(cut) or 0) >= 192 then
+        cut = cut - 1
+    end
+    return s:sub(1, cut) .. "..."
+end
+
 local function SendPartySafe(msg, partyOnly)
+    msg = SanitizeChatText(msg)
     if not msg or msg == "" then return false end
     local chan = GetGroupChatChannel()
     if not chan then return false end
-    if partyOnly and chan ~= "PARTY" then return false end
-    if #msg > 240 then msg = msg:sub(1, 237) .. "..." end
-    -- Never call SendChatMessage during combat lockdown (avoids "Interface action failed because of an AddOn")
-    if InCombatLockdown and InCombatLockdown() then
+    if partyOnly and chan ~= "PARTY" and chan ~= "INSTANCE_CHAT" then return false end
+    msg = SafeUtf8Truncate(msg, 240)
+    -- Never call SendChatMessage during combat / chat messaging lockdown
+    local chatLocked = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown()
+    if (InCombatLockdown and InCombatLockdown()) or chatLocked then
         if #pendingPartyMsgs < 4 then
             pendingPartyMsgs[#pendingPartyMsgs + 1] = { msg = msg, partyOnly = partyOnly }
         end
+        if not partyOnly then
+            WF.Print(WF.L("Queued party message — will send after combat.", "Mensaje en cola — se enviará al salir de combate."))
+        end
         return true
     end
-    if SendChatMessage then
-        WF.Log("PARTY", string.format("[%s] %s", chan, msg))
-        pcall(SendChatMessage, msg, chan)
-        return true
+    local sendFn = (C_ChatInfo and C_ChatInfo.SendChatMessage) or _G.SendChatMessage
+    if not sendFn then
+        if not partyOnly then
+            WF.Print(WF.L("Chat send API unavailable on this client.", "API de envío de chat no disponible en este cliente."))
+        end
+        return false
     end
-    return false
+    WF.Log("PARTY", string.format("[%s] %s", chan, msg))
+    local ok, err = pcall(sendFn, msg, chan)
+    if not ok and not partyOnly then
+        WF.Print(WF.L("Could not send to party chat: ", "No se pudo enviar al chat de grupo: ") .. tostring(err))
+    end
+    return ok
 end
 
 function Auto.AnnounceStepToParty(step)
-    if not step or step.kind == "done" then return end
+    if not step or step.kind == "done" then
+        step = WF.Router and WF.Router.steps and WF.Router.steps[1] or nil
+    end
+    if not step or step.kind == "done" then
+        WF.Print(WF.L("No active quest step to share.", "No hay ninguna misión activa para compartir."))
+        return
+    end
     if not GetGroupChatChannel() then
         WF.Print(WF.L("Join a party first to share quest progress.", "Únete a un grupo primero para compartir tu progreso."))
         return
     end
 
-    local title = tostring(step.title or "Quest")
-    local lvlTag = step.level and (" [" .. step.level .. "]") or ""
+    local title = SanitizeChatText(step.title or "Quest")
+    local lvlTag = step.level and (" [" .. tostring(step.level) .. "]") or ""
     local msg
 
     if step.kind == "turnin" or (step.questID and WF.Engine.IsQuestReadyToTurnIn(step.questID)) then
-        msg = string.format("[Runepath] %s%s — %s", title, lvlTag, WF.L("Ready to turn in!", "¡Lista para entregar!"))
+        msg = string.format("[Runepath] %s%s - %s", title, lvlTag, WF.L("Ready to turn in!", "¡Lista para entregar!"))
     elseif step.kind == "accept" then
-        local npc = step.npcName and (" (" .. step.npcName .. ")") or ""
+        local npc = step.npcName and (" (" .. SanitizeChatText(step.npcName) .. ")") or ""
         msg = string.format("[Runepath] %s %s%s%s", WF.L("Heading to accept:", "Yendo a aceptar:"), title, lvlTag, npc)
     else
         local live = step.questID and WF.Data.GetLiveObjectives(step.questID)
         local parts = {}
         if type(live) == "table" then
             for _, o in ipairs(live) do
-                if o.text and o.text ~= "" and not o.finished then
-                    parts[#parts + 1] = o.text
+                local ot = o and o.text and not WF.IsSecret(o.text) and SanitizeChatText(o.text) or ""
+                if ot ~= "" and not o.finished then
+                    parts[#parts + 1] = ot
                     if #parts >= 3 then break end
                 end
             end
         end
         if #parts > 0 then
-            msg = string.format("[Runepath] %s%s — %s", title, lvlTag, table.concat(parts, " | "))
+            msg = string.format("[Runepath] %s%s - %s", title, lvlTag, table.concat(parts, " / "))
         else
             msg = string.format("[Runepath] %s %s%s", WF.L("Working on:", "Haciendo:"), title, lvlTag)
         end

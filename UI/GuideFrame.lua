@@ -397,10 +397,10 @@ btnPause:SetScript("OnEnter", function(self)
     )
     GameTooltip:AddLine(
         paused
-            and WF.L("Route is paused (arrows & trails hidden). Click to resume.",
-                     "La ruta está pausada (flechas, rastro y marca 3D ocultos). Haz clic para reanudar.")
-            or  WF.L("Hides the arrow, minimap trail and Blizzard 3D pin while paused (/rp pause).",
-                     "Oculta flecha, rastro del minimapa y marca 3D de Blizzard en pausa (/rp pause)."),
+            and WF.L("Route is paused (arrows, trails & flight marker hidden). Click to resume.",
+                     "La ruta está pausada (flechas, rastro, marca 3D y aviso de vuelo ocultos). Haz clic para reanudar.")
+            or  WF.L("Hides the arrow, minimap trail, Blizzard 3D pin and flight marker while paused (/rp pause).",
+                     "Oculta flecha, rastro del minimapa, marca 3D de Blizzard y aviso de vuelo en pausa (/rp pause)."),
         0.90, 0.91, 0.94, true
     )
     GameTooltip:Show()
@@ -413,12 +413,21 @@ btnPause:SetScript("OnClick", function(self)
     if not WF.db then return end
     WF.db.routePaused = not WF.db.routePaused
     self:ApplyTheme()
-    if not WF.db.routePaused and WF.Nav and WF.Nav.ResolveTarget then
-        WF.Nav.ResolveTarget()
+    if WF.db.routePaused then
+        if WF.Services and WF.Services.HideTaxiBeacon then WF.Services.HideTaxiBeacon() end
+        if WF.OrchestratorPopup and WF.OrchestratorPopup.Hide then WF.OrchestratorPopup.Hide() end
+    else
+        if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
+        if WF.Services and WF.Services.AutoRouteIfFar and WF.Router and WF.Router.steps and WF.Router.steps[1] then
+            WF.Services.AutoRouteIfFar(WF.Router.steps[1])
+        end
+        if WF.Services and WF.Services.RefreshTaxiBeacon then WF.Services.RefreshTaxiBeacon() end
+        if WF.OrchestratorPopup and WF.OrchestratorPopup.ShowIfPending then WF.OrchestratorPopup.ShowIfPending() end
     end
     if WF.Arrow and WF.Arrow.RefreshVisibility then WF.Arrow.RefreshVisibility() end
     if WF.Waypoint3D and WF.Waypoint3D.Sync then WF.Waypoint3D.Sync(true) end
     if GF and GF.Refresh then GF.Refresh() end
+    if GF and GF.UpdateXpStrip then GF.UpdateXpStrip() end
 end)
 btnPause:ApplyTheme()
 
@@ -1005,36 +1014,95 @@ frame:SetScript("OnUpdate", function(_, dt)
     end
 end)
 
+-- Orchestrator gilded-edition signature accents (fuses chosen theme smoothly with champagne gold)
+local ORCH_GOLD = { 0.96, 0.78, 0.30 }
+local ORCH_DOT  = "|TInterface\\CHARACTERFRAME\\TempPortraitAlphaMask:7:7:0:0:64:64:0:64:0:64:255:210:86|t "
+local lastOrchVisualOn = nil
+
+local function IsOrchVisualActive()
+    return (WF.db and WF.db.orchestrator ~= false) and true or false
+end
+
+local function BlendGold(col, amount)
+    if not col then return ORCH_GOLD end
+    local t = amount or 0.5
+    local inv = 1 - t
+    return {
+        col[1] * inv + ORCH_GOLD[1] * t,
+        col[2] * inv + ORCH_GOLD[2] * t,
+        col[3] * inv + ORCH_GOLD[3] * t,
+        col[4] or 1.0,
+    }
+end
+
+local orchCrownLine = frame:CreateTexture(nil, "OVERLAY", nil, 3)
+orchCrownLine:SetPoint("TOPLEFT", frame, "TOPLEFT", 3, -2)
+orchCrownLine:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -3, -2)
+orchCrownLine:SetHeight(2)
+orchCrownLine:Hide()
+
+local orchFootLine = frame:CreateTexture(nil, "OVERLAY", nil, 3)
+orchFootLine:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 4, 2)
+orchFootLine:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -4, 2)
+orchFootLine:SetHeight(1)
+orchFootLine:Hide()
+
 function GF.ApplyTheme()
     local p = WF.Theme.Get()
     local op = WF.Theme.GetOpacity()
-    WF.Theme.StyleBox(frame, p.bg, p.border, op)
-    WF.Theme.ApplyArt(bgArt, op)
-    WF.Theme.ApplyGlassSheen(frame, p.accent, 0.22)
+    local orchOn = IsOrchVisualActive()
+    lastOrchVisualOn = orchOn
 
-    vDiv:SetColorTexture(p.border[1], p.border[2], p.border[3], math.max(0.25, op * 0.55))
+    local boxBg     = orchOn and BlendGold(p.bg, 0.14)     or p.bg
+    local boxBorder = orchOn and BlendGold(p.border, 0.62) or p.border
+    local boxAccent = orchOn and BlendGold(p.accent, 0.55) or p.accent
+
+    WF.Theme.StyleBox(frame, boxBg, boxBorder, op)
+    WF.Theme.ApplyArt(bgArt, op)
+    WF.Theme.ApplyGlassSheen(frame, boxAccent, orchOn and 0.30 or 0.22)
+
+    if orchOn then
+        if CreateColor and orchCrownLine.SetGradient then
+            local edgeC = CreateColor(boxAccent[1], boxAccent[2], boxAccent[3], 0.90)
+            local midC  = CreateColor(ORCH_GOLD[1], ORCH_GOLD[2], ORCH_GOLD[3], 0.42)
+            orchCrownLine:SetColorTexture(1, 1, 1, 1)
+            orchCrownLine:SetGradient("HORIZONTAL", edgeC, midC)
+            orchFootLine:SetColorTexture(1, 1, 1, 1)
+            orchFootLine:SetGradient("HORIZONTAL", CreateColor(ORCH_GOLD[1], ORCH_GOLD[2], ORCH_GOLD[3], 0.45), CreateColor(boxAccent[1], boxAccent[2], boxAccent[3], 0.10))
+        else
+            orchCrownLine:SetColorTexture(boxAccent[1], boxAccent[2], boxAccent[3], 0.85)
+            orchFootLine:SetColorTexture(boxBorder[1], boxBorder[2], boxBorder[3], 0.45)
+        end
+        orchCrownLine:Show()
+        orchFootLine:Show()
+    else
+        orchCrownLine:Hide()
+        orchFootLine:Hide()
+    end
+
+    vDiv:SetColorTexture(boxBorder[1], boxBorder[2], boxBorder[3], math.max(0.25, op * 0.58))
     local function StyleHairline(tex, strong)
         if CreateColor and tex.SetGradient then
-            local a = strong and math.max(0.24, op * 0.48) or math.max(0.16, op * 0.30)
-            local leftC = CreateColor(p.accent[1], p.accent[2], p.accent[3], a)
-            local rightC = CreateColor(p.border[1], p.border[2], p.border[3], 0.04)
+            local a = strong and math.max(0.24, op * 0.50) or math.max(0.16, op * 0.32)
+            local leftC = CreateColor(boxAccent[1], boxAccent[2], boxAccent[3], a)
+            local rightC = CreateColor(boxBorder[1], boxBorder[2], boxBorder[3], 0.05)
             tex:SetColorTexture(1, 1, 1, 1)
             tex:SetGradient("HORIZONTAL", leftC, rightC)
         else
-            tex:SetColorTexture(p.border[1], p.border[2], p.border[3], strong and math.max(0.22, op * 0.42) or math.max(0.14, op * 0.28))
+            tex:SetColorTexture(boxBorder[1], boxBorder[2], boxBorder[3], strong and math.max(0.22, op * 0.44) or math.max(0.14, op * 0.30))
         end
     end
     StyleHairline(summaryDiv, true)
     StyleHairline(coHeaderDiv, true)
-    coHeaderLbl:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    coHeaderLbl:SetTextColor(boxAccent[1], boxAccent[2], boxAccent[3])
     for i = 1, MAX_COLOCATED do
         if coBlocks[i].div then StyleHairline(coBlocks[i].div, false) end
     end
-    zoneMeta:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    zoneMeta:SetTextColor(orchOn and 0.96 or p.textDim[1], orchOn and 0.87 or p.textDim[2], orchOn and 0.66 or p.textDim[3])
     missionTitle:SetTextColor(p.text[1], p.text[2], p.text[3])
     missionDetail:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     missionSummary:SetTextColor(0.68, 0.74, 0.82)
-    progFill:SetColorTexture(p.accent[1], p.accent[2], p.accent[3], 0.95)
+    progFill:SetColorTexture(boxAccent[1], boxAccent[2], boxAccent[3], 0.95)
 
     btnRadar:ApplyTheme()
     btnExpand:SetActive(WF.db and WF.db.guideExpanded)
@@ -1045,8 +1113,8 @@ function GF.ApplyTheme()
     btnPause:ApplyTheme()
 
     for i = 1, MAX_QUEUE do
-        WF.Theme.StyleBox(qRows[i], p.bg, p.border, op)
-        WF.Theme.ApplyGlassSheen(qRows[i], p.accent, 0.14)
+        WF.Theme.StyleBox(qRows[i], orchOn and BlendGold(p.bg, 0.12) or p.bg, orchOn and BlendGold(p.border, 0.50) or p.border, op)
+        WF.Theme.ApplyGlassSheen(qRows[i], boxAccent, orchOn and 0.22 or 0.14)
         qRows[i].title:SetTextColor(p.text[1], p.text[2], p.text[3])
         qRows[i].coord:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
         if qRows[i].btnParty then qRows[i].btnParty:ApplyTheme() end
@@ -1058,7 +1126,60 @@ function GF.Refresh()
     local R = WF.Router
     local N = WF.Nav
 
+    local function ApplyCompactPausedLayout()
+        local amber = p.warn or { 0.96, 0.78, 0.30, 1.0 }
+        rail:SetColorTexture(amber[1], amber[2], amber[3], 0.92)
+        orchCrownLine:Hide()
+        orchFootLine:Hide()
+        badge:Hide()
+        badgeWash:Hide()
+        vDiv:Hide()
+        progBg:Hide()
+        progFill:Hide()
+        liveBadge:Hide()
+        missionTitle:Hide()
+        missionDetail:Hide()
+        summaryDiv:Hide()
+        missionSummary:Hide()
+        coHeaderDiv:Hide()
+        coHeaderLbl:Hide()
+        for i = 1, MAX_COLOCATED do
+            if coBlocks[i].div then coBlocks[i].div:Hide() end
+            coBlocks[i].txt:Hide()
+        end
+        btnSkip:Hide()
+        btnRadar:Hide()
+        btnLock:Hide()
+        btnExpand:Hide()
+        btnParty:Hide()
+        btnWowhead:Hide()
+        nearPill:Hide()
+        if GF.HideShoppingPopup then GF.HideShoppingPopup() end
+        drawer:Hide()
+        offGuideBtn:Hide()
+        if GF.HideBottomStrips then GF.HideBottomStrips() end
+        UpdateQuestItemButton(nil)
+
+        zoneMeta:ClearAllPoints()
+        zoneMeta:SetPoint("LEFT", frame, "LEFT", 11, 0)
+        zoneMeta:SetText(string.format("|cFFFFCF5C%s|r", WF.L("ROUTE PAUSED", "RUTA PAUSADA")))
+        local txtW = math.ceil(zoneMeta:GetStringWidth() or 92)
+        local compactW = math.max(146, math.min(204, txtW + 62))
+
+        btnPause:ClearAllPoints()
+        btnPause:SetSize(34, 16)
+        btnPause:SetPoint("RIGHT", frame, "RIGHT", -6, 0)
+        btnPause:ApplyTheme()
+
+        zoneMeta:SetPoint("RIGHT", btnPause, "LEFT", -6, 0)
+        frame:SetSize(compactW, 26)
+    end
+
     if not WF.ZoneIndex.ready then
+        if WF.db and WF.db.routePaused then
+            ApplyCompactPausedLayout()
+            return
+        end
         rail:SetColorTexture(p.accent[1], p.accent[2], p.accent[3], 1.0)
         SetBadgeWashColor(p.accent)
         badgeGlyph:SetText("»")
@@ -1091,19 +1212,54 @@ function GF.Refresh()
     local mapID = R.activeMapID
     local zName = mapID and WF.Data.GetMapName(mapID) or WF.L("NO ZONE SELECTED", "SIN ZONA ACTIVA")
     local isPaused = WF.db and WF.db.routePaused == true
+    if isPaused then
+        ApplyCompactPausedLayout()
+        return
+    end
+
+    -- Ensure full HUD layout is cleanly restored when unpaused
+    if not badge:IsShown() then
+        if IsOrchVisualActive() then
+            orchCrownLine:Show()
+            orchFootLine:Show()
+        end
+        badge:Show()
+        badgeWash:Show()
+        vDiv:Show()
+        progBg:Show()
+        progFill:Show()
+        missionTitle:Show()
+        missionDetail:Show()
+        btnSkip:Show()
+        btnRadar:Show()
+        btnLock:Show()
+        btnExpand:Show()
+        btnParty:Show()
+        btnWowhead:Show()
+        btnPause:ClearAllPoints()
+        btnPause:SetSize(44, 16)
+        btnPause:SetPoint("TOPRIGHT", btnParty, "BOTTOMRIGHT", 0, -4)
+        btnPause:ApplyTheme()
+        frame:SetWidth(348)
+        zoneMeta:ClearAllPoints()
+        zoneMeta:SetPoint("TOPLEFT", vDiv, "TOPRIGHT", 9, 1)
+        zoneMeta:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.05, function()
+                if GF.Refresh and not (WF.db and WF.db.routePaused) then GF.Refresh() end
+            end)
+        end
+    end
+
     local ev = R.zoneEval
     local pct = 0
-    if isPaused then
-        if ev and ev.total > 0 then
-            pct = math.floor((ev.done / ev.total) * 100 + 0.5)
-        end
-        zoneMeta:SetText(string.format("|cFFFFCF5C%s|r  •  %s", WF.L("ROUTE PAUSED", "RUTA PAUSADA"), zName:upper()))
-    elseif ev and ev.total > 0 then
+    local orchPrefix = IsOrchVisualActive() and ORCH_DOT or ""
+    if ev and ev.total > 0 then
         pct = math.floor((ev.done / ev.total) * 100 + 0.5)
-        zoneMeta:SetText(string.format("%s  •  %d/%d (%d%%)  •  %d %s",
-            zName:upper(), ev.done, ev.total, pct, ev.avail, WF.L("left", "disp.")))
+        zoneMeta:SetText(string.format("%s%s  •  %d/%d (%d%%)  •  %d %s",
+            orchPrefix, zName:upper(), ev.done, ev.total, pct, ev.avail, WF.L("left", "disp.")))
     else
-        zoneMeta:SetText(zName:upper())
+        zoneMeta:SetText(orchPrefix .. zName:upper())
     end
 
     local barMaxW = math.max(10, (progBg:GetWidth() or 180))
@@ -1112,7 +1268,8 @@ function GF.Refresh()
     local cur = (N and N.target) or R.steps[1]
     if cur then
         local col, glyph = GetKindVisual(cur.kind, p)
-        local railCol = isPaused and (p.warn or { 0.96, 0.78, 0.30, 1.0 }) or col
+        local railCol = isPaused and (p.warn or { 0.96, 0.78, 0.30, 1.0 })
+            or (IsOrchVisualActive() and BlendGold(col, 0.46) or col)
         rail:SetColorTexture(railCol[1], railCol[2], railCol[3], isPaused and 0.80 or 1.0)
         SetBadgeWashColor(railCol)
         badgeGlyph:SetText(glyph)
@@ -1339,7 +1496,8 @@ function GF.Refresh()
             data   = missAlert,
         }
     end
-    if not pillManual then
+    local isOrchActive = WF.Orchestrator and WF.Orchestrator.IsEnabled and WF.Orchestrator.IsEnabled()
+    if (not isOrchActive) and pillManual then
         if diffCont and not isDead and not onTaxi and not isCurService and not (N and N.manualTarget) then
             local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
             local portHint
@@ -1576,63 +1734,99 @@ WF.Theme.SetFont(svcDockTxt, 10)
 svcDockTxt:SetPoint("CENTER", 0, 0)
 svcDockTxt:SetText(WF.L("Services", "Servicios"))
 
--- Sleek Segmented Double Pill (Auto | Manual) docked directly beside Services!
+-- Sleek 3-Mode Segmented Pill (Manual | Zones | Orch) docked directly beside Services!
 local modePill = CreateFrame("Frame", "RunepathModePill", frame, "BackdropTemplate")
-modePill:SetSize(96, 19)
-
-local modeBtnAuto = CreateFrame("Button", nil, modePill, "BackdropTemplate")
-modeBtnAuto:SetSize(46, 15)
-modeBtnAuto:SetPoint("LEFT", modePill, "LEFT", 2, 0)
-local modeTxtAuto = modeBtnAuto:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(modeTxtAuto, 9.5)
-modeTxtAuto:SetPoint("CENTER", 0, 0)
-modeTxtAuto:SetText(WF.L("Auto", "Auto"))
+modePill:SetSize(144, 19)
 
 local modeBtnManual = CreateFrame("Button", nil, modePill, "BackdropTemplate")
 modeBtnManual:SetSize(46, 15)
-modeBtnManual:SetPoint("RIGHT", modePill, "RIGHT", -2, 0)
+modeBtnManual:SetPoint("LEFT", modePill, "LEFT", 2, 0)
 local modeTxtManual = modeBtnManual:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(modeTxtManual, 9.5)
+WF.Theme.SetFont(modeTxtManual, 9.0)
 modeTxtManual:SetPoint("CENTER", 0, 0)
-modeTxtManual:SetText(WF.L("Manual", "Manual"))
+modeTxtManual:SetText(WF.L("Man", "Manual"))
+
+local modeBtnAuto = CreateFrame("Button", nil, modePill, "BackdropTemplate")
+modeBtnAuto:SetSize(46, 15)
+modeBtnAuto:SetPoint("LEFT", modeBtnManual, "RIGHT", 1, 0)
+local modeTxtAuto = modeBtnAuto:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(modeTxtAuto, 9.0)
+modeTxtAuto:SetPoint("CENTER", 0, 0)
+modeTxtAuto:SetText(WF.L("Zones", "Zonas"))
+
+local modeBtnOrch = CreateFrame("Button", nil, modePill, "BackdropTemplate")
+modeBtnOrch:SetSize(46, 15)
+modeBtnOrch:SetPoint("RIGHT", modePill, "RIGHT", -2, 0)
+local modeTxtOrch = modeBtnOrch:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(modeTxtOrch, 9.0)
+modeTxtOrch:SetPoint("CENTER", 0, 0)
+modeTxtOrch:SetText("Orch")
+
+local function GetActiveModeId()
+    if WF.db and WF.db.orchestrator ~= false then return "orch" end
+    if WF.db and WF.db.guideMode == "manual" then return "manual" end
+    return "zones"
+end
 
 local function StyleModePill()
     local p = WF.Theme.Get()
     local op = math.max(0.55, WF.Theme.GetOpacity() * 0.90)
-    local isManual = (WF.db and WF.db.guideMode == "manual")
-    WF.Theme.StyleBox(modePill, p.header, p.border, op)
+    local cur = GetActiveModeId()
+    local orchOn = (cur == "orch")
+    WF.Theme.StyleBox(modePill, orchOn and BlendGold(p.header, 0.16) or p.header, orchOn and BlendGold(p.border, 0.55) or p.border, op)
 
-    local activeBg = { p.accent[1] * 0.28, p.accent[2] * 0.28, p.accent[3] * 0.28, 0.96 }
-    local idleBg   = { p.bg[1], p.bg[2], p.bg[3], 0.0 }
-    local idleBdr  = { 0, 0, 0, 0 }
+    local idleBg  = { p.bg[1], p.bg[2], p.bg[3], 0.0 }
+    local idleBdr = { 0, 0, 0, 0 }
+    local actBg   = { p.accent[1] * 0.28, p.accent[2] * 0.28, p.accent[3] * 0.28, 0.96 }
+    local goldBg  = { ORCH_GOLD[1] * 0.28, ORCH_GOLD[2] * 0.28, ORCH_GOLD[3] * 0.28, 0.96 }
 
-    if not isManual then
-        WF.Theme.StyleBox(modeBtnAuto, activeBg, p.accent, 0.96)
-        modeTxtAuto:SetTextColor(p.text[1], p.text[2], p.text[3])
+    if cur == "manual" then
+        WF.Theme.StyleBox(modeBtnManual, actBg, p.accent, 0.96)
+        modeTxtManual:SetTextColor(p.text[1], p.text[2], p.text[3])
+    else
         WF.Theme.StyleBox(modeBtnManual, idleBg, idleBdr, 0)
         modeTxtManual:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    end
+
+    if cur == "zones" then
+        WF.Theme.StyleBox(modeBtnAuto, actBg, p.accent, 0.96)
+        modeTxtAuto:SetTextColor(p.text[1], p.text[2], p.text[3])
     else
         WF.Theme.StyleBox(modeBtnAuto, idleBg, idleBdr, 0)
         modeTxtAuto:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
-        WF.Theme.StyleBox(modeBtnManual, activeBg, p.accent, 0.96)
-        modeTxtManual:SetTextColor(p.text[1], p.text[2], p.text[3])
+    end
+
+    if cur == "orch" then
+        WF.Theme.StyleBox(modeBtnOrch, goldBg, ORCH_GOLD, 0.96)
+        modeTxtOrch:SetTextColor(1.0, 0.92, 0.68)
+    else
+        WF.Theme.StyleBox(modeBtnOrch, idleBg, idleBdr, 0)
+        modeTxtOrch:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     end
 end
 
 local function SetGuideMode(newMode)
     if not WF.db then return end
-    if WF.db.guideMode == newMode then return end
-    WF.db.guideMode = newMode
-    -- Clear stale manual/auto-travel targets cleanly so switching Auto <-> Manual is 100% deterministic
+    if GetActiveModeId() == newMode then return end
+
+    local wantOrch = (newMode == "orch")
+    local wantGuide = (newMode == "manual") and "manual" or "auto"
+
+    WF.db.guideMode = wantGuide
+    WF.db.orchestrator = wantOrch
+
+    -- Clear stale manual/auto-travel targets cleanly so switching modes is 100% deterministic
     if WF.Services and WF.Services.journey and WF.Services.journey.isAuto then
         WF.Services.journey = nil
         if WF.Nav then WF.Nav.manualTarget = nil end
-    elseif newMode == "manual" and WF.Nav and WF.Nav.manualTarget and WF.Nav.manualTarget.kind == "accept" then
+    elseif wantGuide == "manual" and WF.Nav and WF.Nav.manualTarget and WF.Nav.manualTarget.kind == "accept" then
         WF.Nav.manualTarget = nil
     end
     if WF.Services and WF.Services.ResetDismissed then
         WF.Services.ResetDismissed()
     end
+
+    GF.ApplyTheme()
     StyleModePill()
     if WF.Router and WF.Router.ResetDecisionState then
         WF.Router.ResetDecisionState()
@@ -1640,47 +1834,68 @@ local function SetGuideMode(newMode)
         WF.Router.InvalidateWalkCache()
     end
     if WF.Router and WF.Router.Rebuild then WF.Router.Rebuild(false, true) end
+    if WF.Orchestrator then
+        if wantOrch then
+            WF.Orchestrator.SetEnabled(true)
+        else
+            WF.Orchestrator.SetEnabled(false)
+        end
+    end
     if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
     if WF.Arrow and WF.Arrow.RefreshVisibility then WF.Arrow.RefreshVisibility() end
     if WF.Waypoint3D and WF.Waypoint3D.Sync then WF.Waypoint3D.Sync(true) end
     if WF.WorldMapTrail and WF.WorldMapTrail.Draw then WF.WorldMapTrail.Draw() end
     if WF.MinimapTrail and WF.MinimapTrail.Refresh then WF.MinimapTrail.Refresh() end
     GF.Refresh()
+    GF.UpdateXpStrip()
+
     if newMode == "manual" then
-        WF.Print(WF.L("Manual mode: Runepath now routes only the quests you choose to accept.",
-                      "Modo Manual: Runepath ahora optimiza solo las misiones que tú decidas aceptar."))
+        WF.Print(WF.L("Manual mode: routing only the quests you accept.",
+                      "Modo Manual: Runepath optimiza solo las misiones que aceptes."))
+    elseif newMode == "zones" then
+        WF.Print(WF.L("Zones mode: you pick the map, Runepath routes inside it.",
+                      "Modo Zonas: tú eliges el mapa y Runepath hace la ruta dentro."))
     else
-        WF.Print(WF.L("Auto mode: Full dynamic zone guide active.",
-                      "Modo Auto: Guía dinámica completa de zona activada."))
+        WF.Print(WF.L("Orchestrator ON: full autopilot across your chosen continents.",
+                      "Orchestrator ACTIVO: autopiloto total en los continentes elegidos."))
     end
 end
 
-modeBtnAuto:SetScript("OnClick", function() SetGuideMode("auto") end)
 modeBtnManual:SetScript("OnClick", function() SetGuideMode("manual") end)
+modeBtnAuto:SetScript("OnClick",   function() SetGuideMode("zones") end)
+modeBtnOrch:SetScript("OnClick",   function() SetGuideMode("orch") end)
 
 local function ShowModeTooltip(anchor)
     local p = WF.Theme.Get()
-    local isManual = (WF.db and WF.db.guideMode == "manual")
+    local cur = GetActiveModeId()
     GameTooltip:SetOwner(anchor, "ANCHOR_LEFT")
-    GameTooltip:AddLine(WF.L("Runepath Guide Mode", "Modo de Guía de Runepath"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(WF.L("Runepath Mode", "Modo de Runepath"), p.accent[1], p.accent[2], p.accent[3])
     GameTooltip:AddLine(
-        (not isManual and "|cFF44FF88> " or "|cFF8892A0  ")
-        .. WF.L("Auto:|r Full dynamic leveling route (accept, complete & turn in).",
-                "Auto:|r Ruta dinámica completa (aceptar, completar y entregar)."),
+        (cur == "manual" and "|cFF44FF88> " or "|cFF8892A0  ")
+        .. WF.L("Manual:|r You pick every quest; Runepath optimizes your active log.",
+                "Manual:|r Tú eliges las misiones; Runepath optimiza solo tu registro."),
         0.92, 0.93, 0.96, true
     )
     GameTooltip:AddLine(
-        (isManual and "|cFF44FF88> " or "|cFF8892A0  ")
-        .. WF.L("Manual:|r Pick any quests yourself — Runepath optimizes your accepted quests in 3D.",
-                "Manual:|r Coge las misiones que quieras — Runepath optimiza tus misiones aceptadas en 3D."),
+        (cur == "zones" and "|cFF44FF88> " or "|cFF8892A0  ")
+        .. WF.L("Zones:|r You pick the zone; Runepath guides everything inside it.",
+                "Zonas:|r Tú eliges el mapa; Runepath hace la ruta completa dentro."),
+        0.92, 0.93, 0.96, true
+    )
+    GameTooltip:AddLine(
+        (cur == "orch" and "|cFFFFD86B> " or "|cFF8892A0  ")
+        .. WF.L("Orchestrator:|r Full autopilot (always AUTO). Picks zones, jumps when done, uses your continent filter.",
+                "Orchestrator:|r Autopiloto total (siempre AUTO). Elige zonas, salta al acabar y respeta tus continentes."),
         0.92, 0.93, 0.96, true
     )
     GameTooltip:Show()
 end
 modeBtnAuto:SetScript("OnEnter", ShowModeTooltip)
 modeBtnManual:SetScript("OnEnter", ShowModeTooltip)
+modeBtnOrch:SetScript("OnEnter", ShowModeTooltip)
 modeBtnAuto:SetScript("OnLeave", function() StyleModePill(); GameTooltip:Hide() end)
 modeBtnManual:SetScript("OnLeave", function() StyleModePill(); GameTooltip:Hide() end)
+modeBtnOrch:SetScript("OnLeave", function() StyleModePill(); GameTooltip:Hide() end)
 
 -- Sleek compact Quick-Services Popover Menu anchored directly under the Guide HUD
 local svcMenu = CreateFrame("Frame", "RunepathQuickServicesMenu", frame, "BackdropTemplate")
@@ -1723,21 +1938,25 @@ end
 local function StyleServicesDock()
     local p = WF.Theme.Get()
     local op = math.max(0.55, WF.Theme.GetOpacity() * 0.90)
+    local orchOn = IsOrchVisualActive()
+    local dHeader = orchOn and BlendGold(p.header, 0.16) or p.header
+    local dBorder = orchOn and BlendGold(p.border, 0.55) or p.border
+    local dAccent = orchOn and BlendGold(p.accent, 0.52) or p.accent
     local open = svcMenu:IsShown()
     if open then
-        WF.Theme.StyleBox(svcDockBtn, { p.accent[1] * 0.24, p.accent[2] * 0.24, p.accent[3] * 0.24, 0.95 }, p.accent, math.max(0.70, op))
+        WF.Theme.StyleBox(svcDockBtn, { dAccent[1] * 0.24, dAccent[2] * 0.24, dAccent[3] * 0.24, 0.95 }, dAccent, math.max(0.70, op))
         svcDockTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
         svcDockTxt:SetText(WF.L("Services", "Servicios"))
     else
-        WF.Theme.StyleBox(svcDockBtn, p.header, p.border, op)
-        svcDockTxt:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+        WF.Theme.StyleBox(svcDockBtn, dHeader, dBorder, op)
+        svcDockTxt:SetTextColor(dAccent[1], dAccent[2], dAccent[3])
         svcDockTxt:SetText(WF.L("Services", "Servicios"))
     end
-    WF.Theme.StyleBox(svcMenu, p.bg, p.accent, math.max(0.84, WF.Theme.GetOpacity()))
-    WF.Theme.ApplyGlassSheen(svcMenu, p.accent, 0.22)
+    WF.Theme.StyleBox(svcMenu, orchOn and BlendGold(p.bg, 0.14) or p.bg, dAccent, math.max(0.84, WF.Theme.GetOpacity()))
+    WF.Theme.ApplyGlassSheen(svcMenu, dAccent, orchOn and 0.28 or 0.22)
     for _, b in ipairs(quickSvcBtns) do
         local isAll = b._svc and b._svc.id == "_all"
-        b:SetActive(isAll, p.accent)
+        b:SetActive(isAll, dAccent)
     end
 end
 
@@ -1775,7 +1994,18 @@ svcDockBtn:SetScript("OnLeave", function()
     GameTooltip:Hide()
 end)
 
+function GF.HideBottomStrips()
+    xpPill:Hide()
+    modePill:Hide()
+    svcDockBtn:Hide()
+    svcMenu:Hide()
+end
+
 function GF.UpdateXpStrip()
+    if WF.db and WF.db.routePaused then
+        GF.HideBottomStrips()
+        return
+    end
     local anchor = offGuideBtn:IsShown() and offGuideBtn or (drawer:IsShown() and drawer or frame)
     svcDockBtn:ClearAllPoints()
     svcDockBtn:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -3)
@@ -1798,8 +2028,9 @@ function GF.UpdateXpStrip()
 
     local p = WF.Theme.Get()
     local op = math.max(0.45, WF.Theme.GetOpacity() * 0.85)
-    WF.Theme.StyleBox(xpPill, p.header, p.border, op)
-    xpTxt:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    local orchOn = IsOrchVisualActive()
+    WF.Theme.StyleBox(xpPill, orchOn and BlendGold(p.header, 0.16) or p.header, orchOn and BlendGold(p.border, 0.55) or p.border, op)
+    xpTxt:SetTextColor(orchOn and 0.94 or p.textDim[1], orchOn and 0.85 or p.textDim[2], orchOn and 0.64 or p.textDim[3])
 
     local pct = math.floor((cur / maxXP) * 100 + 0.5)
     local now = GetTime and GetTime() or 0
@@ -2349,6 +2580,14 @@ end)
 
 WF.On("NAV_TARGET_CHANGED", function()
     GF.Refresh()
+end)
+
+WF.On("ORCH_UPDATED", function()
+    if lastOrchVisualOn ~= IsOrchVisualActive() then
+        GF.ApplyTheme()
+        GF.Refresh()
+        GF.UpdateXpStrip()
+    end
 end)
 
 -- Radiant golden-emerald celebration shimmer whenever the player turns in a quest!

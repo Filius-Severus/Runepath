@@ -47,8 +47,22 @@ local OUTDOOR_RADII = { [0] = 233.33, [1] = 200.0, [2] = 166.67, [3] = 133.33, [
 local INDOOR_RADII  = { [0] = 150.0,  [1] = 120.0, [2] = 90.0,   [3] = 60.0,   [4] = 40.0,  [5] = 25.0  }
 
 local function GetMinimapRadiusYards()
+    -- Prefer Blizzard's exact live view radius (matches the 3D UserWaypoint diamond pixel-for-pixel!)
+    if C_Minimap and C_Minimap.GetViewRadius then
+        local ok, r = pcall(C_Minimap.GetViewRadius)
+        if ok and type(r) == "number" and not WF.IsSecret(r) and r > 5 then
+            return r
+        end
+    end
+    if Minimap and Minimap.GetViewRadius then
+        local ok, r = pcall(Minimap.GetViewRadius, Minimap)
+        if ok and type(r) == "number" and not WF.IsSecret(r) and r > 5 then
+            return r
+        end
+    end
     local zoom = Minimap:GetZoom() or 0
-    local isIndoor = (GetCVar and GetCVar("minimapZoom") ~= GetCVar("minimapInsideZoom")) and IsIndoors and IsIndoors()
+    local isIndoor = IsIndoors and IsIndoors()
+    if WF.IsSecret(isIndoor) then isIndoor = false end
     local tbl = isIndoor and INDOOR_RADII or OUTDOOR_RADII
     return tbl[zoom] or 133.33
 end
@@ -837,7 +851,20 @@ overlay:SetScript("OnUpdate", function(_, dt)
     -- =========================================================================
     -- 3. Primary Target Badge + Radar Arrival Pulse (or Edge Directional Pointer)
     -- =========================================================================
-    local gx, gy = WorldToPx(pts[#pts].wx, pts[#pts].wy)
+    -- Cache exact target world coords so our primary pin matches Blizzard's 3D UserWaypoint diamond pixel-for-pixel!
+    local goalWX, goalWY = pts[#pts].wx, pts[#pts].wy
+    if t and t.mapID and t.x and t.y and N.MapToWorld then
+        local gKey = tostring(t.mapID) .. ":" .. tostring(t.x) .. ":" .. tostring(t.y)
+        if overlay._goalKey ~= gKey then
+            overlay._goalKey = gKey
+            local gi, gxW, gyW = N.MapToWorld(t.mapID, t.x, t.y)
+            overlay._goalInst, overlay._goalWX, overlay._goalWY = gi, gxW, gyW
+        end
+        if overlay._goalInst == pInst and overlay._goalWX and overlay._goalWY then
+            goalWX, goalWY = overlay._goalWX, overlay._goalWY
+        end
+    end
+    local gx, gy = WorldToPx(goalWX, goalWY)
     if IsInsideMinimap(gx, gy, halfW, halfH, isSq) then
         edgeShadow:Hide()
         edgeArrow:Hide()

@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "1.4.1-beta"
+WF.Version = "1.5.0-beta"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -35,6 +35,8 @@ local DEFAULTS = {
     -- Quest Filters
     guideMode        = "auto",     -- "auto" (full guide) | "manual" (route only your accepted quests)
     mode             = "normal",   -- "normal" | "orange" | "all"
+    orchestrator           = true,       -- Runepath Orchestrator autopilot (always AUTO, balanced pace)
+    orchestratorContinents = "both",     -- "both" | "ek" | "kal"
     elites           = false,
     escorts          = true,       -- Include escort quests (toggle off to hide them)
     safeMobs         = true,
@@ -72,8 +74,11 @@ local DEFAULTS = {
 }
 
 local CHAR_DEFAULTS = {
-    activeMapID   = nil,
-    skippedQuests = {},
+    activeMapID      = nil,
+    skippedQuests    = {},
+    orchPinnedMap    = nil,
+    orchDismissedKey = nil,
+    orchCommittedMap = nil,
 }
 
 function WF.InitDB()
@@ -210,15 +215,58 @@ SlashCmdList["RUNEPATH"] = function(msg)
             else
                 WF.db.routePaused = not WF.db.routePaused
             end
-            if not WF.db.routePaused and WF.Nav and WF.Nav.ResolveTarget then
-                WF.Nav.ResolveTarget()
+            if WF.db.routePaused then
+                if WF.Services and WF.Services.HideTaxiBeacon then WF.Services.HideTaxiBeacon() end
+                if WF.OrchestratorPopup and WF.OrchestratorPopup.Hide then WF.OrchestratorPopup.Hide() end
+            else
+                if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
+                if WF.Services and WF.Services.AutoRouteIfFar and WF.Router and WF.Router.steps and WF.Router.steps[1] then
+                    WF.Services.AutoRouteIfFar(WF.Router.steps[1])
+                end
+                if WF.Services and WF.Services.RefreshTaxiBeacon then WF.Services.RefreshTaxiBeacon() end
+                if WF.OrchestratorPopup and WF.OrchestratorPopup.ShowIfPending then WF.OrchestratorPopup.ShowIfPending() end
             end
             if WF.Arrow and WF.Arrow.RefreshVisibility then WF.Arrow.RefreshVisibility() end
             if WF.Waypoint3D and WF.Waypoint3D.Sync then WF.Waypoint3D.Sync(true) end
             if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+            if WF.GuideFrame and WF.GuideFrame.UpdateXpStrip then WF.GuideFrame.UpdateXpStrip() end
             WF.Print(WF.db.routePaused
-                and WF.L("Route paused (arrows & minimap trail hidden).", "Ruta pausada (flechas, rastro y marca 3D ocultos).")
+                and WF.L("Route paused (arrows, minimap trail & flight marker hidden).", "Ruta pausada (flechas, rastro, marca 3D y aviso de vuelo ocultos).")
                 or  WF.L("Route resumed.", "Ruta reanudada."))
+        end
+    elseif cmd:sub(1, 4) == "orch" then
+        local O = WF.Orchestrator
+        if not O then
+            WF.Print("Orchestrator module not loaded.")
+            return
+        end
+        local sub = (cmd:match("^orch%s+(.+)$") or ""):lower()
+        if sub == "on" then
+            O.SetEnabled(true)
+            WF.Print(WF.L("Orchestrator ON (autopilot).", "Orchestrator ACTIVADO (autopiloto)."))
+        elseif sub == "off" then
+            O.SetEnabled(false)
+            WF.Print(WF.L("Orchestrator OFF.", "Orchestrator DESACTIVADO."))
+        elseif sub == "cont both" or sub == "cont ek" or sub == "cont kal" then
+            local c = sub:match("^cont%s+(%S+)$")
+            O.SetContinents(c)
+            local lbl = (c == "ek" and WF.L("Eastern Kingdoms only", "Solo Reinos del Este"))
+                or (c == "kal" and WF.L("Kalimdor only", "Solo Kalimdor"))
+                or WF.L("Both continents", "Ambos continentes")
+            WF.Print(string.format(WF.L("Orchestrator continents: %s", "Continentes de Orchestrator: %s"), lbl))
+        elseif sub == "stay" then
+            if O.UndoLastTransition and not O.UndoLastTransition() then
+                if WF.Router and WF.Router.activeMapID and WF.char then
+                    WF.char.orchPinnedMap = WF.Router.activeMapID
+                    WF.Print(WF.L("Current zone pinned until finished.", "Zona actual fijada hasta terminarla."))
+                    O.Recalculate(true)
+                end
+            end
+        else
+            O.Recalculate(true)
+            if WF.RadarFrame and WF.RadarFrame.OpenTab then
+                WF.RadarFrame.OpenTab("orch")
+            end
         end
     elseif cmd == "atlas" then
         local A = WF.Atlas
@@ -254,8 +302,8 @@ SlashCmdList["RUNEPATH"] = function(msg)
         end
     elseif cmd == "help" then
         WF.Print(WF.L(
-            "Commands: /rp (Map Radar), /rp guide (toggle HUD), /rp reset (reset positions)",
-            "Comandos: /rp (Radar de Mapas), /rp guide (mostrar/ocultar HUD), /rp reset (restablecer posiciones)"
+            "Commands: /rp (Map Radar), /rp orch (Orchestrator tab), /rp pause (Pause/Play), /rp guide (toggle HUD), /rp reset (reset positions)",
+            "Comandos: /rp (Radar de Mapas), /rp orch (pestaña Orchestrator), /rp pause (Pausa/Play), /rp guide (mostrar/ocultar HUD), /rp reset (restablecer posiciones)"
         ))
     else
         if WF.RadarFrame then WF.RadarFrame.Toggle() end

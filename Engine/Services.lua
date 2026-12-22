@@ -253,11 +253,19 @@ function Svc.EvaluateFlightSavings(walkDistYd, targetMapID, targetX, targetY)
     local flightDist = math.sqrt((bestEnd.wx - bestStart.wx) ^ 2 + (bestEnd.wy - bestStart.wy) ^ 2)
     local hopSec = EstimateHopSeconds(bestStart, bestEnd, flightDist)
 
-    local walkSec = walkDistYd / groundSpeed
+    -- Real Classic/Forever roads wind ~1.18x longer than straight-line distance (plus terrain, rivers & aggro).
+    local straightDist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
+    local effWalkDist = math.max(walkDistYd, straightDist * 1.18)
+    local walkSec = effWalkDist / groundSpeed
     local flySec  = (bestStartD / groundSpeed) + 4 + hopSec + (bestEndD / groundSpeed)
     local saved   = math.floor(walkSec - flySec + 0.5)
     if saved >= 30 then
         return saved, bestEnd
+    end
+    -- For very long cross-zone trips (>= 2200 yd) when a Flight Master is right nearby (<= 450 yd)
+    -- and the destination Flight Master is meaningfully closer to the quest, always prefer flying over walking.
+    if straightDist >= 2200 and bestStartD <= 450 and bestEndD < straightDist * 0.72 then
+        return math.max(15, saved), bestEnd
     end
     return nil
 end
@@ -427,12 +435,16 @@ local function ApplyNextJourneyStage()
         end
     end
 
-    -- 2. Same continent but far away: route to nearest Flight Master first if flying saves time!
-    if pInst and tInst and pInst == tInst and pwx and pwy and twx and twy and not j.usedFlightSameCont and fin.service ~= "flight" then
+    -- 2. Same continent but far away (and NOT already inside the destination zone!):
+    --    route to nearest Flight Master first if flying saves time!
+    local curMapNow = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil
+    local sameZoneAlready = (curMapNow and fin.mapID and curMapNow == fin.mapID) and true or false
+    if not sameZoneAlready and pInst and tInst and pInst == tInst and pwx and pwy and twx and twy and not j.usedFlightSameCont and fin.service ~= "flight" then
         local dist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
         local saved = Svc.EvaluateFlightSavings(dist, fin.mapID, fin.x, fin.y)
         if saved then
             local fm, fmDist = Svc.FindNearest("flight")
+            if WF.Log then WF.Log("TRAVEL", string.format("stage:flight fm=%s fmDist=%s dist=%.0f saved=%s", tostring(fm and fm.name), tostring(fmDist and math.floor(fmDist)), dist, tostring(saved))) end
             if fm and (fmDist or 9999) < dist * 0.45 then
                 local destZone = WF.Data.GetMapName(fin.mapID)
                 WF.Nav.SetManualTarget({
@@ -468,19 +480,25 @@ end
 -- the active quest target is far away or on another continent (Polestar-style!)
 -- =============================================================================
 local dismissedAutoZoneKey = nil
+local dismissedFromMapID   = nil
 local lastAutoJourneyKey   = nil
 
 function Svc.DismissAutoTravel()
     if lastAutoJourneyKey then
         dismissedAutoZoneKey = lastAutoJourneyKey
+        dismissedFromMapID = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil
     end
 end
 
 function Svc.ResetDismissed()
     dismissedAutoZoneKey = nil
+    dismissedFromMapID   = nil
 end
 
 function Svc.AutoRouteIfFar(step)
+    if WF.db and WF.db.routePaused then return false end
+    local isOrch = WF.Orchestrator and WF.Orchestrator.IsEnabled and WF.Orchestrator.IsEnabled()
+    if (not isOrch) and WF.db and WF.db.guideMode == "manual" then return false end
     if not (step and step.mapID and step.x and step.y) then return false end
     -- Shortest Path Forever already plans flights, boats and portals when it is actively guiding
     if WF.SPFBridge and WF.SPFBridge.IsGuiding and WF.SPFBridge.IsGuiding() then return false end
@@ -493,23 +511,53 @@ function Svc.AutoRouteIfFar(step)
 
     local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
     local tInst, twx, twy = WF.Nav.MapToWorld(step.mapID, step.x, step.y)
-    if not (pInst and tInst) then return false end
+    if not (pInst and tInst) then
+        if WF.Log then WF.Log("TRAVEL", "skip:noWorldPos stepMap=" .. tostring(step.mapID)) end
+        return false
+    end
+
+    -- If player hearthed, portaled, or moved to a different map, clear any old dismiss so we immediately route to flight!
+    local curPlayerMap = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil
+    if dismissedAutoZoneKey and dismissedFromMapID and curPlayerMap and curPlayerMap ~= dismissedFromMapID then
+        dismissedAutoZoneKey = nil
+        dismissedFromMapID   = nil
+    end
+
+    -- Already inside the destination zone: do the quests here instead of sending player back to the local Flight Master!
+    if curPlayerMap and step.mapID and curPlayerMap == step.mapID then
+        if dismissedAutoZoneKey and dismissedAutoZoneKey:find(">" .. tostring(step.mapID), 1, true) then
+            dismissedAutoZoneKey = nil
+            dismissedFromMapID   = nil
+        end
+        if WF.Log then WF.Log("TRAVEL", "skip:sameZone map=" .. tostring(curPlayerMap)) end
+        return false
+    end
 
     local zoneKey = tostring(pInst) .. ">" .. tostring(step.mapID)
-    if dismissedAutoZoneKey == zoneKey then return false end
+    if dismissedAutoZoneKey == zoneKey then
+        if WF.Log then WF.Log("TRAVEL", "skip:dismissed key=" .. zoneKey) end
+        return false
+    end
 
     local needAuto = false
+    local dbgDist, dbgSaved = -1, nil
     if pInst ~= tInst then
         needAuto = true
     elseif pwx and pwy and twx and twy then
         local dist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
+        dbgDist = math.floor(dist + 0.5)
         if dist >= 1000 then
-            local saved = Svc.EvaluateFlightSavings(dist, step.mapID, step.x, step.y)
+            local routeDist = (WF.Nav and WF.Nav.target and WF.Nav.target.questID == step.questID
+                and WF.Nav.target.mapID == step.mapID and WF.Nav.distance) or 0
+            local effDist = math.max(dist * 1.18, routeDist)
+            local saved = Svc.EvaluateFlightSavings(effDist, step.mapID, step.x, step.y)
+            dbgSaved = saved
             if saved then needAuto = true end
         end
     end
 
     if not needAuto then
+        if WF.Log then WF.Log("TRAVEL", string.format("skip:noNeed map=%s->%s dist=%d saved=%s", tostring(curPlayerMap), tostring(step.mapID), dbgDist, tostring(dbgSaved))) end
         -- Player arrived in/near the destination zone: reset any old dismiss key
         if dismissedAutoZoneKey and dismissedAutoZoneKey:find(">" .. tostring(step.mapID), 1, true) then
             dismissedAutoZoneKey = nil
@@ -517,15 +565,22 @@ function Svc.AutoRouteIfFar(step)
         return false
     end
 
+    if WF.Log then WF.Log("TRAVEL", string.format("GO map=%s->%s dist=%d saved=%s", tostring(curPlayerMap), tostring(step.mapID), dbgDist, tostring(dbgSaved))) end
     lastAutoJourneyKey = zoneKey
     return Svc.GoToPoint(step, true)
 end
 
+-- Track whether the player was actually riding a gryphon/wyvern so landing ALWAYS re-evaluates
+-- the route (catches wrong-destination flights like landing in Redridge instead of STV!)
+-- without ever firing after combat stuns/fears.
+local playerWasFlying = false
+
 -- Auto-advance multi-stage travel when player takes off on taxi, lands, crosses continents, or reaches the port
 local function AdvanceOnTaxiTakeoff()
     local j = Svc.journey
-    if not j then return end
     if not (UnitOnTaxi and UnitOnTaxi("player")) then return end
+    playerWasFlying = true
+    if not j then return end
     j.wasOnTaxi = true
     if not (WF.Nav and WF.Nav.manualTarget) then return end
     if j.stage == "flight_to_dest" then
@@ -555,6 +610,7 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
     if not (WF.Nav and WF.Nav.manualTarget) then
         if j.isAuto and lastAutoJourneyKey then
             dismissedAutoZoneKey = lastAutoJourneyKey
+            dismissedFromMapID = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil
         end
         Svc.journey = nil
         return
@@ -583,8 +639,10 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
         if j.stage == "flight_to_dest" then
             local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
             local tInst, twx, twy = WF.Nav.MapToWorld(j.finalStep.mapID, j.finalStep.x, j.finalStep.y)
+            local curMapNow = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil
+            local inDestZone = (curMapNow and j.finalStep.mapID and curMapNow == j.finalStep.mapID)
             local nearDest = (pInst == tInst and pwx and twx and math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2) < 950)
-            if j.wasOnTaxi or nearDest then
+            if j.wasOnTaxi or nearDest or inDestZone then
                 j.usedFlightSameCont = true
                 ApplyNextJourneyStage()
                 if WF.GuideFrame then WF.GuideFrame.Refresh() end
@@ -641,10 +699,37 @@ function Svc.GoToPoint(step, isAuto, resumeGuideOnFinish)
     return true
 end
 
+local function GetRoutableTargetStep()
+    local nt = WF.Nav and WF.Nav.target
+    if nt and nt.kind ~= "service" and nt.kind ~= "corpse" and nt.mapID and nt.x and nt.y then
+        return nt
+    end
+    local steps = WF.Router and WF.Router.steps
+    if steps then
+        for i = 1, #steps do
+            local s = steps[i]
+            if s and s.kind ~= "done" and s.kind ~= "service" and s.mapID and s.x and s.y then
+                return s
+            end
+        end
+    end
+    return nil
+end
+
 -- Trigger auto-flight routing seamlessly whenever the quest route updates
 WF.On("ROUTE_UPDATED", function()
-    if WF.Router and WF.Router.steps and WF.Router.steps[1] then
-        Svc.AutoRouteIfFar(WF.Router.steps[1])
+    local st = GetRoutableTargetStep()
+    if st then Svc.AutoRouteIfFar(st) end
+end)
+
+WF.On("INDEX_READY", function()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.5, function()
+            if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
+            local st = GetRoutableTargetStep()
+            if st then Svc.AutoRouteIfFar(st) end
+            if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+        end)
     end
 end)
 
@@ -678,29 +763,9 @@ local function GetDesiredFlightDestination()
     return nil
 end
 
-local function FindClosestFlightMasterTo(mapID, x, y)
-    if not (mapID and x and y and WF.Nav and WF.Nav.MapToWorld) then return nil end
-    Svc.EnsureIndex()
-    local flights = Svc.byKind["flight"]
-    if not flights then return nil end
-    local tInst, twx, twy = WF.Nav.MapToWorld(mapID, x, y)
-    if not (tInst and twx and twy) then return nil end
-    local best, bestD = nil, math.huge
-    for i = 1, #flights do
-        local f = flights[i]
-        if not f.instID then
-            f.instID, f.wx, f.wy = WF.Nav.MapToWorld(f.mapID, f.x, f.y)
-        end
-        if f.instID == tInst and f.wx and f.wy then
-            local d = math.sqrt((f.wx - twx) ^ 2 + (f.wy - twy) ^ 2)
-            if d < bestD then bestD, best = d, f end
-        end
-    end
-    return best
-end
-
 local function HighlightTaxiDestination()
     HideTaxiBeacon()
+    if WF.db and WF.db.routePaused then return end
     if not (NumTaxiNodes and TaxiNodeGetType and TaxiNodeName) then return end
     local num = NumTaxiNodes() or 0
     if num <= 0 then return end
@@ -721,11 +786,45 @@ local function HighlightTaxiDestination()
         end
     end
 
-    local destZoneLow = (WF.Data.GetMapName(destMapID) or ""):lower()
-    local bestEnd = FindClosestFlightMasterTo(destMapID, destX, destY)
-    local endZoneLow = (bestEnd and bestEnd.mapID) and (WF.Data.GetMapName(bestEnd.mapID) or ""):lower() or ""
+    local function NormalizeText(s)
+        if not s or s == "" then return "" end
+        s = s:lower()
+        local map = {
+            ["á"] = "a", ["à"] = "a", ["ä"] = "a", ["â"] = "a", ["Á"] = "a", ["À"] = "a", ["Ä"] = "a", ["Â"] = "a",
+            ["é"] = "e", ["è"] = "e", ["ë"] = "e", ["ê"] = "e", ["É"] = "e", ["È"] = "e", ["Ë"] = "e", ["Ê"] = "e",
+            ["í"] = "i", ["ì"] = "i", ["ï"] = "i", ["î"] = "i", ["Í"] = "i", ["Ì"] = "i", ["Ï"] = "i", ["Î"] = "i",
+            ["ó"] = "o", ["ò"] = "o", ["ö"] = "o", ["ô"] = "o", ["Ó"] = "o", ["Ò"] = "o", ["Ö"] = "o", ["Ô"] = "o",
+            ["ú"] = "u", ["ù"] = "u", ["ü"] = "u", ["û"] = "u", ["Ú"] = "u", ["Ù"] = "u", ["Ü"] = "u", ["Û"] = "u",
+            ["ñ"] = "n", ["Ñ"] = "n", ["ç"] = "c", ["Ç"] = "c",
+        }
+        for k, v in pairs(map) do
+            s = s:gsub(k, v)
+        end
+        return s
+    end
 
-    -- Also project target world pos to continent map [0..1] for accurate geometric tie-breaking!
+    local GENERIC_ZONE_WORDS = {
+        ["tierras"] = true, ["bosque"] = true, ["paramos"] = true, ["costa"] = true,
+        ["montanas"] = true, ["cumbres"] = true, ["laderas"] = true, ["valle"] = true,
+        ["vega"] = true, ["islas"] = true, ["bahia"] = true, ["puerto"] = true,
+        ["altas"] = true, ["bajas"] = true, ["interior"] = true, ["norte"] = true,
+        ["sur"] = true, ["este"] = true, ["oeste"] = true, ["pantano"] = true,
+        ["forest"] = true, ["woods"] = true, ["valley"] = true, ["hills"] = true,
+        ["mountains"] = true, ["coast"] = true, ["shore"] = true, ["plains"] = true,
+        ["highlands"] = true, ["lowlands"] = true, ["island"] = true, ["lands"] = true,
+        ["eastern"] = true, ["western"] = true, ["northern"] = true, ["southern"] = true,
+        ["vale"] = true, ["marsh"] = true, ["swamp"] = true, ["bay"] = true,
+    }
+
+    local destZoneLow = NormalizeText(WF.Data.GetMapName(destMapID) or "")
+    local destTokens = {}
+    for w in destZoneLow:gmatch("[a-z]+") do
+        if #w >= 5 and not GENERIC_ZONE_WORDS[w] then
+            destTokens[#destTokens + 1] = w
+        end
+    end
+
+    -- Project target world pos to continent map [0..1] for accurate geometric selection & tie-breaking
     local contMapID = (tInst == 0 and 1415) or (tInst == 1 and 1414) or nil
     local targetCX, targetCY = nil, nil
     if contMapID and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D and twx and twy then
@@ -739,21 +838,29 @@ local function HighlightTaxiDestination()
     for i = 1, num do
         if TaxiNodeGetType(i) == "REACHABLE" then
             local rawName = TaxiNodeName(i) or ""
-            local low = rawName:lower()
+            local low = NormalizeText(rawName)
             local score = 0
 
             if destZoneLow ~= "" and low:find(destZoneLow, 1, true) then
-                score = score + 100
+                score = score + 110
+            elseif #destTokens > 0 then
+                local matched = 0
+                for ti = 1, #destTokens do
+                    if low:find(destTokens[ti], 1, true) then
+                        matched = matched + 1
+                    end
+                end
+                if matched > 0 then
+                    score = score + math.min(95, 55 + matched * 35)
+                end
             end
-            if endZoneLow ~= "" and low:find(endZoneLow, 1, true) then
-                score = score + 80
-            end
+
             if targetCX and targetCY and TaxiNodePosition then
                 local nx, ny = TaxiNodePosition(i)
                 if nx and ny then
                     -- Note: TaxiNodePosition Y is 0=bottom..1=top on Classic TaxiFrame
                     local d1 = math.sqrt((nx - targetCX) ^ 2 + ((1 - ny) - targetCY) ^ 2)
-                    score = score - d1 * 220
+                    score = score - d1 * 320
                 end
             end
 
@@ -830,6 +937,19 @@ local function HighlightTaxiDestination()
              "Destino de vuelo marcado en el mapa: |cFFFFE04A%s|r"),
         tostring(bestName or destZoneLow)
     ))
+end
+
+Svc.HideTaxiBeacon = HideTaxiBeacon
+function Svc.RefreshTaxiBeacon()
+    if WF.db and WF.db.routePaused then
+        HideTaxiBeacon()
+        return
+    end
+    if _G.TaxiFrame and _G.TaxiFrame:IsShown() then
+        HighlightTaxiDestination()
+    else
+        HideTaxiBeacon()
+    end
 end
 
 local taxiMapWatcher = CreateFrame("Frame")
@@ -1074,6 +1194,9 @@ ev:RegisterEvent("PLAYER_DEAD")
 ev:RegisterEvent("PLAYER_ALIVE")
 ev:RegisterEvent("PLAYER_UNGHOST")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+ev:RegisterEvent("PLAYER_CONTROL_LOST")
+ev:RegisterEvent("PLAYER_CONTROL_GAINED")
 ev:RegisterEvent("UPDATE_INVENTORY_DURABILITY")
 ev:RegisterEvent("BAG_UPDATE_DELAYED")
 ev:RegisterEvent("MERCHANT_SHOW")
@@ -1109,22 +1232,54 @@ ev:SetScript("OnEvent", function(_, event, arg1)
                 or s == "firstaid" or s == "cooking" or s == "fishing"
         end)
     elseif event == "TAXIMAP_CLOSED" then
-        ReturnToGuideIfService(function(s) return s == "flight" end)
+        -- Only auto-clear manual Services->Flight stops; auto-travel flights are managed by takeoff & landing events!
+        if not (Svc.journey and Svc.journey.isAuto) then
+            ReturnToGuideIfService(function(s) return s == "flight" end)
+        end
+    elseif event == "PLAYER_CONTROL_LOST" then
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.25, function()
+                if UnitOnTaxi and UnitOnTaxi("player") then playerWasFlying = true end
+            end)
+        end
+    elseif event == "PLAYER_CONTROL_GAINED" then
+        if (UnitOnTaxi and UnitOnTaxi("player")) then
+            playerWasFlying = true
+            return
+        end
+        if not playerWasFlying then return end
+        playerWasFlying = false
+        -- Player just landed from a real flight! Re-evaluate fresh from the actual landing zone:
+        -- * Landed in destination zone -> straight to quests
+        -- * Landed in the wrong zone (e.g. Redridge instead of STV) -> route straight to local Flight Master!
+        local function VerifyAfterLanding()
+            if (UnitOnTaxi and UnitOnTaxi("player")) or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then return end
+            if WF.Services and WF.Services.ResetDismissed then WF.Services.ResetDismissed() end
+            if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
+            local st = GetRoutableTargetStep()
+            if st then Svc.AutoRouteIfFar(st) end
+            if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+        end
+        C_Timer.After(0.35, VerifyAfterLanding)
+        C_Timer.After(1.20, VerifyAfterLanding)
     elseif event == "GOSSIP_CLOSED" then
         ReturnToGuideIfService(function(s) return s == "inn" end)
-    elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" or event == "PLAYER_ENTERING_WORLD" then
+    elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" or event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
         local function TrySyncTravel()
             if WF.Nav then WF.Nav.ResolveTarget() end
-            if event ~= "PLAYER_DEAD" and WF.Router and WF.Router.steps and WF.Router.steps[1] then
-                Svc.AutoRouteIfFar(WF.Router.steps[1])
+            if event ~= "PLAYER_DEAD" then
+                local st = GetRoutableTargetStep()
+                if st then Svc.AutoRouteIfFar(st) end
             end
             if WF.GuideFrame then WF.GuideFrame.Refresh() end
         end
         C_Timer.After(0.4, TrySyncTravel)
-        if event == "PLAYER_ENTERING_WORLD" then
-            -- Retry after login/loading screen settles so C_Map world coords & LibForeverData are guaranteed ready
+        if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+            -- Retry after login/hearth loading screen settles so C_Map world coords are guaranteed ready
             C_Timer.After(1.6, TrySyncTravel)
-            C_Timer.After(3.2, TrySyncTravel)
+            if event == "PLAYER_ENTERING_WORLD" then
+                C_Timer.After(3.2, TrySyncTravel)
+            end
         end
     else
         if WF.GuideFrame then WF.GuideFrame.Refresh() end

@@ -154,36 +154,44 @@ btnClose:SetPoint("RIGHT", header, "RIGHT", -10, 0)
 btnClose:SetScript("OnClick", function() frame:Hide() end)
 
 -- =============================================================================
--- Segmented Pill Navigation Rail (4 Tabs: Zones | Active | Services | Settings)
+-- Segmented Pill Navigation Rail (5 Tabs: Zones | Orchestrator | Active | Services | Settings)
 -- =============================================================================
 local navRail = CreateFrame("Frame", nil, frame, "BackdropTemplate")
 navRail:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 10, -8)
 navRail:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", -10, -8)
 navRail:SetHeight(32)
 
-local tabRadar = CreateNavTab(navRail, 118, 26, WF.L("Zones", "Zonas"))
+local tabRadar = CreateNavTab(navRail, 91, 26, WF.L("Zones", "Zonas"))
 tabRadar:SetPoint("LEFT", navRail, "LEFT", 4, 0)
 AttachTip(tabRadar,
     "Zone Radar", "Radar de Zonas",
     "Browse all leveling zones sorted by available quests so you always know where to level next.",
     "Explora todas las zonas ordenadas por misiones disponibles para saber siempre dónde subir.")
 
-local tabActive = CreateNavTab(navRail, 118, 26, WF.L("Active", "Activas"))
-tabActive:SetPoint("LEFT", tabRadar, "RIGHT", 4, 0)
+local tabOrch = CreateNavTab(navRail, 106, 26, "Orchestrator")
+WF.Theme.SetFont(tabOrch.label, 10.5)
+tabOrch:SetPoint("LEFT", tabRadar, "RIGHT", 3, 0)
+AttachTip(tabOrch,
+    "Runepath Orchestrator", "Runepath Orchestrator",
+    "Smart cross-zone director: ranks zones by real profitability (XP, density, chains, flight cost) and tells you when to jump.",
+    "Director inteligente entre zonas: ordena mapas por rentabilidad real (XP, densidad, cadenas y viaje) y te avisa cuándo saltar.")
+
+local tabActive = CreateNavTab(navRail, 91, 26, WF.L("Active", "Activas"))
+tabActive:SetPoint("LEFT", tabOrch, "RIGHT", 3, 0)
 AttachTip(tabActive,
     "Active Quests", "Misiones Activas",
     "Shows your active quests in this zone. Click any quest to aim directly or announce it to your party.",
     "Muestra tus misiones activas en esta zona. Haz clic para apuntar directo o anunciarla al grupo.")
 
-local tabServices = CreateNavTab(navRail, 118, 26, WF.L("Services", "Servicios"))
-tabServices:SetPoint("LEFT", tabActive, "RIGHT", 4, 0)
+local tabServices = CreateNavTab(navRail, 91, 26, WF.L("Services", "Servicios"))
+tabServices:SetPoint("LEFT", tabActive, "RIGHT", 3, 0)
 AttachTip(tabServices,
     "Nearby Services", "Servicios Cercanos",
     "Repair, sell, visit the Auction House, Flight Master, or train skills — Runepath guides you there and back.",
     "Reparar, vender, Subasta, Maestro de Vuelo o instructores: Runepath te guía ida y vuelta.")
 
-local tabSettings = CreateNavTab(navRail, 118, 26, WF.L("Settings", "Ajustes"))
-tabSettings:SetPoint("LEFT", tabServices, "RIGHT", 4, 0)
+local tabSettings = CreateNavTab(navRail, 91, 26, WF.L("Settings", "Ajustes"))
+tabSettings:SetPoint("LEFT", tabServices, "RIGHT", 3, 0)
 AttachTip(tabSettings,
     "Settings & Themes", "Ajustes y Temas",
     "Configure quest filters, navigation overlays, minimap trail styles, visual themes, and sliders.",
@@ -231,6 +239,191 @@ WF.Theme.SetFont(svcHintLbl, 11)
 svcHintLbl:SetPoint("LEFT", actionBar, "LEFT", 4, 0)
 svcHintLbl:SetText(WF.L("Pick a service to navigate there & auto-return:", "Elige un servicio para ir y volver automáticamente:"))
 svcHintLbl:Hide()
+
+-- Orchestrator autopilot bar + Timeline Journey View (all grouped in orchUI to stay well under Lua 5.1's 60-upvalue limit)
+local orchUI = {}
+local ORCH_GOLD = { 0.96, 0.78, 0.30 }
+
+local function OrchBlendGold(col, t)
+    if not col then return ORCH_GOLD end
+    local inv = 1 - t
+    return { col[1] * inv + ORCH_GOLD[1] * t, col[2] * inv + ORCH_GOLD[2] * t, col[3] * inv + ORCH_GOLD[3] * t, col[4] or 1.0 }
+end
+
+local orchBar = CreateFrame("Frame", nil, actionBar)
+orchBar:SetAllPoints(actionBar)
+orchBar:Hide()
+orchUI.bar = orchBar
+
+local btnOrchToggle = WF.Theme.CreateButton(orchBar, 158, 24, "Orchestrator: ON")
+btnOrchToggle:SetPoint("LEFT", orchBar, "LEFT", 0, 0)
+orchUI.btnToggle = btnOrchToggle
+AttachTip(btnOrchToggle,
+    "Orchestrator Autopilot", "Autopiloto Orchestrator",
+    "Always AUTO at a balanced pace. Picks the best zone, flies you there, and advances automatically when a block is done.",
+    "Siempre en AUTO con ritmo equilibrado. Elige el mejor mapa, te lleva y salta solo al completar cada bloque.")
+
+local btnContKal = WF.Theme.CreateButton(orchBar, 78, 24, WF.L("Kalimdor", "Solo KAL"))
+btnContKal:SetPoint("RIGHT", orchBar, "RIGHT", 0, 0)
+orchUI.btnContKal = btnContKal
+AttachTip(btnContKal,
+    "Kalimdor Only", "Solo Kalimdor",
+    "Orchestrator plans your automatic route strictly inside Kalimdor.",
+    "Orchestrator planifica tu ruta automática solo en Kalimdor.")
+
+local btnContEK = WF.Theme.CreateButton(orchBar, 78, 24, WF.L("EK Only", "Solo RE"))
+btnContEK:SetPoint("RIGHT", btnContKal, "LEFT", -4, 0)
+orchUI.btnContEK = btnContEK
+AttachTip(btnContEK,
+    "Eastern Kingdoms Only", "Solo Reinos del Este",
+    "Orchestrator plans your automatic route strictly inside Eastern Kingdoms.",
+    "Orchestrator planifica tu ruta automática solo en Reinos del Este.")
+
+local btnContBoth = WF.Theme.CreateButton(orchBar, 74, 24, WF.L("Both", "Ambos"))
+btnContBoth:SetPoint("RIGHT", btnContEK, "LEFT", -4, 0)
+orchUI.btnContBoth = btnContBoth
+AttachTip(btnContBoth,
+    "Both Continents", "Ambos continentes",
+    "Crosses continents ONLY when a real multi-zone block awaits there (never for a single lone zone).",
+    "Cruza de continente SOLO si allí te espera un bloque real de varias zonas (nunca por una sola).")
+
+local orchContLbl = orchBar:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(orchContLbl, 10)
+orchContLbl:SetPoint("RIGHT", btnContBoth, "LEFT", -6, 0)
+orchContLbl:SetText(WF.L("Continents:", "Continentes:"))
+orchUI.contLbl = orchContLbl
+
+-- Dedicated Timeline Journey Panel (completely distinct from Zones table!)
+local orchPanel = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+orchPanel:SetPoint("TOPLEFT", actionBar, "BOTTOMLEFT", 0, -7)
+orchPanel:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -12, 34)
+orchPanel:Hide()
+orchUI.panel = orchPanel
+
+local orchSubLbl = orchPanel:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(orchSubLbl, 10)
+orchSubLbl:SetPoint("TOPLEFT", orchPanel, "TOPLEFT", 14, -10)
+orchSubLbl:SetPoint("TOPRIGHT", orchPanel, "TOPRIGHT", -14, -10)
+orchSubLbl:SetJustifyH("LEFT")
+orchSubLbl:SetText(WF.L(
+    "Balanced autopilot  •  Always AUTO  •  Jumps when a zone runs dry",
+    "Autopiloto equilibrado  •  Siempre AUTO  •  Salta solo cuando una zona se exprime"
+))
+orchUI.subLbl = orchSubLbl
+
+local orchSpine = orchPanel:CreateTexture(nil, "ARTWORK")
+orchSpine:SetWidth(2)
+orchSpine:SetPoint("TOPLEFT", orchPanel, "TOPLEFT", 22, -48)
+orchSpine:SetPoint("BOTTOMLEFT", orchPanel, "BOTTOMLEFT", 22, 62)
+orchUI.spine = orchSpine
+
+local orchCards = {}
+local CARD_SPECS = {
+    { h = 92, y = -34,  tagEn = "NOW",   tagEs = "AHORA" },
+    { h = 76, y = -138, tagEn = "NEXT",  tagEs = "SIGUIENTE" },
+    { h = 64, y = -226, tagEn = "LATER", tagEs = "DESPUÉS" },
+    { h = 64, y = -302, tagEn = "LATER", tagEs = "DESPUÉS" },
+}
+for i = 1, 4 do
+    local sp = CARD_SPECS[i]
+    local card = CreateFrame("Frame", nil, orchPanel, "BackdropTemplate")
+    card:SetHeight(sp.h)
+    card:SetPoint("TOPLEFT", orchPanel, "TOPLEFT", 38, sp.y)
+    card:SetPoint("TOPRIGHT", orchPanel, "TOPRIGHT", -12, sp.y)
+
+    local orb = orchPanel:CreateTexture(nil, "OVERLAY", nil, 2)
+    local orbSz = (i == 1) and 12 or 8
+    orb:SetSize(orbSz, orbSz)
+    orb:SetPoint("CENTER", orchSpine, "CENTER", 0, 0)
+    orb:ClearAllPoints()
+    orb:SetPoint("CENTER", card, "LEFT", -16, 0)
+    orb:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+    card.orb = orb
+
+    local tagLbl = card:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(tagLbl, 9)
+    tagLbl:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -8)
+    tagLbl:SetText(WF.L(sp.tagEn, sp.tagEs))
+    card.tagLbl = tagLbl
+
+    local etaLbl = card:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(etaLbl, 9.5)
+    etaLbl:SetPoint("LEFT", tagLbl, "RIGHT", 8, 0)
+    card.etaLbl = etaLbl
+
+    local vPill = CreateFrame("Frame", nil, card, "BackdropTemplate")
+    vPill:SetSize(92, 17)
+    vPill:SetPoint("TOPRIGHT", card, "TOPRIGHT", -10, -7)
+    local vTxt = vPill:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(vTxt, 9)
+    vTxt:SetPoint("CENTER", 0, 0)
+    vPill.txt = vTxt
+    card.vPill = vPill
+
+    local nameLbl = card:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(nameLbl, (i == 1) and 14 or 12.5)
+    nameLbl:SetPoint("TOPLEFT", tagLbl, "BOTTOMLEFT", 0, -4)
+    nameLbl:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+    nameLbl:SetJustifyH("LEFT")
+    nameLbl:SetWordWrap(false)
+    card.nameLbl = nameLbl
+
+    local metaLbl = card:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(metaLbl, 10)
+    metaLbl:SetPoint("TOPLEFT", nameLbl, "BOTTOMLEFT", 0, -4)
+    metaLbl:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+    metaLbl:SetJustifyH("LEFT")
+    metaLbl:SetWordWrap(false)
+    card.metaLbl = metaLbl
+
+    if i == 1 then
+        local pBg = card:CreateTexture(nil, "ARTWORK")
+        pBg:SetHeight(4)
+        pBg:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 18)
+        pBg:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, 18)
+        pBg:SetColorTexture(0.18, 0.20, 0.26, 0.55)
+        card.pBg = pBg
+
+        local pFill = card:CreateTexture(nil, "OVERLAY")
+        pFill:SetHeight(4)
+        pFill:SetPoint("BOTTOMLEFT", pBg, "BOTTOMLEFT", 0, 0)
+        pFill:SetWidth(2)
+        card.pFill = pFill
+
+        local footLbl = card:CreateFontString(nil, "OVERLAY")
+        WF.Theme.SetFont(footLbl, 9.5)
+        footLbl:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 5)
+        footLbl:SetPoint("RIGHT", card, "RIGHT", -84, 0)
+        footLbl:SetJustifyH("LEFT")
+        footLbl:SetWordWrap(false)
+        card.footLbl = footLbl
+
+        local btnUnpin = WF.Theme.CreateButton(card, 72, 18, WF.L("Unpin", "Soltar"))
+        btnUnpin:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 4)
+        btnUnpin:Hide()
+        btnUnpin:SetScript("OnClick", function()
+            if WF.Orchestrator and WF.Orchestrator.UnpinCurrentZone then
+                WF.Orchestrator.UnpinCurrentZone()
+            end
+            RF.Refresh()
+        end)
+        card.btnUnpin = btnUnpin
+    end
+
+    card.spec = sp
+    orchCards[i] = card
+end
+orchUI.cards = orchCards
+
+local orchBlockFooter = CreateFrame("Frame", nil, orchPanel, "BackdropTemplate")
+orchBlockFooter:SetHeight(28)
+orchBlockFooter:SetPoint("BOTTOMLEFT", orchPanel, "BOTTOMLEFT", 12, 10)
+orchBlockFooter:SetPoint("BOTTOMRIGHT", orchPanel, "BOTTOMRIGHT", -12, 10)
+local orchBlockTxt = orchBlockFooter:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(orchBlockTxt, 10)
+orchBlockTxt:SetPoint("CENTER", 0, 0)
+orchUI.blockFooter = orchBlockFooter
+orchUI.blockTxt = orchBlockTxt
 
 -- =============================================================================
 -- Scroll Container (Zones / Active / Services) — Full Height!
@@ -688,15 +881,31 @@ local function GetRow(idx)
     activePill:Hide()
     row.activePill = activePill
 
+    local verdictPill = CreateFrame("Frame", nil, row, "BackdropTemplate")
+    verdictPill:SetSize(84, 17)
+    verdictPill:SetPoint("RIGHT", actBtn, "LEFT", -8, 1)
+    local verdictTxt = verdictPill:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(verdictTxt, 9.0)
+    verdictTxt:SetPoint("CENTER", 0, 0)
+    verdictPill.txt = verdictTxt
+    verdictPill:Hide()
+    row.verdictPill = verdictPill
+
     row:SetScript("OnClick", function(self)
         if self._activeStep then
             WF.Nav.SetManualTarget(self._activeStep)
             if WF.GuideFrame then WF.GuideFrame.Refresh() end
             WF.Print(WF.L("Aiming at: ", "Apuntando a: ") .. tostring(self._activeStep.title))
+        elseif self._orchEntry and WF.Orchestrator then
+            WF.Orchestrator.JumpToZone(self._orchEntry.mapID)
+            RF.Refresh()
         end
     end)
     actBtn:SetScript("OnClick", function()
-        if row._ev then
+        if row._orchEntry and WF.Orchestrator then
+            WF.Orchestrator.JumpToZone(row._orchEntry.mapID)
+            RF.Refresh()
+        elseif row._ev then
             local targetMap = row._ev.zone.mapID
             local isAlreadyOpen = (WF.Router.activeMapID == targetMap) and _G.RunepathGuideFrame and _G.RunepathGuideFrame:IsShown()
             if isAlreadyOpen and WF.Router.CountSkippedInMap and WF.Router.CountSkippedInMap(targetMap) > 0 then
@@ -731,7 +940,31 @@ local function GetRow(idx)
         local p = WF.Theme.Get()
         WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.96)
         local ev = self._ev
-        if ev then
+        if self._orchEntry then
+            local o = self._orchEntry
+            local vc = o.verdictColor or p.accent
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(string.format("%s  [%d-%d]", o.name or "?", o.minLevel or 1, o.maxLevel or 60), p.accent[1], p.accent[2], p.accent[3])
+            GameTooltip:AddLine(tostring(o.verdictLabel or ""), vc[1], vc[2], vc[3])
+            GameTooltip:AddLine(string.format(
+                WF.L("Ready: |cFF44EE88%d|r  |  Active: |cFF46DCC8%d|r  |  Avail: |cFFFFDF6B%d|r",
+                     "Listas: |cFF44EE88%d|r  |  Activas: |cFF46DCC8%d|r  |  Disp.: |cFFFFDF6B%d|r"),
+                o.ready or 0, o.active or 0, o.avail or 0
+            ), 0.92, 0.92, 0.94)
+            GameTooltip:AddLine(string.format(
+                WF.L("Travel: %s  |  Spread: %dy  |  Score: %d",
+                     "Viaje: %s  |  Dispersión: %dy  |  Puntos: %d"),
+                tostring(o.travelLabel or "?"), o.avgSpread or 0, o.score or 0
+            ), 0.78, 0.84, 0.92)
+            if o.hasChain then
+                GameTooltip:AddLine(WF.L("Contains follow-up quest chains.", "Incluye cadenas de misiones."), 0.72, 0.92, 0.76)
+            end
+            if WF.char and WF.char.orchPinnedMap == o.mapID then
+                GameTooltip:AddLine(WF.L("Pinned: Orchestrator will let you finish this zone.", "Fijada: Orchestrator te dejará terminarla."), 1.0, 0.84, 0.36, true)
+            end
+            GameTooltip:AddLine(WF.L("Click to route straight to this zone.", "Clic para ir directo a esta zona."), 0.68, 0.74, 0.82)
+            GameTooltip:Show()
+        elseif ev then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:AddLine(string.format("%s  [%d-%d]", ev.zone.name, ev.zone.minLevel, ev.zone.maxLevel), p.accent[1], p.accent[2], p.accent[3])
             GameTooltip:AddLine(string.format(
@@ -745,6 +978,15 @@ local function GetRow(idx)
                          "  Ahora mismo: %d  |  En cadena: %d"),
                     ev.availNow or 0, ev.availChain
                 ), 0.72, 0.88, 0.74)
+            end
+            local orchMap = WF.Orchestrator and WF.Orchestrator.GetZoneEvalMap and WF.Orchestrator.GetZoneEvalMap()
+            local oe = orchMap and ev.zone and orchMap[ev.zone.mapID]
+            if oe then
+                local vc = oe.verdictColor or p.accent
+                GameTooltip:AddLine(string.format(
+                    "%s  •  %s  (%d pts)",
+                    tostring(oe.verdictLabel or ""), tostring(oe.travelLabel or ""), oe.score or 0
+                ), vc[1], vc[2], vc[3])
             end
             if (ev.hiddenOpt + ev.hiddenHigh + ev.hiddenGrey + ev.hiddenPre) > 0 then
                 GameTooltip:AddLine(" ")
@@ -788,7 +1030,7 @@ local function GetRow(idx)
     end)
     row:SetScript("OnLeave", function(self)
         local p = WF.Theme.Get()
-        local sel = (self._ev and self._ev.isSelected)
+        local sel = (self._ev and self._ev.isSelected) or (self._orchEntry and WF.Router and WF.Router.activeMapID == self._orchEntry.mapID)
         local isReady = (self._activeStep and self._activeStep.kind == "turnin")
         WF.Theme.StyleBox(self, p.card, (sel and p.accent) or (isReady and p.ok) or p.border, 0.88)
         GameTooltip:Hide()
@@ -923,12 +1165,32 @@ btnToggleHUD:SetScript("OnClick", function()
     RF.Refresh()
 end)
 btnAbandon:SetScript("OnClick", function() if WF.Auto then WF.Auto.PromptAbandonActiveZone() end end)
-btnRefresh:SetScript("OnClick", function() WF.Router.Rebuild(); RF.Refresh() end)
+btnRefresh:SetScript("OnClick", function()
+    WF.Router.Rebuild()
+    if WF.Orchestrator and WF.Orchestrator.Recalculate then
+        WF.Orchestrator.Recalculate(true)
+    end
+    RF.Refresh()
+end)
 
 tabRadar:SetScript("OnClick",    function() currentTab = "radar";    RF.Refresh() end)
+tabOrch:SetScript("OnClick",     function() currentTab = "orch"; if WF.Orchestrator then WF.Orchestrator.Recalculate(true) end; RF.Refresh() end)
 tabActive:SetScript("OnClick",   function() currentTab = "active";   RF.Refresh() end)
 tabServices:SetScript("OnClick", function() currentTab = "services"; RF.Refresh() end)
 tabSettings:SetScript("OnClick", function() currentTab = "settings"; RF.Refresh() end)
+
+btnOrchToggle:SetScript("OnClick", function()
+    if WF.Orchestrator then
+        WF.Orchestrator.SetEnabled(not WF.Orchestrator.IsEnabled())
+    end
+    if WF.GuideFrame and WF.GuideFrame.ApplyTheme then WF.GuideFrame.ApplyTheme() end
+    if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+    if WF.GuideFrame and WF.GuideFrame.UpdateXpStrip then WF.GuideFrame.UpdateXpStrip() end
+    RF.Refresh()
+end)
+btnContBoth:SetScript("OnClick", function() if WF.Orchestrator then WF.Orchestrator.SetContinents("both") end; RF.Refresh() end)
+btnContEK:SetScript("OnClick",   function() if WF.Orchestrator then WF.Orchestrator.SetContinents("ek") end; RF.Refresh() end)
+btnContKal:SetScript("OnClick",  function() if WF.Orchestrator then WF.Orchestrator.SetContinents("kal") end; RF.Refresh() end)
 
 btnReturnGuide:SetScript("OnClick", function()
     if WF.Nav then WF.Nav.ClearManualTarget() end
@@ -1012,6 +1274,7 @@ function RF.ApplyTheme()
     subLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     playerBadge:SetTextColor(p.text[1], p.text[2], p.text[3])
     svcHintLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    orchUI.contLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
 
     secFilters:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
     secNav:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
@@ -1100,8 +1363,10 @@ function RF.Refresh()
         end
     end
 
-    -- Update 4 Nav Tabs
+    -- Update 5 Nav Tabs
+    local orchOn = WF.Orchestrator and WF.Orchestrator.IsEnabled()
     tabRadar.label:SetText(string.format("%s (%d)", WF.L("Zones", "Zonas"), #ranked))
+    tabOrch.label:SetText(orchOn and "Orchestrator •" or "Orchestrator")
     if readyCount > 0 then
         tabActive.label:SetText(string.format("%s (%d | |cFF44FF66%d!|r)", WF.L("Active", "Activas"), #activeSteps, readyCount))
     else
@@ -1111,25 +1376,119 @@ function RF.Refresh()
     tabSettings.label:SetText(WF.L("Settings", "Ajustes"))
 
     tabRadar:SetActive(currentTab == "radar")
+    tabOrch:SetActive(currentTab == "orch")
     tabActive:SetActive(currentTab == "active")
     tabServices:SetActive(currentTab == "services")
     tabSettings:SetActive(currentTab == "settings")
 
-    -- Toggle Settings Panel vs Scroll List
+    -- Toggle Settings Panel vs Timeline Panel vs Scroll List
     local isSettings = (currentTab == "settings")
+    local isOrch = (currentTab == "orch")
     settingsPanel:SetShown(isSettings)
     actionBar:SetShown(not isSettings)
-    scrollBg:SetShown(not isSettings)
+    scrollBg:SetShown(not isSettings and not isOrch)
+    orchUI.bar:SetShown(isOrch)
+    orchUI.panel:SetShown(isOrch)
+
+    if isOrch then
+        local cId = (WF.Orchestrator and WF.Orchestrator.GetContinents and WF.Orchestrator.GetContinents()) or "both"
+        local gAcc = OrchBlendGold(p.accent, 0.58)
+        orchUI.btnToggle.label:SetText(orchOn and "Orchestrator: ON" or "Orchestrator: OFF")
+        orchUI.btnToggle:SetActive(orchOn, orchOn and ORCH_GOLD or p.accent)
+        orchUI.btnContBoth:SetActive(cId == "both", gAcc)
+        orchUI.btnContEK:SetActive(cId == "ek", gAcc)
+        orchUI.btnContKal:SetActive(cId == "kal", gAcc)
+
+        local op = math.max(0.76, WF.Theme.GetOpacity())
+        WF.Theme.StyleBox(orchUI.panel, orchOn and OrchBlendGold(p.header, 0.08) or p.header, orchOn and OrchBlendGold(p.border, 0.45) or p.border, op)
+        orchUI.subLbl:SetTextColor(orchOn and 0.94 or p.textDim[1], orchOn and 0.85 or p.textDim[2], orchOn and 0.62 or p.textDim[3])
+        orchUI.spine:SetColorTexture(gAcc[1], gAcc[2], gAcc[3], orchOn and 0.55 or 0.20)
+
+        local rm = (WF.Orchestrator and WF.Orchestrator.GetRoadmap and WF.Orchestrator.GetRoadmap()) or {}
+        local pinnedMap = WF.char and WF.char.orchPinnedMap
+        for i = 1, 4 do
+            local card = orchUI.cards[i]
+            local e = rm[i]
+            if e then
+                local vc = e.verdictColor or gAcc
+                local isNow = (i == 1)
+                card:SetAlpha(orchOn and 1.0 or 0.55)
+                WF.Theme.StyleBox(
+                    card,
+                    isNow and OrchBlendGold(p.bg, 0.14) or p.card,
+                    isNow and OrchBlendGold(p.border, 0.62) or p.border,
+                    0.94
+                )
+                card.orb:SetVertexColor(isNow and ORCH_GOLD[1] or vc[1], isNow and ORCH_GOLD[2] or vc[2], isNow and ORCH_GOLD[3] or vc[3], orchOn and 1.0 or 0.5)
+                card.tagLbl:SetTextColor(isNow and ORCH_GOLD[1] or p.textDim[1], isNow and ORCH_GOLD[2] or p.textDim[2], isNow and ORCH_GOLD[3] or p.textDim[3])
+                card.etaLbl:SetText(tostring(e.travelLabel or ""))
+                card.etaLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+
+                WF.Theme.StyleBox(card.vPill, { vc[1] * 0.16, vc[2] * 0.16, vc[3] * 0.16, 0.95 }, vc, 0.95)
+                card.vPill.txt:SetText(tostring(e.verdictLabel or ""))
+                card.vPill.txt:SetTextColor(vc[1], vc[2], vc[3])
+
+                card.nameLbl:SetText(string.format("%s |cFF8A94A6[%d-%d]|r", tostring(e.name or "?"), e.minLevel or 1, e.maxLevel or 60))
+                card.nameLbl:SetTextColor(p.text[1], p.text[2], p.text[3])
+
+                local parts = {}
+                if (e.ready or 0) > 0 then parts[#parts + 1] = string.format("|cFF44EE88%d %s|r", e.ready, WF.L("ready", "listas")) end
+                if (e.active or 0) > 0 then parts[#parts + 1] = string.format("|cFF46DCC8%d %s|r", e.active, WF.L("act", "act")) end
+                parts[#parts + 1] = string.format("|cFFFFDF6B%d %s|r", e.avail or 0, WF.L("avail", "disp."))
+                if e.avgSpread and e.avgSpread > 0 then
+                    parts[#parts + 1] = string.format("%dy", e.avgSpread)
+                end
+                card.metaLbl:SetText(table.concat(parts, "  •  "))
+
+                if isNow and card.pBg and card.pFill then
+                    local pct = (e.total and e.total > 0) and math.min(1, (e.done or 0) / e.total) or 0
+                    local barW = math.max(10, (card.pBg:GetWidth() or 400))
+                    card.pFill:SetWidth(math.max(2, math.floor(barW * pct)))
+                    card.pFill:SetColorTexture(gAcc[1], gAcc[2], gAcc[3], 0.95)
+                    local isPinned = (pinnedMap ~= nil and pinnedMap == e.mapID)
+                    if isPinned then
+                        card.footLbl:SetText(WF.L("Pinned — finishing this zone before jumping.", "Fijada — terminando esta zona antes de saltar."))
+                        card.footLbl:SetTextColor(ORCH_GOLD[1], ORCH_GOLD[2], ORCH_GOLD[3])
+                        card.btnUnpin:Show()
+                        card.btnUnpin:ApplyTheme()
+                    else
+                        card.footLbl:SetText(string.format(
+                            WF.L("Auto-jumps when <= 4 scattered quests remain (%d%% done)",
+                                 "Salto automático al quedar <= 4 dispersas (%d%% hecho)"),
+                            math.floor(pct * 100 + 0.5)
+                        ))
+                        card.footLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+                        card.btnUnpin:Hide()
+                    end
+                end
+                card:Show()
+                card.orb:Show()
+            else
+                card:Hide()
+                card.orb:Hide()
+            end
+        end
+
+        local ekB = WF.Orchestrator and WF.Orchestrator.GetContinentBlock and WF.Orchestrator.GetContinentBlock("EK")
+        local kalB = WF.Orchestrator and WF.Orchestrator.GetContinentBlock and WF.Orchestrator.GetContinentBlock("KAL")
+        WF.Theme.StyleBox(orchUI.blockFooter, p.bg, OrchBlendGold(p.border, 0.35), 0.90)
+        orchUI.blockTxt:SetText(string.format(
+            "|cFFFFD86B%s:|r %d %s (%d)    •    |cFFFFD86B%s:|r %d %s (%d)",
+            WF.L("EK", "RE"), ekB and ekB.goodZones or 0, WF.L("zones", "zonas"), ekB and ekB.totalRem or 0,
+            WF.L("KAL", "KAL"), kalB and kalB.goodZones or 0, WF.L("zones", "zonas"), kalB and kalB.totalRem or 0
+        ))
+        orchUI.blockTxt:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    end
 
     local hasManual = WF.Nav and WF.Nav.manualTarget ~= nil
     if not isSettings then
         local isSvc = (currentTab == "services")
-        btnOpenCur:SetShown(not isSvc)
-        btnAbandon:SetShown(not isSvc)
+        btnOpenCur:SetShown(not isSvc and not isOrch)
+        btnAbandon:SetShown(not isSvc and not isOrch)
         btnSameCont:SetShown(currentTab == "radar")
         btnSameCont:SetActive(cfg.sameContFirst ~= false)
         svcHintLbl:SetShown(isSvc and not hasManual)
-        btnReturnGuide:SetShown(currentTab ~= "radar" and hasManual)
+        btnReturnGuide:SetShown(currentTab ~= "radar" and not isOrch and hasManual)
         if hasManual then
             btnReturnGuide:ClearAllPoints()
             if isSvc then
@@ -1163,6 +1522,11 @@ function RF.Refresh()
             local row = GetRow(i)
             row._ev = ev
             row._activeStep = nil
+            row._orchEntry = nil
+            row.verdictPill:Hide()
+            row.name:SetWidth(154)
+            row.mid:SetWidth(40)
+            row.rightLbl:SetWidth(90)
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 2, -yOff)
             WF.Theme.StyleBox(row, p.card, ev.isSelected and p.accent or p.border, 0.88)
@@ -1221,6 +1585,11 @@ function RF.Refresh()
             local row = GetRow(i)
             row._ev = nil
             row._activeStep = st
+            row._orchEntry = nil
+            row.verdictPill:Hide()
+            row.name:SetWidth(154)
+            row.mid:SetWidth(40)
+            row.rightLbl:SetWidth(90)
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 2, -yOff)
             local isReady = (st.kind == "turnin")
@@ -1279,6 +1648,12 @@ function RF.ResetPosition()
     frame:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
     if WF.db then WF.db.radarPos = nil end
 end
+
+WF.On("ORCH_UPDATED", function()
+    if frame:IsShown() and currentTab == "orch" then
+        RF.Refresh()
+    end
+end)
 
 -- =============================================================================
 -- Draggable Minimap Button (Left-click: Radar, Right-click: HUD)
