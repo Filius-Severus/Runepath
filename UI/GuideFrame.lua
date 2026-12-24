@@ -417,9 +417,21 @@ btnPause:SetScript("OnClick", function(self)
         if WF.Services and WF.Services.HideTaxiBeacon then WF.Services.HideTaxiBeacon() end
         if WF.OrchestratorPopup and WF.OrchestratorPopup.Hide then WF.OrchestratorPopup.Hide() end
     else
+        if WF.Places and (WF.Places.tempTravel or WF.Places.allyUnit ~= nil) then
+            if WF.Places.ClearState then WF.Places.ClearState() else WF.Places.tempTravel = false end
+            if WF.Services then
+                WF.Services.journey = nil
+                if WF.Services.ResetDismissed then WF.Services.ResetDismissed() end
+            end
+            if WF.Nav and WF.Nav.ClearManualTarget then
+                WF.Nav.ClearManualTarget(true)
+            end
+        end
         if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
-        if WF.Services and WF.Services.AutoRouteIfFar and WF.Router and WF.Router.steps and WF.Router.steps[1] then
-            WF.Services.AutoRouteIfFar(WF.Router.steps[1])
+        if WF.Services and WF.Services.AutoRouteIfFar then
+            local st = (WF.Services.GetRoutableTargetStep and WF.Services.GetRoutableTargetStep())
+                or (WF.Router and WF.Router.steps and WF.Router.steps[1])
+            if st then WF.Services.AutoRouteIfFar(st) end
         end
         if WF.Services and WF.Services.RefreshTaxiBeacon then WF.Services.RefreshTaxiBeacon() end
         if WF.OrchestratorPopup and WF.OrchestratorPopup.ShowIfPending then WF.OrchestratorPopup.ShowIfPending() end
@@ -1160,19 +1172,31 @@ function GF.Refresh()
         if GF.HideBottomStrips then GF.HideBottomStrips() end
         UpdateQuestItemButton(nil)
 
-        zoneMeta:ClearAllPoints()
-        zoneMeta:SetPoint("LEFT", frame, "LEFT", 11, 0)
-        zoneMeta:SetText(string.format("|cFFFFCF5C%s|r", WF.L("ROUTE PAUSED", "RUTA PAUSADA")))
-        local txtW = math.ceil(zoneMeta:GetStringWidth() or 92)
-        local compactW = math.max(146, math.min(204, txtW + 62))
-
+        local tempActive = WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive()
         btnPause:ClearAllPoints()
         btnPause:SetSize(34, 16)
         btnPause:SetPoint("RIGHT", frame, "RIGHT", -6, 0)
         btnPause:ApplyTheme()
 
-        zoneMeta:SetPoint("RIGHT", btnPause, "LEFT", -6, 0)
+        zoneMeta:ClearAllPoints()
+        zoneMeta:SetPoint("LEFT", frame, "LEFT", 11, 0)
+        if tempActive then
+            local tTitle = WF.Places.GetTempTitle and WF.Places.GetTempTitle() or WF.L("Destination", "Destino")
+            local dStr = ""
+            if N and N.distance and N.distance > 0 then
+                dStr = string.format(" · %dy", math.floor(N.distance + 0.5))
+            end
+            zoneMeta:SetText(string.format("|cFF66D8FF%s%s|r", tTitle, dStr))
+        else
+            zoneMeta:SetText(string.format("|cFFFFCF5C%s|r", WF.L("ROUTE PAUSED", "RUTA PAUSADA")))
+        end
+        local txtW = math.ceil(zoneMeta:GetStringWidth() or 92)
+        local extraW = tempActive and 138 or 116
+        local compactW = math.max(tempActive and 236 or 198, math.min(340, txtW + extraW))
         frame:SetSize(compactW, 26)
+        if GF.AttachPausedPlacesDock then
+            GF.AttachPausedPlacesDock(btnPause, zoneMeta, tempActive)
+        end
     end
 
     if not WF.ZoneIndex.ready then
@@ -1236,6 +1260,7 @@ function GF.Refresh()
         btnExpand:Show()
         btnParty:Show()
         btnWowhead:Show()
+        if GF.HidePausedPlacesDock then GF.HidePausedPlacesDock() end
         btnPause:ClearAllPoints()
         btnPause:SetSize(44, 16)
         btnPause:SetPoint("TOPRIGHT", btnParty, "BOTTOMRIGHT", 0, -4)
@@ -1897,12 +1922,56 @@ modeBtnAuto:SetScript("OnLeave", function() StyleModePill(); GameTooltip:Hide() 
 modeBtnManual:SetScript("OnLeave", function() StyleModePill(); GameTooltip:Hide() end)
 modeBtnOrch:SetScript("OnLeave", function() StyleModePill(); GameTooltip:Hide() end)
 
--- Sleek compact Quick-Services Popover Menu anchored directly under the Guide HUD
+-- Sleek compact Quick-Services & Places Popover Menu (Option A: tabs Services | Places)
 local svcMenu = CreateFrame("Frame", "RunepathQuickServicesMenu", frame, "BackdropTemplate")
-svcMenu:SetSize(348, 118)
+svcMenu:SetSize(348, 144)
 svcMenu:SetFrameStrata("DIALOG")
 svcMenu:SetFrameLevel(90)
 svcMenu:Hide()
+
+local plUI = { tab = "services", subRows = {}, subCat = nil }
+
+plUI.tabSvc = WF.Theme.CreateButton(svcMenu, 164, 20, WF.L("Services", "Servicios"))
+plUI.tabSvc:SetPoint("TOPLEFT", svcMenu, "TOPLEFT", 8, -7)
+plUI.tabPlaces = WF.Theme.CreateButton(svcMenu, 164, 20, WF.L("Places", "Lugares"))
+plUI.tabPlaces:SetPoint("TOPRIGHT", svcMenu, "TOPRIGHT", -8, -7)
+
+-- Paused compact-bar helper buttons (created once, zero per-frame allocations)
+plUI.pausedPlacesBtn = CreateFrame("Button", nil, frame, "BackdropTemplate")
+plUI.pausedPlacesBtn:SetSize(52, 16)
+plUI.pausedPlacesTxt = plUI.pausedPlacesBtn:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(plUI.pausedPlacesTxt, 8.8)
+plUI.pausedPlacesTxt:SetPoint("CENTER", 0, 0)
+plUI.pausedPlacesTxt:SetText(WF.L("Places", "Lugares"))
+plUI.pausedPlacesBtn:Hide()
+
+plUI.pausedCancelBtn = CreateFrame("Button", nil, frame, "BackdropTemplate")
+plUI.pausedCancelBtn:SetSize(16, 16)
+plUI.pausedCancelX1 = plUI.pausedCancelBtn:CreateLine(nil, "OVERLAY")
+plUI.pausedCancelX1:SetThickness(1.4)
+plUI.pausedCancelX1:SetStartPoint("CENTER", plUI.pausedCancelBtn, -3.5, -3.5)
+plUI.pausedCancelX1:SetEndPoint("CENTER", plUI.pausedCancelBtn, 3.5, 3.5)
+plUI.pausedCancelX2 = plUI.pausedCancelBtn:CreateLine(nil, "OVERLAY")
+plUI.pausedCancelX2:SetThickness(1.4)
+plUI.pausedCancelX2:SetStartPoint("CENTER", plUI.pausedCancelBtn, -3.5, 3.5)
+plUI.pausedCancelX2:SetEndPoint("CENTER", plUI.pausedCancelBtn, 3.5, -3.5)
+plUI.pausedCancelBtn:Hide()
+plUI.pausedCancelBtn:SetScript("OnClick", function()
+    if WF.Places and WF.Places.CancelTempTravel then
+        WF.Places.CancelTempTravel()
+    end
+end)
+plUI.pausedCancelBtn:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Cancel service / destination", "Cancelar servicio / destino"), 1.0, 0.58, 0.52)
+    if WF.Places and WF.Places.autoPaused then
+        GameTooltip:AddLine(WF.L("Cancels and resumes your guide.", "Cancela y vuelve a tu guía."), 0.85, 0.88, 0.94, true)
+    else
+        GameTooltip:AddLine(WF.L("Cancels and keeps the guide paused.", "Cancela y mantiene la guía en pausa."), 0.85, 0.88, 0.94, true)
+    end
+    GameTooltip:Show()
+end)
+plUI.pausedCancelBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 local QUICK_SERVICES = {
     { id = "repair",  en = "Repair",        es = "Reparar" },
@@ -1920,10 +1989,11 @@ for idx, item in ipairs(QUICK_SERVICES) do
     local col = (idx - 1) % 2
     local row = math.floor((idx - 1) / 2)
     local b = WF.Theme.CreateButton(svcMenu, 164, 22, WF.L(item.en, item.es))
-    b:SetPoint("TOPLEFT", svcMenu, "TOPLEFT", 8 + col * 168, -8 - row * 26)
+    b:SetPoint("TOPLEFT", svcMenu, "TOPLEFT", 8 + col * 168, -32 - row * 26)
     b._svc = item
     b:SetScript("OnClick", function()
         svcMenu:Hide()
+        if plUI.subMenu then plUI.subMenu:Hide() end
         if item.id == "_all" then
             if WF.RadarFrame and WF.RadarFrame.OpenTab then
                 WF.RadarFrame.OpenTab("services")
@@ -1935,6 +2005,236 @@ for idx, item in ipairs(QUICK_SERVICES) do
     quickSvcBtns[idx] = b
 end
 
+-- Places tab category buttons (2 columns x 3 rows)
+local QUICK_PLACES = {
+    { id = "dungeons",  en = "Dungeons",   es = "Mazmorras" },
+    { id = "raids",     en = "Raids",      es = "Bandas" },
+    { id = "capitals",  en = "Capitals",   es = "Capitales" },
+    { id = "transport", en = "Transport",  es = "Transporte" },
+    { id = "ally",      en = "Go to Ally", es = "Seguir aliado" },
+    { id = "recent",    en = "Recent",     es = "Recientes" },
+}
+
+plUI.placeBtns = {}
+-- Scrollable submenu popover for Dungeons / Raids / Capitals / Transport / Go to Ally / Recent
+plUI.subMenu = CreateFrame("Frame", "RunepathPlacesSubMenu", frame, "BackdropTemplate")
+plUI.subMenu:SetSize(348, 286)
+plUI.subMenu:SetFrameStrata("DIALOG")
+plUI.subMenu:SetFrameLevel(94)
+plUI.subMenu:Hide()
+
+plUI.subBack = WF.Theme.CreateButton(plUI.subMenu, 48, 18, "<")
+plUI.subBack:SetPoint("TOPLEFT", plUI.subMenu, "TOPLEFT", 8, -7)
+plUI.subBack:SetScript("OnClick", function()
+    plUI.subMenu:Hide()
+    if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(svcMenu, "pop") else svcMenu:Show() end
+end)
+
+plUI.subTitle = plUI.subMenu:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(plUI.subTitle, 11, "OUTLINE")
+plUI.subTitle:SetPoint("LEFT", plUI.subBack, "RIGHT", 8, 0)
+plUI.subTitle:SetJustifyH("LEFT")
+
+plUI.subClose = WF.Theme.CreateButton(plUI.subMenu, 20, 18, "x")
+plUI.subClose:SetPoint("TOPRIGHT", plUI.subMenu, "TOPRIGHT", -8, -7)
+plUI.subClose:SetScript("OnClick", function()
+    plUI.subMenu:Hide()
+    svcMenu:Hide()
+end)
+
+plUI.subEmpty = plUI.subMenu:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(plUI.subEmpty, 10.5)
+plUI.subEmpty:SetPoint("CENTER", plUI.subMenu, "CENTER", 0, -10)
+plUI.subEmpty:SetWidth(300)
+plUI.subEmpty:SetJustifyH("CENTER")
+plUI.subEmpty:Hide()
+
+plUI.scroll = CreateFrame("ScrollFrame", "RunepathPlacesScroll", plUI.subMenu)
+plUI.scroll:SetPoint("TOPLEFT", plUI.subMenu, "TOPLEFT", 8, -32)
+plUI.scroll:SetPoint("BOTTOMRIGHT", plUI.subMenu, "BOTTOMRIGHT", -8, 8)
+plUI.scroll:EnableMouseWheel(true)
+
+plUI.content = CreateFrame("Frame", nil, plUI.scroll)
+plUI.content:SetSize(330, 10)
+plUI.scroll:SetScrollChild(plUI.content)
+
+plUI.scroll:SetScript("OnMouseWheel", function(self, delta)
+    local cur = self:GetVerticalScroll() or 0
+    local maxS = math.max(0, (plUI.content:GetHeight() or 0) - (self:GetHeight() or 0))
+    local nxt = math.max(0, math.min(maxS, cur - delta * 44))
+    self:SetVerticalScroll(nxt)
+end)
+
+local function GetOrCreateSubRow(i)
+    local row = plUI.subRows[i]
+    if row then return row end
+    row = CreateFrame("Button", nil, plUI.content, "BackdropTemplate")
+    row:SetSize(330, 24)
+    row:SetPoint("TOPLEFT", plUI.content, "TOPLEFT", 0, -((i - 1) * 26))
+    row.left = row:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(row.left, 10.5)
+    row.left:SetPoint("LEFT", row, "LEFT", 8, 0)
+    row.left:SetPoint("RIGHT", row, "RIGHT", -86, 0)
+    row.left:SetJustifyH("LEFT")
+    row.left:SetWordWrap(false)
+    row.right = row:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(row.right, 9.5)
+    row.right:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+    row.right:SetJustifyH("RIGHT")
+    row.right:SetWordWrap(false)
+    row:SetScript("OnEnter", function(self)
+        local p = WF.Theme.Get()
+        WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.96)
+    end)
+    row:SetScript("OnLeave", function(self)
+        local p = WF.Theme.Get()
+        WF.Theme.StyleBox(self, p.header, p.border, 0.88)
+    end)
+    row:SetScript("OnClick", function(self)
+        if not self._item then return end
+        local it = self._item
+        if it.isAlly then
+            if it.status then
+                WF.Print(it.status == "offline"
+                    and WF.L("That ally is offline.", "Ese aliado está desconectado.")
+                    or  WF.L("That ally is inside an instance or unavailable.", "Ese aliado está en una mazmorra o no disponible."))
+                return
+            end
+            plUI.subMenu:Hide()
+            svcMenu:Hide()
+            if WF.Places and WF.Places.FollowAlly then
+                WF.Places.FollowAlly(it.unit, it.name)
+            end
+        elseif WF.Places and WF.Places.GoToPlace then
+            plUI.subMenu:Hide()
+            svcMenu:Hide()
+            WF.Places.GoToPlace(it)
+        end
+    end)
+    plUI.subRows[i] = row
+    return row
+end
+
+local function OpenPlacesSubMenu(catId, catTitle)
+    local P = WF.Places
+    if not P then return end
+    plUI.subCat = catId
+    local p = WF.Theme.Get()
+    local orchOn = IsOrchVisualActive()
+    local dAccent = orchOn and BlendGold(p.accent, 0.52) or p.accent
+    WF.Theme.StyleBox(plUI.subMenu, orchOn and BlendGold(p.bg, 0.14) or p.bg, dAccent, math.max(0.88, WF.Theme.GetOpacity()))
+    WF.Theme.ApplyGlassSheen(plUI.subMenu, dAccent, 0.22)
+    plUI.subBack:ApplyTheme()
+    plUI.subClose:ApplyTheme()
+    plUI.subTitle:SetText(catTitle)
+    plUI.subTitle:SetTextColor(dAccent[1], dAccent[2], dAccent[3])
+
+    local items = {}
+    if catId == "dungeons" then
+        items = P.DUNGEONS
+    elseif catId == "raids" then
+        items = P.RAIDS
+    elseif catId == "capitals" then
+        items = P.GetFilteredList(P.CAPITALS)
+    elseif catId == "transport" then
+        items = P.GetFilteredList(P.TRANSPORTS)
+    elseif catId == "recent" then
+        items = P.GetRecent()
+    elseif catId == "ally" then
+        local members = P.GetGroupMembers()
+        for i = 1, #members do
+            local m = members[i]
+            m.isAlly = true
+            items[i] = m
+        end
+    end
+
+    for i = 1, #plUI.subRows do
+        plUI.subRows[i]._item = nil
+        plUI.subRows[i]:Hide()
+    end
+
+    if #items == 0 then
+        if catId == "ally" then
+            plUI.subEmpty:SetText(WF.L("You are not in a party or raid.", "No estás en grupo ni banda."))
+        elseif catId == "recent" then
+            plUI.subEmpty:SetText(WF.L("No recent destinations yet.", "Aún no tienes destinos recientes."))
+        else
+            plUI.subEmpty:SetText(WF.L("No entries available.", "No hay entradas disponibles."))
+        end
+        plUI.subEmpty:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+        plUI.subEmpty:Show()
+        plUI.content:SetHeight(10)
+        plUI.subMenu:SetHeight(108)
+    else
+        plUI.subEmpty:Hide()
+        for i = 1, #items do
+            local it = items[i]
+            local row = GetOrCreateSubRow(i)
+            row._item = it
+            WF.Theme.StyleBox(row, p.header, p.border, 0.88)
+            if it.isAlly then
+                local cHex = "E8ECF5"
+                local cc = it.classFile and _G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[it.classFile]
+                if cc and cc.colorStr then cHex = cc.colorStr:sub(3) end
+                if it.status then
+                    row.left:SetText("|cFF808896" .. (it.name or "?") .. "|r")
+                    row.right:SetText(it.status == "offline"
+                        and ("|cFF7A8290" .. WF.L("Offline", "Desconectado") .. "|r")
+                        or  ("|cFF7A8290" .. WF.L("Instance", "Mazmorra") .. "|r"))
+                else
+                    row.left:SetText("|cFF" .. cHex .. (it.name or "?") .. "|r")
+                    local meta = it.zoneName or ""
+                    if it.distYd then
+                        meta = (meta ~= "" and (meta .. " · ") or "") .. it.distYd .. "y"
+                    end
+                    row.right:SetText("|cFFA8B2C2" .. meta .. "|r")
+                end
+            else
+                local name = WF.L(it.en or it.title or "?", it.es or it.title or "?")
+                local tag = it.isNew and (" |cFFFFD166" .. WF.L("[New]", "[Nueva]") .. "|r") or ""
+                local lvl = it.lvl and ("|cFF8E96A4[" .. it.lvl .. "]|r ") or ""
+                row.left:SetText(lvl .. "|cFFFFFFFF" .. name .. "|r" .. tag)
+                row.right:SetText("|cFF8E96A4" .. tostring(it.cont or "") .. "|r")
+            end
+            row:Show()
+        end
+        local contentH = #items * 26
+        plUI.content:SetHeight(contentH)
+        plUI.subMenu:SetHeight(math.min(318, 42 + contentH))
+    end
+
+    plUI.scroll:SetVerticalScroll(0)
+    plUI.subMenu:ClearAllPoints()
+    plUI.subMenu:SetPoint("TOPLEFT", svcMenu, "TOPLEFT", 0, 0)
+    svcMenu:Hide()
+    if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(plUI.subMenu, "pop") else plUI.subMenu:Show() end
+end
+
+for idx, item in ipairs(QUICK_PLACES) do
+    local col = (idx - 1) % 2
+    local row = math.floor((idx - 1) / 2)
+    local b = WF.Theme.CreateButton(svcMenu, 164, 24, WF.L(item.en, item.es))
+    b:SetPoint("TOPLEFT", svcMenu, "TOPLEFT", 8 + col * 168, -34 - row * 30)
+    b._placeCat = item
+    b:SetScript("OnClick", function()
+        OpenPlacesSubMenu(item.id, WF.L(item.en, item.es))
+    end)
+    b:Hide()
+    plUI.placeBtns[idx] = b
+end
+
+local function ApplySvcMenuTab()
+    local isPlaces = (plUI.tab == "places")
+    for _, b in ipairs(quickSvcBtns) do
+        if isPlaces then b:Hide() else b:Show() end
+    end
+    for _, b in ipairs(plUI.placeBtns) do
+        if isPlaces then b:Show() else b:Hide() end
+    end
+    svcMenu:SetHeight(isPlaces and 126 or 144)
+end
+
 local function StyleServicesDock()
     local p = WF.Theme.Get()
     local op = math.max(0.55, WF.Theme.GetOpacity() * 0.90)
@@ -1942,7 +2242,7 @@ local function StyleServicesDock()
     local dHeader = orchOn and BlendGold(p.header, 0.16) or p.header
     local dBorder = orchOn and BlendGold(p.border, 0.55) or p.border
     local dAccent = orchOn and BlendGold(p.accent, 0.52) or p.accent
-    local open = svcMenu:IsShown()
+    local open = svcMenu:IsShown() or plUI.subMenu:IsShown()
     if open then
         WF.Theme.StyleBox(svcDockBtn, { dAccent[1] * 0.24, dAccent[2] * 0.24, dAccent[3] * 0.24, 0.95 }, dAccent, math.max(0.70, op))
         svcDockTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
@@ -1954,21 +2254,97 @@ local function StyleServicesDock()
     end
     WF.Theme.StyleBox(svcMenu, orchOn and BlendGold(p.bg, 0.14) or p.bg, dAccent, math.max(0.84, WF.Theme.GetOpacity()))
     WF.Theme.ApplyGlassSheen(svcMenu, dAccent, orchOn and 0.28 or 0.22)
+    plUI.tabSvc:SetActive(plUI.tab == "services", dAccent)
+    plUI.tabPlaces:SetActive(plUI.tab == "places", dAccent)
     for _, b in ipairs(quickSvcBtns) do
         local isAll = b._svc and b._svc.id == "_all"
         b:SetActive(isAll, dAccent)
     end
+    for _, b in ipairs(plUI.placeBtns) do
+        local isAlly = b._placeCat and b._placeCat.id == "ally"
+        b:SetActive(isAlly, dAccent)
+    end
+    ApplySvcMenuTab()
+end
+
+plUI.tabSvc:SetScript("OnClick", function()
+    plUI.tab = "services"
+    StyleServicesDock()
+end)
+plUI.tabPlaces:SetScript("OnClick", function()
+    plUI.tab = "places"
+    StyleServicesDock()
+end)
+
+plUI.pausedPlacesBtn:SetScript("OnClick", function(self)
+    if plUI.subMenu:IsShown() then
+        plUI.subMenu:Hide()
+        svcMenu:Hide()
+    elseif svcMenu:IsShown() then
+        svcMenu:Hide()
+    else
+        plUI.tab = "places"
+        svcMenu:ClearAllPoints()
+        svcMenu:SetPoint("TOPRIGHT", self, "BOTTOMRIGHT", 0, -4)
+        StyleServicesDock()
+        if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(svcMenu, "pop") else svcMenu:Show() end
+    end
+end)
+plUI.pausedPlacesBtn:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.96)
+    plUI.pausedPlacesTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Services & Places", "Servicios y Lugares"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(WF.L("Works even while the guide is paused (Dungeons, Raids, Capitals, Transport, Go to Ally).",
+                             "Funciona incluso en pausa (Mazmorras, Bandas, Capitales, Transporte, Seguir aliado)."), 0.90, 0.92, 0.96, true)
+    GameTooltip:Show()
+end)
+plUI.pausedPlacesBtn:SetScript("OnLeave", function(self)
+    local p = WF.Theme.Get()
+    WF.Theme.StyleBox(self, p.header, p.border, 0.90)
+    plUI.pausedPlacesTxt:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:Hide()
+end)
+
+function GF.AttachPausedPlacesDock(pauseBtn, zMeta, tempActive)
+    local p = WF.Theme.Get()
+    plUI.pausedPlacesBtn:ClearAllPoints()
+    if tempActive then
+        plUI.pausedCancelBtn:ClearAllPoints()
+        plUI.pausedCancelBtn:SetPoint("RIGHT", pauseBtn, "LEFT", -4, 0)
+        WF.Theme.StyleBox(plUI.pausedCancelBtn, { 0.22, 0.06, 0.07, 0.90 }, p.danger, 0.92)
+        plUI.pausedCancelX1:SetColorTexture(1.0, 0.56, 0.54, 1.0)
+        plUI.pausedCancelX2:SetColorTexture(1.0, 0.56, 0.54, 1.0)
+        plUI.pausedCancelBtn:Show()
+        plUI.pausedPlacesBtn:SetPoint("RIGHT", plUI.pausedCancelBtn, "LEFT", -4, 0)
+    else
+        plUI.pausedCancelBtn:Hide()
+        plUI.pausedPlacesBtn:SetPoint("RIGHT", pauseBtn, "LEFT", -4, 0)
+    end
+    WF.Theme.StyleBox(plUI.pausedPlacesBtn, p.header, p.border, 0.90)
+    plUI.pausedPlacesTxt:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    plUI.pausedPlacesBtn:Show()
+    zMeta:SetPoint("RIGHT", plUI.pausedPlacesBtn, "LEFT", -6, 0)
+end
+
+function GF.HidePausedPlacesDock()
+    plUI.pausedPlacesBtn:Hide()
+    plUI.pausedCancelBtn:Hide()
+    if plUI.subMenu then plUI.subMenu:Hide() end
 end
 
 svcDockBtn:SetScript("OnClick", function(_, btn)
     if btn == "RightButton" then
         svcMenu:Hide()
+        if plUI.subMenu then plUI.subMenu:Hide() end
         if WF.RadarFrame and WF.RadarFrame.OpenTab then
             WF.RadarFrame.OpenTab("services")
         end
     else
-        if svcMenu:IsShown() then
+        if svcMenu:IsShown() or (plUI.subMenu and plUI.subMenu:IsShown()) then
             svcMenu:Hide()
+            if plUI.subMenu then plUI.subMenu:Hide() end
         else
             svcMenu:ClearAllPoints()
             svcMenu:SetPoint("TOPRIGHT", svcDockBtn, "BOTTOMRIGHT", 0, -4)
@@ -1982,9 +2358,9 @@ svcDockBtn:SetScript("OnEnter", function(self)
     WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.95)
     svcDockTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    GameTooltip:AddLine(WF.L("Quick Services", "Servicios Rápidos"), p.accent[1], p.accent[2], p.accent[3])
-    GameTooltip:AddLine(WF.L("Left-click: Open quick Services menu (Repair, Flight, Trainer, AH...)",
-                             "Clic izq: Menú rápido de Servicios (Reparar, Vuelo, Instructor, Subasta...)"), 0.90, 0.92, 0.96, true)
+    GameTooltip:AddLine(WF.L("Services & Places", "Servicios y Lugares"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(WF.L("Left-click: Quick Services & Places (Dungeons, Raids, Capitals, Transport, Go to Ally)",
+                             "Clic izq: Servicios y Lugares (Mazmorras, Bandas, Capitales, Transporte, Seguir aliado)"), 0.90, 0.92, 0.96, true)
     GameTooltip:AddLine(WF.L("Right-click: Open full Services tab in /rp",
                              "Clic der: Abrir pestaña completa de Servicios en /rp"), 0.68, 0.72, 0.78, true)
     GameTooltip:Show()
@@ -1998,7 +2374,6 @@ function GF.HideBottomStrips()
     xpPill:Hide()
     modePill:Hide()
     svcDockBtn:Hide()
-    svcMenu:Hide()
 end
 
 function GF.UpdateXpStrip()

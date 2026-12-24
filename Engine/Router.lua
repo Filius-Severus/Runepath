@@ -252,32 +252,121 @@ local function OrderNearest(list, startX, startY)
     return ordered
 end
 
--- Exact open-loop TSP optimizer (Held-Karp, Lua 5.1 arithmetic masks) for up to 8 field stops.
--- Minimizes: dist(start -> s1) + sum(dist(sk -> sk+1)) + returnWeight * dist(sn -> returnHub)
+-- Exact open-loop TSP optimizer (Held-Karp up to 8 stops + multi-seed 2-opt up to 32 stops).
+-- Minimizes: dist(start -> s1) + sum(dist(sk -> sk+1)) + returnWeight * dist(sn -> returnHub) + soft delay
 -- so you sweep a clean loop and finish right next to the town where you turn everything in!
 local TSP_MAX = 8
-local tspD, tspFrom, tspTo = {}, {}, {}
-local tspCost, tspPrev = {}, {}
+local TSP_2OPT_MAX = 32
+local TSP_EPS = 0.01
+local tspD, tspFrom, tspTo, tspDelay = {}, {}, {}, {}
+local tspCost, tspPrev, tspFirst = {}, {}, {}
+local tspSum, tspWsum, tspSeen = {}, {}, {}
 local tspBits = {}
 for i = 1, TSP_MAX do tspBits[i] = 2 ^ (i - 1) end
+
+local function LoopTourScore(order, n)
+    local total = tspFrom[order[1]] + tspTo[order[n]]
+    local delayPen = 0
+    for i = 1, n do
+        if i >= 2 then
+            total = total + tspD[(order[i - 1] - 1) * n + order[i]]
+        end
+        delayPen = delayPen + tspDelay[order[i]] * (n - i)
+    end
+    return total + delayPen
+end
+
+local function LoopGreedy(n, firstIdx)
+    local order = {}
+    for i = 1, n do tspSeen[i] = false end
+    for pos = 1, n do
+        local row = (pos > 1) and ((order[pos - 1] - 1) * n) or nil
+        local bestIdx, bestC = nil, math.huge
+        for i = 1, n do
+            if not tspSeen[i] and (pos ~= 1 or not firstIdx or i == firstIdx) then
+                local c = row and tspD[row + i] or tspFrom[i]
+                if c < bestC - TSP_EPS then
+                    bestC, bestIdx = c, i
+                end
+            end
+        end
+        order[pos] = bestIdx
+        tspSeen[bestIdx] = true
+    end
+    return order
+end
+
+local function LoopSums(order, n, fromIdx)
+    for k = fromIdx, n do
+        local d = tspDelay[order[k]]
+        tspSum[k] = tspSum[k - 1] + d
+        tspWsum[k] = tspWsum[k - 1] + d * k
+    end
+end
+
+local function LoopImprove2Opt(order, n)
+    tspSum[0], tspWsum[0] = 0, 0
+    LoopSums(order, n, 1)
+    for _ = 1, 6 do
+        local changed = false
+        for i = 1, n - 1 do
+            for j = i + 1, n do
+                local a, b = order[i], order[j]
+                local into = (i > 1) and ((order[i - 1] - 1) * n) or nil
+                local before = (into and tspD[into + a] or tspFrom[a])
+                    + ((j < n) and tspD[(b - 1) * n + order[j + 1]] or tspTo[b])
+                local after = (into and tspD[into + b] or tspFrom[b])
+                    + ((j < n) and tspD[(a - 1) * n + order[j + 1]] or tspTo[a])
+                after = after + 2 * (tspWsum[j] - tspWsum[i - 1]) - (i + j) * (tspSum[j] - tspSum[i - 1])
+                if after < before - TSP_EPS then
+                    local l, r = i, j
+                    while l < r do
+                        order[l], order[r] = order[r], order[l]
+                        l, r = l + 1, r - 1
+                    end
+                    LoopSums(order, n, i)
+                    changed = true
+                end
+            end
+        end
+        if not changed then break end
+    end
+    return order, LoopTourScore(order, n)
+end
 
 local function OptimizeFieldLoop(list, startX, startY, retX, retY)
     local n = #list
     if n <= 1 then return list end
-    if n > TSP_MAX then
+    if n > TSP_2OPT_MAX then
         return OrderNearest(list, startX, startY)
     end
 
     local hasRet = (retX ~= nil and retY ~= nil)
     for i = 1, n do
         local a = list[i]
-        tspFrom[i] = DistYards(startX, startY, a.x, a.y)
-        tspTo[i]   = hasRet and (DistYards(a.x, a.y, retX, retY) * 0.85) or 0
-        local row  = (i - 1) * n
+        tspFrom[i]  = DistYards(startX, startY, a.x, a.y)
+        tspTo[i]    = hasRet and (DistYards(a.x, a.y, retX, retY) * 0.85) or 0
+        tspDelay[i] = (type(a.delay) == "number" and a.delay >= 0) and a.delay or 0
+        local row   = (i - 1) * n
         for j = 1, n do
             local b = list[j]
             tspD[row + j] = (i == j) and 0 or DistYards(a.x, a.y, b.x, b.y)
         end
+    end
+
+    if n > TSP_MAX then
+        local bestOrder, bestScore = LoopImprove2Opt(LoopGreedy(n, nil), n)
+        -- Try 4 evenly spaced starting seeds (keeps greedy baseline so score never worsens)
+        for seed = 1, 4 do
+            local firstIdx = 1 + math.floor((seed - 1) * (n - 1) / 3)
+            local cand, sc = LoopImprove2Opt(LoopGreedy(n, firstIdx), n)
+            if sc < bestScore - TSP_EPS then
+                bestOrder, bestScore = cand, sc
+            end
+        end
+        local out = {}
+        for pos = 1, n do out[pos] = list[bestOrder[pos]] end
+        return out
     end
 
     local huge = 1e12
@@ -297,27 +386,33 @@ local function OptimizeFieldLoop(list, startX, startY, retX, retY)
         local base = (mask - 1) * n
         if k == 1 then
             local i = members[1]
-            tspCost[base + i] = tspFrom[i]
+            tspCost[base + i] = tspFrom[i] + tspDelay[i] * (n - 1)
             tspPrev[base + i] = 0
+            tspFirst[base + i] = i
         else
+            local later = n - k
             for a = 1, k do
                 local j = members[a]
                 local prevBase = (mask - tspBits[j] - 1) * n
-                local best, from = huge, 0
+                local wait = tspDelay[j] * later
+                local best, from, first = huge, 0, 0
                 for b = 1, k do
                     local i = members[b]
                     if i ~= j then
                         local c = tspCost[prevBase + i]
                         if c and c < huge then
-                            local cand = c + tspD[(i - 1) * n + j]
-                            if cand < best then
-                                best, from = cand, i
+                            local cand = c + tspD[(i - 1) * n + j] + wait
+                            local fIdx = tspFirst[prevBase + i]
+                            if from == 0 or cand < best - TSP_EPS
+                                or (math.abs(cand - best) <= TSP_EPS and tspFrom[fIdx] < tspFrom[first] - TSP_EPS) then
+                                best, from, first = cand, i, fIdx
                             end
                         end
                     end
                 end
                 tspCost[base + j] = best
                 tspPrev[base + j] = from
+                tspFirst[base + j] = first
             end
         end
     end
@@ -326,7 +421,8 @@ local function OptimizeFieldLoop(list, startX, startY, retX, retY)
     local bestTotal, last = huge, 1
     for i = 1, n do
         local c = (tspCost[finalBase + i] or huge) + tspTo[i]
-        if c < bestTotal then
+        if c < bestTotal - TSP_EPS
+            or (math.abs(c - bestTotal) <= TSP_EPS and tspFrom[tspFirst[finalBase + i]] < tspFrom[tspFirst[finalBase + last]] - TSP_EPS) then
             bestTotal = c
             last = i
         end
@@ -898,14 +994,14 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
         end
         local runStart = nil
         local function OptimizeRun(i0, i1)
-            if i1 - i0 < 2 then return end -- need >= 3 steps to reverse an interior pair cleanly
+            if i1 - i0 < 1 then return end -- need >= 2 steps to swap or reverse
             local improved = true
             local passes = 0
-            while improved and passes < 4 do
+            while improved and passes < 6 do
                 improved = false
                 passes = passes + 1
-                for i = i0, i1 - 2 do
-                    for j = i + 1, i1 - 1 do
+                for i = i0, i1 - 1 do
+                    for j = i + 1, i1 do
                         local before = Router.steps[i - 1]
                         local a, b = Router.steps[i], Router.steps[j]
                         local after = Router.steps[j + 1]

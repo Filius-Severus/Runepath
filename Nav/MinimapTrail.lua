@@ -490,6 +490,7 @@ local waveT = 0
 local radarT = 0
 local acc = 0
 local appliedStyle = nil
+local lastPosInst, lastPosWX, lastPosWY, lastPosAt = nil, nil, nil, -100
 
 overlay:SetScript("OnUpdate", function(_, dt)
     local showTrail = WF.db and WF.db.minimapDots
@@ -511,13 +512,19 @@ overlay:SetScript("OnUpdate", function(_, dt)
     end
 
     local pInst, pwx, pwy = N.GetPlayerWorldPos()
-    if not (pInst and pwx and pwy) then
+    local nowMM = GetTime and GetTime() or 0
+    if pInst and pwx and pwy then
+        lastPosInst, lastPosWX, lastPosWY, lastPosAt = pInst, pwx, pwy, nowMM
+    elseif lastPosInst and lastPosWX and lastPosWY and (nowMM - lastPosAt) <= 1.5
+        and not (IsInInstance and select(1, IsInInstance())) then
+        -- Brief grace across zone borders / mountain flight gaps so chevrons don't blink out
+        pInst, pwx, pwy = lastPosInst, lastPosWX, lastPosWY
+    else
         HideAll()
         return
     end
 
     -- Cache infrequent minimap CVar/layout reads (~2 Hz instead of every tick!)
-    local nowMM = GetTime and GetTime() or 0
     if not overlay._mmMetaAt or (nowMM - overlay._mmMetaAt) >= 0.25 then
         overlay._mmMetaAt = nowMM
         overlay._mmRotate = (GetCVar and GetCVar("rotateMinimap") == "1") and true or false
@@ -701,7 +708,8 @@ overlay:SetScript("OnUpdate", function(_, dt)
     -- =========================================================================
     -- 2. Curved Route Trail (only while traveling > 12 yd)
     -- =========================================================================
-    if (WF.db and WF.db.routePaused) or not (showTrail and t and pts and #pts >= 2) then
+    local isPaused = WF.db and WF.db.routePaused and not (WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive())
+    if isPaused or not (showTrail and t and pts and #pts >= 2) then
         HideMarkers()
         HideRibbon()
         HideEndpoint()

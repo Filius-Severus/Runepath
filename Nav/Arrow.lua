@@ -94,7 +94,8 @@ f:SetScript("OnUpdate", function(_, dt)
     local stepDt = arrowAcc
     arrowAcc = 0
 
-    if not (WF.db and WF.db.customArrow) or (WF.db and WF.db.routePaused) then
+    local isPaused = WF.db and WF.db.routePaused and not (WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive())
+    if not (WF.db and WF.db.customArrow) or isPaused then
         f:Hide()
         return
     end
@@ -210,7 +211,8 @@ end
 
 function Arrow.RefreshVisibility()
     Arrow.ApplyScale()
-    if WF.db and WF.db.customArrow and not WF.db.routePaused and WF.Nav and WF.Nav.target then
+    local isPaused = WF.db and WF.db.routePaused and not (WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive())
+    if WF.db and WF.db.customArrow and not isPaused and WF.Nav and WF.Nav.target then
         f:Show()
     else
         f:Hide()

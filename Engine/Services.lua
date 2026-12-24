@@ -96,6 +96,9 @@ local function ClassifyNpc(npc, isHorde, playerClassSub)
     if s:find("flight master", 1, true)
        or (not isHorde and (s:find("gryphon master", 1, true) or s:find("hippogryph master", 1, true)))
        or (isHorde and (s:find("wind rider master", 1, true) or s:find("bat handler", 1, true))) then
+        if nameLow:find("debug", 1, true) or nameLow:find("nyi", 1, true) or nameLow:find("<ph>", 1, true) then
+            return nil
+        end
         return "flight"
     end
 
@@ -135,6 +138,75 @@ end
 -- =============================================================================
 local activeTaxiFlight = nil -- { fromId = number, startedAt = number }
 
+local DISCOVERED_TAXI_TYPE = {
+    CURRENT     = true,
+    REACHABLE   = true,
+    UNREACHABLE = true,
+}
+
+-- Per-character flight path memory keyed by UnitGUID("player") (never mixes alts or factions).
+-- Learned automatically on TAXIMAP_OPENED, ERR_NEWTAXIPATH, and taxi landings.
+local function GetCharFlightStore()
+    if not WF.db then return nil end
+    local guid = (UnitGUID and UnitGUID("player")) or nil
+    if not guid or guid == "" then return nil end
+    WF.db.knownFlights = WF.db.knownFlights or {}
+    local store = WF.db.knownFlights[guid]
+    if type(store) ~= "table" then
+        store = { ids = {}, seenCont = {} }
+        WF.db.knownFlights[guid] = store
+    end
+    if type(store.ids) ~= "table" then store.ids = {} end
+    if type(store.seenCont) ~= "table" then store.seenCont = {} end
+    return store
+end
+
+function Svc.HasSeenContinentFlights(instID)
+    if instID == nil then return false end
+    local store = GetCharFlightStore()
+    return (store and store.seenCont[instID] == true) or false
+end
+
+function Svc.IsFlightKnown(npcId, instID)
+    if not npcId then return false end
+    local store = GetCharFlightStore()
+    if not store or (instID ~= nil and not store.seenCont[instID]) then
+        return true
+    end
+    return store.ids[npcId] == true
+end
+
+local function ProjectWorldToContinent(instID, wx, wy, contMapID)
+    if not (contMapID and instID and wx and wy and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D) then
+        return nil, nil
+    end
+    local ok, _, mPos = pcall(C_Map.GetMapPosFromWorldPos, instID, CreateVector2D(wx, wy), contMapID)
+    if ok and mPos and mPos.GetXY then
+        return mPos:GetXY()
+    end
+    return nil, nil
+end
+
+-- Auto-detect live TaxiNodePosition Y polarity using the CURRENT flight node vs real continent Y.
+-- (Works cleanly across ANY WoW client version or map polarity.)
+local function DetectTaxiYFlip(num, playerCY)
+    if not (playerCY and TaxiNodePosition and TaxiNodeGetType) then
+        return true
+    end
+    for i = 1, num do
+        if TaxiNodeGetType(i) == "CURRENT" then
+            local _, curNY = TaxiNodePosition(i)
+            if curNY then
+                local errDirect = math.abs(curNY - playerCY)
+                local errFlip = math.abs((1 - curNY) - playerCY)
+                return (errFlip < errDirect)
+            end
+            break
+        end
+    end
+    return true
+end
+
 local function FindFlightMasterNear(pInst, pwx, pwy, maxYd)
     Svc.EnsureIndex()
     local flights = Svc.byKind["flight"]
@@ -153,6 +225,90 @@ local function FindFlightMasterNear(pInst, pwx, pwy, maxYd)
     return best, bestD
 end
 
+local function RecordFlightMasterHere(pInst, pwx, pwy)
+    local store = GetCharFlightStore()
+    if not (store and pInst and pwx and pwy) then return false end
+    local fm = FindFlightMasterNear(pInst, pwx, pwy, 220)
+    if fm and fm.id and not store.ids[fm.id] then
+        store.ids[fm.id] = true
+        return true
+    end
+    return false
+end
+
+local function RecordDiscoveredTaxiNodes()
+    local store = GetCharFlightStore()
+    if not (store and NumTaxiNodes and TaxiNodeGetType and TaxiNodePosition) then return false end
+    local num = NumTaxiNodes() or 0
+    if num <= 0 then return false end
+    if not (WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.MapToWorld) then return false end
+
+    local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+    if not (pInst and pwx and pwy) then return false end
+    local contMapID = (pInst == 0 and 1415) or (pInst == 1 and 1414) or nil
+    if not contMapID then return false end
+
+    Svc.EnsureIndex()
+    local flights = Svc.byKind["flight"]
+    if not flights or #flights == 0 then return false end
+
+    -- Project all friendly Flight Masters on this continent once and cache (cx, cy)
+    for i = 1, #flights do
+        local f = flights[i]
+        if not f.instID then
+            f.instID, f.wx, f.wy = WF.Nav.MapToWorld(f.mapID, f.x, f.y)
+        end
+        if f.instID == pInst and f.wx and f.wy and not (f.cx and f.cy) then
+            f.cx, f.cy = ProjectWorldToContinent(pInst, f.wx, f.wy, contMapID)
+        end
+    end
+
+    local _, playerCY = ProjectWorldToContinent(pInst, pwx, pwy, contMapID)
+    local invertTaxiY = DetectTaxiYFlip(num, playerCY)
+    local added = false
+    local matchedAny = false
+
+    for i = 1, num do
+        local nType = TaxiNodeGetType(i)
+        if DISCOVERED_TAXI_TYPE[nType] then
+            local matched = nil
+            if nType == "CURRENT" then
+                matched = FindFlightMasterNear(pInst, pwx, pwy, 220)
+            end
+            if not matched then
+                local nx, ny = TaxiNodePosition(i)
+                if nx and ny then
+                    local ty = invertTaxiY and (1 - ny) or ny
+                    local bestD = 0.038
+                    for j = 1, #flights do
+                        local f = flights[j]
+                        if f.instID == pInst and f.cx and f.cy then
+                            local d = math.sqrt((f.cx - nx) ^ 2 + (f.cy - ty) ^ 2)
+                            if d < bestD then
+                                bestD = d
+                                matched = f
+                            end
+                        end
+                    end
+                end
+            end
+            if matched and matched.id then
+                matchedAny = true
+                if not store.ids[matched.id] then
+                    store.ids[matched.id] = true
+                    added = true
+                end
+            end
+        end
+    end
+
+    if matchedAny and not store.seenCont[pInst] then
+        store.seenCont[pInst] = true
+        added = true
+    end
+    return added
+end
+
 local function EstimateHopSeconds(fromFM, toFM, straightDist)
     local ft = WF.db and WF.db.flightTimes
     if ft and fromFM and toFM and fromFM.id and toFM.id then
@@ -168,8 +324,16 @@ end
 local taxiTimer = CreateFrame("Frame")
 taxiTimer:RegisterEvent("PLAYER_CONTROL_LOST")
 taxiTimer:RegisterEvent("PLAYER_CONTROL_GAINED")
-taxiTimer:SetScript("OnEvent", function(_, event)
+taxiTimer:RegisterEvent("UI_INFO_MESSAGE")
+taxiTimer:SetScript("OnEvent", function(_, event, _, message)
     if not (WF.Nav and WF.Nav.GetPlayerWorldPos) then return end
+    if event == "UI_INFO_MESSAGE" then
+        if message ~= nil and _G.ERR_NEWTAXIPATH and message == _G.ERR_NEWTAXIPATH then
+            local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+            RecordFlightMasterHere(pInst, pwx, pwy)
+        end
+        return
+    end
     local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
     local now = GetTime and GetTime() or 0
     if event == "PLAYER_CONTROL_LOST" then
@@ -180,6 +344,7 @@ taxiTimer:SetScript("OnEvent", function(_, event)
                     local fm = FindFlightMasterNear(pInst, pwx, pwy, 220)
                     if fm and fm.id then
                         activeTaxiFlight = { fromId = fm.id, startedAt = GetTime and GetTime() or now }
+                        RecordFlightMasterHere(pInst, pwx, pwy)
                     end
                 end
             end)
@@ -188,9 +353,13 @@ taxiTimer:SetScript("OnEvent", function(_, event)
         local elapsed = now - activeTaxiFlight.startedAt
         local fromId = activeTaxiFlight.fromId
         activeTaxiFlight = nil
+        local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+        local fm = FindFlightMasterNear(pInst, pwx, pwy, 220)
+        if fm and fm.id then
+            local store = GetCharFlightStore()
+            if store then store.ids[fm.id] = true end
+        end
         if elapsed >= 5 and elapsed <= 3600 then
-            local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
-            local fm = FindFlightMasterNear(pInst, pwx, pwy, 220)
             if fm and fm.id and fm.id ~= fromId and WF.db then
                 WF.db.flightTimes = WF.db.flightTimes or {}
                 local key = tostring(fromId) .. ":" .. tostring(fm.id)
@@ -233,6 +402,8 @@ function Svc.EvaluateFlightSavings(walkDistYd, targetMapID, targetX, targetY)
 
     local bestStart, bestStartD = nil, math.huge
     local bestEnd, bestEndD = nil, math.huge
+    local store = GetCharFlightStore()
+    local filterKnown = (store and store.seenCont[pInst] == true) or false
     for i = 1, #flights do
         local f = flights[i]
         if not f.instID then
@@ -241,8 +412,10 @@ function Svc.EvaluateFlightSavings(walkDistYd, targetMapID, targetX, targetY)
         if f.instID == pInst and f.wx and f.wy then
             local ds = math.sqrt((f.wx - pwx) ^ 2 + (f.wy - pwy) ^ 2)
             if ds < bestStartD then bestStartD, bestStart = ds, f end
-            local de = math.sqrt((f.wx - twx) ^ 2 + (f.wy - twy) ^ 2)
-            if de < bestEndD then bestEndD, bestEnd = de, f end
+            if (not filterKnown) or (f.id and store.ids[f.id]) then
+                local de = math.sqrt((f.wx - twx) ^ 2 + (f.wy - twy) ^ 2)
+                if de < bestEndD then bestEndD, bestEnd = de, f end
+            end
         end
     end
     if not (bestStart and bestEnd and bestStart ~= bestEnd) then return nil end
@@ -441,12 +614,12 @@ local function ApplyNextJourneyStage()
     local sameZoneAlready = (curMapNow and fin.mapID and curMapNow == fin.mapID) and true or false
     if not sameZoneAlready and pInst and tInst and pInst == tInst and pwx and pwy and twx and twy and not j.usedFlightSameCont and fin.service ~= "flight" then
         local dist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
-        local saved = Svc.EvaluateFlightSavings(dist, fin.mapID, fin.x, fin.y)
+        local saved, fmDest = Svc.EvaluateFlightSavings(dist, fin.mapID, fin.x, fin.y)
         if saved then
             local fm, fmDist = Svc.FindNearest("flight")
-            if WF.Log then WF.Log("TRAVEL", string.format("stage:flight fm=%s fmDist=%s dist=%.0f saved=%s", tostring(fm and fm.name), tostring(fmDist and math.floor(fmDist)), dist, tostring(saved))) end
+            if WF.Log then WF.Log("TRAVEL", string.format("stage:flight fm=%s fmDist=%s destFM=%s dist=%.0f saved=%s", tostring(fm and fm.name), tostring(fmDist and math.floor(fmDist)), tostring(fmDest and fmDest.name), dist, tostring(saved))) end
             if fm and (fmDist or 9999) < dist * 0.45 then
-                local destZone = WF.Data.GetMapName(fin.mapID)
+                local destZone = (fmDest and fmDest.mapID and WF.Data.GetMapName(fmDest.mapID)) or WF.Data.GetMapName(fin.mapID)
                 WF.Nav.SetManualTarget({
                     kind    = "service",
                     service = "flight",
@@ -460,6 +633,7 @@ local function ApplyNextJourneyStage()
                         destZone, math.floor(saved / 60), saved % 60, fin.npcName or ""),
                 })
                 j.stage = "flight_to_dest"
+                j.destFM = fmDest
                 return
             end
         end
@@ -663,14 +837,6 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
                 ApplyNextJourneyStage()
                 if WF.GuideFrame then WF.GuideFrame.Refresh() end
             end
-        elseif j.stage == "final" and j.finalStep and j.finalStep.kind == "service" then
-            local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
-            local tInst, twx, twy = WF.Nav.MapToWorld(j.finalStep.mapID, j.finalStep.x, j.finalStep.y)
-            if j.wasOnTaxi or (pInst == tInst and pwx and twx and math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2) < 45) then
-                Svc.journey = nil
-                if WF.Nav and WF.Nav.ClearManualTarget then WF.Nav.ClearManualTarget(true) end
-                if WF.GuideFrame then WF.GuideFrame.Refresh() end
-            end
         end
     end
 end)
@@ -715,6 +881,7 @@ local function GetRoutableTargetStep()
     end
     return nil
 end
+Svc.GetRoutableTargetStep = GetRoutableTargetStep
 
 -- Trigger auto-flight routing seamlessly whenever the quest route updates
 WF.On("ROUTE_UPDATED", function()
@@ -751,38 +918,78 @@ local function GetDesiredFlightDestination()
     local j = Svc.journey
     if j then
         if j.stage == "flight_to_port" and j.port then
-            return j.port.mapID, j.port.x, j.port.y
+            return j.port.mapID, j.port.x, j.port.y, nil
         elseif j.finalStep and j.finalStep.mapID then
-            return j.finalStep.mapID, j.finalStep.x, j.finalStep.y
+            return j.finalStep.mapID, j.finalStep.x, j.finalStep.y, j.destFM
         end
     end
     local step = (WF.Router and WF.Router.steps and WF.Router.steps[1]) or (WF.Nav and WF.Nav.target)
     if step and step.mapID and step.x and step.y then
-        return step.mapID, step.x, step.y
+        return step.mapID, step.x, step.y, nil
     end
     return nil
 end
 
+local function IsPausedBlockingTravel()
+    if not (WF.db and WF.db.routePaused) then return false end
+    if WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive() then
+        return false
+    end
+    return true
+end
+
 local function HighlightTaxiDestination()
     HideTaxiBeacon()
-    if WF.db and WF.db.routePaused then return end
+    if IsPausedBlockingTravel() then return end
     if not (NumTaxiNodes and TaxiNodeGetType and TaxiNodeName) then return end
     local num = NumTaxiNodes() or 0
     if num <= 0 then return end
 
-    local destMapID, destX, destY = GetDesiredFlightDestination()
+    local destMapID, destX, destY, destFM = GetDesiredFlightDestination()
     if not (destMapID and destX and destY) then return end
 
     -- Only highlight if destination is on the same continent as player (or via port on same continent)
-    local pInst = WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.GetPlayerWorldPos()
-    local tInst, twx, twy = WF.Nav and WF.Nav.MapToWorld and WF.Nav.MapToWorld(destMapID, destX, destY)
+    local pInst, pwx, pwy = nil, nil, nil
+    if WF.Nav and WF.Nav.GetPlayerWorldPos then
+        pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+    end
+    local tInst, twx, twy = nil, nil, nil
+    if WF.Nav and WF.Nav.MapToWorld then
+        tInst, twx, twy = WF.Nav.MapToWorld(destMapID, destX, destY)
+    end
     if pInst and tInst and pInst ~= tInst then
         local port = FindNearestTransitPort(pInst, tInst)
         if port then
-            destMapID, destX, destY = port.mapID, port.x, port.y
+            destMapID, destX, destY, destFM = port.mapID, port.x, port.y, nil
             tInst, twx, twy = WF.Nav.MapToWorld(destMapID, destX, destY)
         else
             return
+        end
+    end
+
+    -- Ignore stale destFM if this character's flight scan proved it isn't discovered yet
+    if destFM and tInst and not Svc.IsFlightKnown(destFM.id, tInst) then
+        destFM = nil
+    end
+
+    -- Also resolve the nearest friendly (and discovered, once scanned) Flight Master to the destination
+    if (not destFM) and tInst and twx and twy then
+        Svc.EnsureIndex()
+        local flights = Svc.byKind["flight"]
+        if flights then
+            local store = GetCharFlightStore()
+            local filterKnown = (store and store.seenCont[tInst] == true) or false
+            local bestD = math.huge
+            for i = 1, #flights do
+                local f = flights[i]
+                if not f.instID then
+                    f.instID, f.wx, f.wy = WF.Nav.MapToWorld(f.mapID, f.x, f.y)
+                end
+                if f.instID == tInst and f.wx and f.wy and ((not filterKnown) or (f.id and store.ids[f.id])) then
+                    local de = math.sqrt((f.wx - twx) ^ 2 + (f.wy - twy) ^ 2)
+                    if de < bestD then bestD, destFM = de, f end
+                end
+            end
         end
     end
 
@@ -816,22 +1023,48 @@ local function HighlightTaxiDestination()
         ["vale"] = true, ["marsh"] = true, ["swamp"] = true, ["bay"] = true,
     }
 
-    local destZoneLow = NormalizeText(WF.Data.GetMapName(destMapID) or "")
-    local destTokens = {}
-    for w in destZoneLow:gmatch("[a-z]+") do
-        if #w >= 5 and not GENERIC_ZONE_WORDS[w] then
-            destTokens[#destTokens + 1] = w
+    local function TokenizeZone(mapID)
+        local low = NormalizeText((mapID and WF.Data.GetMapName(mapID)) or "")
+        local toks = {}
+        for w in low:gmatch("[a-z]+") do
+            if #w >= 5 and not GENERIC_ZONE_WORDS[w] then
+                toks[#toks + 1] = w
+            end
         end
+        return low, toks
     end
 
-    -- Project target world pos to continent map [0..1] for accurate geometric selection & tie-breaking
+    local destZoneLow, destTokens = TokenizeZone(destMapID)
+    local fmZoneLow, fmTokens = "", {}
+    if destFM and destFM.mapID and destFM.mapID ~= destMapID then
+        fmZoneLow, fmTokens = TokenizeZone(destFM.mapID)
+    end
+
+    -- Project target & player world positions to continent map [0..1]
     local contMapID = (tInst == 0 and 1415) or (tInst == 1 and 1414) or nil
-    local targetCX, targetCY = nil, nil
-    if contMapID and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D and twx and twy then
-        local okP, _, mPos = pcall(C_Map.GetMapPosFromWorldPos, tInst, CreateVector2D(twx, twy), contMapID)
-        if okP and mPos and mPos.GetXY then
-            targetCX, targetCY = mPos:GetXY()
+    local targetCX, targetCY = ProjectWorldToContinent(tInst, twx, twy, contMapID)
+    local _, playerCY = nil, nil
+    if pInst == tInst then
+        _, playerCY = ProjectWorldToContinent(pInst, pwx, pwy, contMapID)
+    end
+    local invertTaxiY = DetectTaxiYFlip(num, playerCY)
+
+    local function ScoreZoneMatch(low, zLow, toks, fullBonus, baseBonus, perTok)
+        if zLow ~= "" and low:find(zLow, 1, true) then
+            return fullBonus
         end
+        if #toks > 0 then
+            local matched = 0
+            for ti = 1, #toks do
+                if low:find(toks[ti], 1, true) then
+                    matched = matched + 1
+                end
+            end
+            if matched > 0 then
+                return math.min(fullBonus - 15, baseBonus + matched * perTok)
+            end
+        end
+        return 0
     end
 
     local bestIdx, bestScore, bestName = nil, -1e9, nil
@@ -839,28 +1072,18 @@ local function HighlightTaxiDestination()
         if TaxiNodeGetType(i) == "REACHABLE" then
             local rawName = TaxiNodeName(i) or ""
             local low = NormalizeText(rawName)
-            local score = 0
-
-            if destZoneLow ~= "" and low:find(destZoneLow, 1, true) then
-                score = score + 110
-            elseif #destTokens > 0 then
-                local matched = 0
-                for ti = 1, #destTokens do
-                    if low:find(destTokens[ti], 1, true) then
-                        matched = matched + 1
-                    end
-                end
-                if matched > 0 then
-                    score = score + math.min(95, 55 + matched * 35)
-                end
+            local score = ScoreZoneMatch(low, destZoneLow, destTokens, 140, 55, 35)
+            if fmZoneLow ~= "" then
+                local fmScore = ScoreZoneMatch(low, fmZoneLow, fmTokens, 125, 50, 30)
+                if fmScore > score then score = fmScore end
             end
 
             if targetCX and targetCY and TaxiNodePosition then
                 local nx, ny = TaxiNodePosition(i)
                 if nx and ny then
-                    -- Note: TaxiNodePosition Y is 0=bottom..1=top on Classic TaxiFrame
-                    local d1 = math.sqrt((nx - targetCX) ^ 2 + ((1 - ny) - targetCY) ^ 2)
-                    score = score - d1 * 320
+                    local ty = invertTaxiY and (1 - ny) or ny
+                    local d1 = math.sqrt((nx - targetCX) ^ 2 + (ty - targetCY) ^ 2)
+                    score = score - d1 * 480
                 end
             end
 
@@ -941,7 +1164,7 @@ end
 
 Svc.HideTaxiBeacon = HideTaxiBeacon
 function Svc.RefreshTaxiBeacon()
-    if WF.db and WF.db.routePaused then
+    if IsPausedBlockingTravel() then
         HideTaxiBeacon()
         return
     end
@@ -957,10 +1180,18 @@ taxiMapWatcher:RegisterEvent("TAXIMAP_OPENED")
 taxiMapWatcher:RegisterEvent("TAXIMAP_CLOSED")
 taxiMapWatcher:SetScript("OnEvent", function(_, event)
     if event == "TAXIMAP_OPENED" then
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0.05, HighlightTaxiDestination)
-        else
+        local function onOpen()
+            local changed = RecordDiscoveredTaxiNodes()
             HighlightTaxiDestination()
+            if changed and Svc.journey and Svc.journey.stage == "flight_to_dest" and WF.GuideFrame and WF.GuideFrame.Refresh then
+                ApplyNextJourneyStage()
+                WF.GuideFrame.Refresh()
+            end
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.05, onOpen)
+        else
+            onOpen()
         end
     else
         HideTaxiBeacon()
@@ -975,6 +1206,9 @@ function Svc.Go(kind, label)
     end
 
     local title = (label or kind) .. " — " .. (npc.name or "")
+    if WF.Places and WF.Places.BeginTempTravel then
+        WF.Places.BeginTempTravel()
+    end
     local step = {
         kind      = "service",
         service   = kind,
@@ -992,7 +1226,13 @@ function Svc.Go(kind, label)
         usedFlightToPort   = false,
     }
     ApplyNextJourneyStage()
+    if WF.Arrow and WF.Arrow.RefreshVisibility then WF.Arrow.RefreshVisibility() end
+    if WF.Waypoint3D and WF.Waypoint3D.Sync then WF.Waypoint3D.Sync(true) end
+    if WF.Services and WF.Services.RefreshTaxiBeacon then WF.Services.RefreshTaxiBeacon() end
+    if WF.MinimapTrail and WF.MinimapTrail.Refresh then WF.MinimapTrail.Refresh() end
+    if WF.WorldMapTrail and WF.WorldMapTrail.Draw then WF.WorldMapTrail.Draw() end
     if WF.GuideFrame then WF.GuideFrame.Refresh() end
+    if WF.GuideFrame and WF.GuideFrame.UpdateXpStrip then WF.GuideFrame.UpdateXpStrip() end
     if crossCont then
         WF.Print(string.format(
             WF.L("Multi-stage route to |cFFFFFFFF%s|r (%s) — follow the boat/zeppelin steps!",
@@ -1175,20 +1415,9 @@ local function AutoRepairAndSell()
     end
 end
 
-local function ReturnToGuideIfService(matchFn)
-    local mt = WF.Nav and WF.Nav.manualTarget
-    if not (mt and mt.kind == "service" and mt.service) then return end
-    if matchFn(mt.service) then
-        WF.Nav.ClearManualTarget()
-        if WF.GuideFrame then WF.GuideFrame.Refresh() end
-        if WF.RadarFrame and _G.RunepathRadarFrame and _G.RunepathRadarFrame:IsShown() then
-            WF.RadarFrame.Refresh()
-        end
-        WF.Print(WF.L("Service complete — returning to your guide.", "Servicio completado — volviendo a tu guía."))
-    end
-end
-
--- React to death, resurrection, durability, bags & service completion immediately
+-- React to death, resurrection, durability, bags & service auto-repair/sell.
+-- Services & Places are NEVER auto-cancelled on closing vendor/bank/AH/trainer/flight/gossip frames;
+-- the user cancels explicitly with the X button.
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_DEAD")
 ev:RegisterEvent("PLAYER_ALIVE")
@@ -1217,25 +1446,12 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         end
     elseif event == "MERCHANT_SHOW" then
         AutoRepairAndSell()
-    elseif event == "MERCHANT_CLOSED" then
-        ReturnToGuideIfService(function(s) return s == "repair" or s == "vendor" end)
-    elseif event == "BANKFRAME_CLOSED" then
-        ReturnToGuideIfService(function(s) return s == "bank" end)
-    elseif event == "AUCTION_HOUSE_CLOSED" then
-        ReturnToGuideIfService(function(s) return s == "auction" end)
     elseif event == "TRAINER_CLOSED" then
         Svc.trainReminderLevel = nil
-        ReturnToGuideIfService(function(s)
-            return s == "class" or s == "blacksmithing" or s == "tailoring" or s == "alchemy"
-                or s == "enchanting" or s == "engineering" or s == "leatherworking"
-                or s == "mining" or s == "herbalism" or s == "skinning"
-                or s == "firstaid" or s == "cooking" or s == "fishing"
-        end)
-    elseif event == "TAXIMAP_CLOSED" then
-        -- Only auto-clear manual Services->Flight stops; auto-travel flights are managed by takeoff & landing events!
-        if not (Svc.journey and Svc.journey.isAuto) then
-            ReturnToGuideIfService(function(s) return s == "flight" end)
-        end
+        if WF.GuideFrame then WF.GuideFrame.Refresh() end
+    elseif event == "MERCHANT_CLOSED" or event == "BANKFRAME_CLOSED" or event == "AUCTION_HOUSE_CLOSED" or event == "TAXIMAP_CLOSED" or event == "GOSSIP_CLOSED" then
+        -- Intentionally keep the active service/place route alive until the user cancels with the X button.
+        return
     elseif event == "PLAYER_CONTROL_LOST" then
         if C_Timer and C_Timer.After then
             C_Timer.After(0.25, function()
@@ -1262,8 +1478,6 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         end
         C_Timer.After(0.35, VerifyAfterLanding)
         C_Timer.After(1.20, VerifyAfterLanding)
-    elseif event == "GOSSIP_CLOSED" then
-        ReturnToGuideIfService(function(s) return s == "inn" end)
     elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" or event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
         local function TrySyncTravel()
             if WF.Nav then WF.Nav.ResolveTarget() end
