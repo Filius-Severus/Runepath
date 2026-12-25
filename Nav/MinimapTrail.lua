@@ -501,7 +501,7 @@ overlay:SetScript("OnUpdate", function(_, dt)
     end
 
     acc = acc + dt
-    if acc < 0.08 then return end -- silky 12.5 Hz, zero stutter
+    if acc < 0.06 then return end -- crisp ~16.7 Hz while mounted, negligible CPU
     local stepDt = acc
     acc = 0
 
@@ -727,9 +727,19 @@ overlay:SetScript("OnUpdate", function(_, dt)
             local visSegs = {}
             local totalVisLen = 0
 
-            for i = 1, #pts - 1 do
-                local x1, y1 = WorldToPx(pts[i].wx, pts[i].wy)
-                local x2, y2 = WorldToPx(pts[i + 1].wx, pts[i + 1].wy)
+            -- Anchor ribbon cleanly to the player's live arrow when slightly off-center (<= 26 px)
+            local lx1, ly1 = WorldToPx(pts[1].wx, pts[1].wy)
+            local leadLen = math.sqrt(lx1 * lx1 + ly1 * ly1)
+            local rStart = (leadLen > 1.5 and leadLen <= 26) and 0 or 1
+
+            for i = rStart, #pts - 1 do
+                local x1, y1, x2, y2
+                if i == 0 then
+                    x1, y1, x2, y2 = 0, 0, lx1, ly1
+                else
+                    x1, y1 = WorldToPx(pts[i].wx, pts[i].wy)
+                    x2, y2 = WorldToPx(pts[i + 1].wx, pts[i + 1].wy)
+                end
                 local cx1, cy1, cx2, cy2 = ClipSegmentToFace(x1, y1, x2, y2, halfW, halfH, isSq)
                 if cx1 and segIdx < MAX_SEGS then
                     local len = math.sqrt((cx2 - cx1) ^ 2 + (cy2 - cy1) ^ 2)
@@ -809,11 +819,22 @@ overlay:SetScript("OnUpdate", function(_, dt)
 
             flowPhase = (flowPhase + stepDt * 20) % spacing
             local mIdx = 0
-            local carry = 12 + flowPhase
+            local carry = 4 + flowPhase
 
-            for i = 1, #pts - 1 do
-                local x1, y1 = WorldToPx(pts[i].wx, pts[i].wy)
-                local x2, y2 = WorldToPx(pts[i + 1].wx, pts[i + 1].wy)
+            -- Lead-in from live player arrow (0,0) to corridor start when close (<= 26 px)
+            -- so chevrons/dots stay anchored to the player instead of drifting off on wide roads (zero alloc!).
+            local lx1, ly1 = WorldToPx(pts[1].wx, pts[1].wy)
+            local leadLen = math.sqrt(lx1 * lx1 + ly1 * ly1)
+            local mStart = (leadLen > 1.5 and leadLen <= 26) and 0 or 1
+
+            for i = mStart, #pts - 1 do
+                local x1, y1, x2, y2
+                if i == 0 then
+                    x1, y1, x2, y2 = 0, 0, lx1, ly1
+                else
+                    x1, y1 = WorldToPx(pts[i].wx, pts[i].wy)
+                    x2, y2 = WorldToPx(pts[i + 1].wx, pts[i + 1].wy)
+                end
                 local dx, dy = x2 - x1, y2 - y1
                 local segLen = math.sqrt(dx * dx + dy * dy)
 

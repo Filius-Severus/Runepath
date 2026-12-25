@@ -39,9 +39,16 @@ local etaBadge = toast:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(etaBadge, 9.5)
 etaBadge:SetPoint("LEFT", eyebrow, "RIGHT", 8, 0)
 
+local activeMode = "toast" -- "toast" | "advice"
+
 local btnClose = WF.Theme.CreateButton(toast, 18, 18, "x")
 btnClose:SetPoint("TOPRIGHT", toast, "TOPRIGHT", -8, -7)
-btnClose:SetScript("OnClick", function() toast:Hide() end)
+btnClose:SetScript("OnClick", function()
+    toast:Hide()
+    if activeMode == "advice" and WF.Orchestrator and WF.Orchestrator.DeclineCrossAdvice then
+        WF.Orchestrator.DeclineCrossAdvice()
+    end
+end)
 
 local titleLbl = toast:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(titleLbl, 13)
@@ -61,8 +68,22 @@ local btnStay = WF.Theme.CreateButton(toast, 102, 24, WF.L("Stay Here", "Quedarm
 btnStay:SetPoint("RIGHT", toast, "RIGHT", -12, -5)
 btnStay:SetScript("OnClick", function()
     toast:Hide()
-    if WF.Orchestrator and WF.Orchestrator.UndoLastTransition then
+    if activeMode == "advice" then
+        if WF.Orchestrator and WF.Orchestrator.DeclineCrossAdvice then
+            WF.Orchestrator.DeclineCrossAdvice()
+        end
+    elseif WF.Orchestrator and WF.Orchestrator.UndoLastTransition then
         WF.Orchestrator.UndoLastTransition()
+    end
+end)
+
+local btnAccept = WF.Theme.CreateButton(toast, 108, 24, WF.L("Cross Over", "Ir allí"))
+btnAccept:SetPoint("RIGHT", btnStay, "LEFT", -6, 0)
+btnAccept:Hide()
+btnAccept:SetScript("OnClick", function()
+    toast:Hide()
+    if WF.Orchestrator and WF.Orchestrator.AcceptCrossAdvice then
+        WF.Orchestrator.AcceptCrossAdvice()
     end
 end)
 
@@ -86,6 +107,7 @@ local function ApplyTheme()
     reasonLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     btnClose:ApplyTheme()
     btnStay:ApplyTheme()
+    btnAccept:ApplyTheme()
 end
 
 local hideAt = 0
@@ -93,10 +115,12 @@ local hovered = false
 toast:SetScript("OnEnter", function() hovered = true end)
 toast:SetScript("OnLeave", function()
     hovered = false
-    hideAt = ((GetTime and GetTime()) or 0) + 4.0
+    if activeMode == "toast" then
+        hideAt = ((GetTime and GetTime()) or 0) + 4.0
+    end
 end)
 toast:SetScript("OnUpdate", function()
-    if not hovered and hideAt > 0 and ((GetTime and GetTime()) or 0) >= hideAt then
+    if activeMode == "toast" and not hovered and hideAt > 0 and ((GetTime and GetTime()) or 0) >= hideAt then
         hideAt = 0
         toast:Hide()
     end
@@ -115,6 +139,17 @@ function OP.Refresh(tr)
         return
     end
 
+    activeMode = "toast"
+    toast:SetSize(404, 72)
+    eyebrow:SetText("ORCHESTRATOR")
+    btnStay:SetText(WF.L("Stay Here", "Quedarme aquí"))
+    btnStay:SetWidth(102)
+    btnStay:ClearAllPoints()
+    btnStay:SetPoint("RIGHT", toast, "RIGHT", -12, -5)
+    btnAccept:Hide()
+    titleLbl:SetPoint("RIGHT", toast, "RIGHT", -118, 0)
+    reasonLbl:SetPoint("RIGHT", toast, "RIGHT", -118, 0)
+
     ApplyTheme()
     local t = tr.target
     etaBadge:SetText("•  " .. tostring(t.travelLabel or ""))
@@ -129,8 +164,52 @@ function OP.Refresh(tr)
     end
 end
 
+function OP.ShowCrossAdvice(adv)
+    if not adv or not adv.target then
+        toast:Hide()
+        return
+    end
+    if WF.db and WF.db.routePaused then
+        toast:Hide()
+        return
+    end
+    if WF.WelcomeFrame and WF.WelcomeFrame.IsShown and WF.WelcomeFrame.IsShown() then
+        return
+    end
+
+    activeMode = "advice"
+    hideAt = 0
+    toast:SetSize(444, 86)
+    eyebrow:SetText(WF.L("ORCHESTRATOR • OTHER CONTINENT", "ORCHESTRATOR • OTRO CONTINENTE"))
+    btnStay:SetText(WF.L("Stay Here", "Seguir aquí"))
+    btnStay:SetWidth(88)
+    btnStay:ClearAllPoints()
+    btnStay:SetPoint("BOTTOMRIGHT", toast, "BOTTOMRIGHT", -12, 10)
+    btnAccept:SetText(WF.L("Go There", "Ir allí"))
+    btnAccept:SetWidth(88)
+    btnAccept:ClearAllPoints()
+    btnAccept:SetPoint("RIGHT", btnStay, "LEFT", -6, 0)
+    btnAccept:Show()
+    titleLbl:SetPoint("RIGHT", toast, "RIGHT", -28, 0)
+    reasonLbl:SetPoint("RIGHT", toast, "RIGHT", -202, 0)
+
+    ApplyTheme()
+    local t = adv.target
+    etaBadge:SetText("•  " .. tostring(t.travelLabel or ""))
+    titleLbl:SetText(string.format("%s  |cFFFFE066%s|r?", WF.L("Cross to", "¿Cruzar a"), tostring(t.name or "?")))
+    reasonLbl:SetText(adv.blockSummary or adv.reason or "")
+
+    if WF.Theme and WF.Theme.Anim then
+        WF.Theme.Anim.Show(toast, "pop")
+    else
+        toast:Show()
+    end
+end
+
 function OP.ShowIfPending()
-    -- No blocking pending popup in pure autopilot mode
+    if WF.Orchestrator and WF.Orchestrator.pendingAdvice then
+        OP.ShowCrossAdvice(WF.Orchestrator.pendingAdvice)
+    end
 end
 
 function OP.Hide()
@@ -140,6 +219,10 @@ end
 
 WF.On("ORCH_TRANSITION", function(tr)
     OP.Refresh(tr)
+end)
+
+WF.On("ORCH_CROSS_ADVICE", function(adv)
+    OP.ShowCrossAdvice(adv)
 end)
 
 WF.On("THEME_CHANGED", function()

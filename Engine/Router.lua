@@ -461,10 +461,13 @@ local function MakeStep(kind, questID, level, mapID, pt, extra)
         objs             = extra and extra.objs or nil,
         inCurrentSubZone = extra and extra.inCurrentSubZone or false,
         isBreadcrumb     = extra and extra.isBreadcrumb or false,
+        crossMapTurnIn   = extra and extra.crossMapTurnIn or false,
+        turnInMapID      = extra and extra.turnInMapID or nil,
         unlocksLocal     = extra and extra.unlocksLocal or false,
         overlapsField    = extra and extra.overlapsField or false,
         finishPt         = extra and extra.finishPt or nil,
         isPassiveGather  = extra and extra.isPassiveGather or false,
+        isOverLevel      = extra and extra.isOverLevel or false,
         inZone           = (not pt or not pt.mapID or pt.mapID == mapID),
     }
     return s
@@ -707,19 +710,28 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             local isPassiveGather = not (objPt and objPt.x and objPt.y)
             local liveObjs = WF.Data.GetLiveObjectives(qId)
             local qlvl = tonumber(aq.level)
+            local mobMax = objPt and tonumber(objPt.maxLvl) or nil
             local objDist = (not isPassiveGather and pMap == mapID and objPt and objPt.x and objPt.y)
                 and DistYards(startX, startY, objPt.x, objPt.y) or 9999
             local recentlyActive = (not isPassiveGather) and (qId == lastProgressQuestID)
                 and ((GetTime and GetTime() or 0) - lastProgressAt <= 60)
             local isHereNow = (not isPassiveGather) and ((objDist <= 115) or recentlyActive)
-            local isHigh = (not isHereNow) and qlvl and (qlvl > (playerLvl + 2)) and not WF.Engine.IsQuestInMode(qlvl, playerLvl, mode)
+            local overByQuest = qlvl and (qlvl >= (playerLvl + 2))
+            local overByMob = mobMax and (mobMax >= (playerLvl + 2))
+            local isOverSafe = (mode == "normal") and (overByQuest or overByMob or (objPt and objPt.isOverLevel == true))
+            local fp = aq.entry and aq.entry.finishPt or nil
+            local isCrossTurnIn = (fp and fp.mapID and fp.mapID ~= mapID) and true or false
+            local isHigh = (not recentlyActive) and (isOverSafe or ((not isHereNow) and qlvl and (qlvl > (playerLvl + 2)) and not WF.Engine.IsQuestInMode(qlvl, playerLvl, mode)))
             local bucket = (isHigh or isPassiveGather) and highField or fieldWork
             bucket[#bucket + 1] = MakeStep("objective", qId, aq.level, mapID, objPt, {
                 isGroup          = aq.entry and aq.entry.isGroup,
                 objs             = liveObjs,
-                inCurrentSubZone = (not isPassiveGather) and (sameSub or isHereNow),
-                finishPt         = aq.entry and aq.entry.finishPt or nil,
+                inCurrentSubZone = (not isPassiveGather) and (not isHigh) and (not isCrossTurnIn) and (sameSub or isHereNow),
+                finishPt         = fp,
                 isPassiveGather  = isPassiveGather,
+                isOverLevel      = isOverSafe and true or false,
+                crossMapTurnIn   = isCrossTurnIn,
+                turnInMapID      = isCrossTurnIn and fp.mapID or nil,
             })
         end
     end
@@ -734,11 +746,13 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                 local pt = entry.startPt
                 if pt and pt.mapID == mapID then
                     local isBC = IsBreadcrumbQuest(entry)
+                    local fp = entry.finishPt
+                    local isCrossTurnIn = (not isBC) and (fp and fp.mapID and fp.mapID ~= mapID) and true or false
                     local dFromPlayer = DistYards(startX, startY, pt.x, pt.y)
                     local qlvl = tonumber(entry.level)
                     local isHighAccept = qlvl and (qlvl >= (playerLvl + 2))
                     local overlaps = false
-                    if not isBC and not isHighAccept and #fieldWork > 0 and dFromPlayer <= 160 then
+                    if not isBC and not isCrossTurnIn and not isHighAccept and #fieldWork > 0 and dFromPlayer <= 160 then
                         local candObj = WF.Engine.ResolveObjectivePoint(entry.id, mapID, playerLvl, mode, safeMobs)
                         if candObj and candObj.mapID == mapID and candObj.x and candObj.y then
                             for _, fw in ipairs(fieldWork) do
@@ -753,8 +767,10 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     accepts[#accepts + 1] = MakeStep("accept", entry.id, entry.level, mapID, pt, {
                         isGroup          = entry.isGroup,
                         isBreadcrumb     = isBC,
+                        crossMapTurnIn   = isCrossTurnIn,
+                        turnInMapID      = isCrossTurnIn and fp.mapID or nil,
                         overlapsField    = overlaps,
-                        inCurrentSubZone = (not isBC) and (dFromPlayer <= 360),
+                        inCurrentSubZone = (not isBC) and (not isCrossTurnIn) and (dFromPlayer <= 360),
                     })
                 end
             end
@@ -785,6 +801,17 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
         s.loopRank = idx
     end
     highField = OrderNearest(highField, startX, startY)
+    table.sort(highField, function(a, b)
+        local pa = a.isPassiveGather and 1 or 0
+        local pb = b.isPassiveGather and 1 or 0
+        if pa ~= pb then return pa < pb end
+        local la = tonumber(a.mobMax) or tonumber(a.level) or 999
+        local lb = tonumber(b.mobMax) or tonumber(b.level) or 999
+        if la ~= lb then return la < lb end
+        local da = (a.x and a.y) and DistYards(startX, startY, a.x, a.y) or 9999
+        local db = (b.x and b.y) and DistYards(startX, startY, b.x, b.y) or 9999
+        return da < db
+    end)
 
     -- Determine whether the player still has local mini-zone / hub work to finish
     -- (strictly bounded within 550 yd so a zone-wide Quest Log header never pulls 1500 yd away!)
@@ -905,6 +932,10 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     else
                         mult = 0.80
                     end
+                elseif s.crossMapTurnIn then
+                    -- Always defer quests whose turn-in is on another map behind ALL local quests in this zone
+                    -- so the quest log stays clean In-Site (they still appear at the end, clearly labeled).
+                    bias = bias + 2000
                 else
                     if s.overlapsField then
                         -- Pillar 1: Overlap Synergy! Pick up nearby hub quests going to the SAME camp before heading out!
@@ -919,7 +950,9 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                         bias = bias - 140
                     end
                     local qlvl = tonumber(s.level)
-                    if qlvl and qlvl >= (playerLvl + 2) and minLocalLvl <= playerLvl and localRemaining then
+                    if mode == "normal" and qlvl and qlvl >= (playerLvl + 2) then
+                        bias = bias + 900
+                    elseif qlvl and qlvl >= (playerLvl + 2) and minLocalLvl <= playerLvl and localRemaining then
                         bias = bias + 280
                     end
                 end
@@ -944,8 +977,17 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     end
                 end
                 local qlvl = tonumber(s.level)
-                if qlvl and qlvl <= playerLvl then
-                    bias = bias - math.min(90, (playerLvl - qlvl + 1) * 32)
+                local mobMax = tonumber(s.mobMax)
+                local effLvl = math.max(qlvl or 0, mobMax or 0)
+                if effLvl > 0 then
+                    if effLvl <= playerLvl then
+                        bias = bias - math.min(160, (playerLvl - effLvl + 1) * 40)
+                    elseif effLvl == (playerLvl + 1) and minLocalLvl <= playerLvl then
+                        bias = bias + 110
+                    end
+                end
+                if s.crossMapTurnIn then
+                    bias = bias + (localRemaining and 900 or 600)
                 end
             end
 
@@ -1042,7 +1084,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
         local nearRadius = math.min(tonumber(cfg.hereRadius) or 220, 85)
         for i = 1, #Router.steps do
             local st = Router.steps[i]
-            if st and (st.kind == "accept" or st.kind == "turnin") and not st.isBreadcrumb and st.x and st.y then
+            if st and (st.kind == "accept" or st.kind == "turnin") and not st.isBreadcrumb and not st.crossMapTurnIn and st.x and st.y then
                 local dPlayer = DistYards(px, py, st.x, st.y)
                 if dPlayer <= nearRadius then
                     st.distYards = math.floor(dPlayer + 0.5)

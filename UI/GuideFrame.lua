@@ -1360,6 +1360,10 @@ function GF.Refresh()
             local verb = (cur.kind == "turnin") and WF.L("Return to ", "Entregar a ") or WF.L("Talk to ", "Hablar con ")
             lines[1] = verb .. "|cFFFFFFFF" .. locNpc .. "|r"
         end
+        if cur.crossMapTurnIn and cur.turnInMapID then
+            local tZone = (WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(cur.turnInMapID)) or ("#" .. tostring(cur.turnInMapID))
+            subLines[#subLines + 1] = "|cFFE8B85C" .. string.format(WF.L("Turn-in outside zone: %s", "Entrega fuera del mapa: %s"), tZone) .. "|r"
+        end
         if cur.kind ~= "done" and WF.LocationNotes and WF.LocationNotes.GetForTarget then
             local loc = WF.LocationNotes.GetForTarget(cur)
             if loc and loc.hudLine then

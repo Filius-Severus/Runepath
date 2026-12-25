@@ -264,6 +264,8 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
     end
     local candidates = {}
     local activeCount = 0
+    local activeLocal = 0
+    local activeTough = 0
     local readyCount  = 0
     local doneCount   = 0
     local hiddenOpt, hiddenHigh, hiddenGrey, hiddenPre = 0, 0, 0, 0
@@ -277,7 +279,18 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
         elseif Engine.IsOnQuest(qId) then
             activeCount = activeCount + 1
             if Engine.IsQuestReadyToTurnIn(qId) then
-                readyCount = readyCount + 1
+                -- Only count ready turn-ins that actually finish on THIS map!
+                -- (Prevents e.g. Dalaran/Theramore turn-ins from trapping Orchestrator inside STV.)
+                local fp = entry.finishPt
+                if (not fp) or (not fp.mapID) or fp.mapID == zone.mapID then
+                    readyCount = readyCount + 1
+                end
+            else
+                activeLocal = activeLocal + 1
+                local ql = tonumber(entry.level)
+                if ql and ql >= (playerLvl + 2) then
+                    activeTough = activeTough + 1
+                end
             end
         else
             local skipped = WF.char and WF.char.skippedQuests and WF.char.skippedQuests[qId]
@@ -320,6 +333,7 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
     end
 
     local orange, yellow, green, grey = 0, 0, 0, 0
+    local comfyAvail, toughAvail = 0, 0
     local availNow = 0
     for _, entry in ipairs(candidates) do
         if reachable[entry.id] then
@@ -327,10 +341,18 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
                 availNow = availNow + 1
             end
             local col = Engine.GetDifficultyColor(entry.level, playerLvl)
+            local qlvl = tonumber(entry.level)
             if col == "orange" then orange = orange + 1
             elseif col == "yellow" then yellow = yellow + 1
             elseif col == "green" then green = green + 1
             else grey = grey + 1 end
+            if col ~= "grey" then
+                if qlvl and qlvl >= (playerLvl + 2) then
+                    toughAvail = toughAvail + 1
+                else
+                    comfyAvail = comfyAvail + 1
+                end
+            end
         else
             hiddenPre = hiddenPre + 1
         end
@@ -343,6 +365,8 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
         availNow    = availNow,
         availChain  = math.max(0, avail - availNow),
         active      = activeCount,
+        activeLocal = activeLocal,
+        activeTough = activeTough,
         ready       = readyCount,
         done        = doneCount,
         total       = #zone.quests,
@@ -350,6 +374,8 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
         yellow      = yellow,
         green       = green,
         grey        = grey,
+        comfyAvail  = comfyAvail,
+        toughAvail  = toughAvail,
         hiddenOpt   = hiddenOpt,
         hiddenHigh  = hiddenHigh,
         hiddenGrey  = hiddenGrey,
@@ -487,7 +513,7 @@ end
 function Engine.ResolveObjectivePoint(questID, targetMapID, playerLvl, mode, safeMobs)
     local DB = WF.Data
     local q = DB.GetQuest(questID)
-    local maxMobLvl = (mode == "normal") and (playerLvl + 2) or (playerLvl + 4)
+    local maxMobLvl = (mode == "normal") and (playerLvl + 1) or (playerLvl + 4)
     local pMap, px, py = Engine.GetPlayerPosition()
     local refX = (pMap == targetMapID and px) or 50
     local refY = (pMap == targetMapID and py) or 50
@@ -608,7 +634,12 @@ function Engine.ResolveObjectivePoint(questID, targetMapID, playerLvl, mode, saf
         end
 
         if bestSafe then return bestSafe end
-        if bestAny then return bestAny end
+        if bestAny then
+            if safeMobs and Engine.IsMobUnsafe({ maxLevel = bestAny.maxLvl, minLevel = bestAny.minLvl }, maxMobLvl) then
+                bestAny.isOverLevel = true
+            end
+            return bestAny
+        end
     end
 
     -- Layer 2 fallback: ask WoW Forever directly! (Works for newly patched quests!)

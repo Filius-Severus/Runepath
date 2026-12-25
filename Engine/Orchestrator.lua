@@ -301,7 +301,15 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
     local density, avgSpread, cx, cy, hasChain = AnalyzeZoneGeometry(ev, activePts)
     local travelCost, travelSec, travelTier, travelLabel = EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy)
 
-    local weightedAvail = (yellow * 1.15) + (orange * 1.05) + (green * 0.72) + (grey * 0.15)
+    local comfyAvail = ev.comfyAvail
+    local toughAvail = ev.toughAvail
+    local weightedAvail
+    if comfyAvail ~= nil and toughAvail ~= nil then
+        local comfyYellow = math.max(0, comfyAvail - green)
+        weightedAvail = (comfyYellow * 1.15) + (green * 0.78) + (toughAvail * 0.35) + (grey * 0.15)
+    else
+        weightedAvail = (yellow * 1.15) + (orange * 1.05) + (green * 0.72) + (grey * 0.15)
+    end
     local activeNotReady = math.max(0, active - ready)
     local effective = weightedAvail + (activeNotReady * 0.90) + (ready * 1.35)
 
@@ -315,6 +323,10 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
         levelFit = -math.min(120, (playerLvl - maxL) * 16)
     else
         levelFit = -math.min(140, (minL - playerLvl) * 20)
+    end
+    -- If this zone only has tough (+2/+3) quests left right now, nudge Orchestrator toward a comfortable zone first
+    if comfyAvail ~= nil and toughAvail ~= nil and comfyAvail == 0 and toughAvail > 0 then
+        levelFit = levelFit - 95
     end
 
     local cappedAvail = math.min(weightedAvail, 26)
@@ -331,6 +343,8 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
         minLevel    = minL,
         maxLevel    = maxL,
         active      = active,
+        activeLocal = ev.activeLocal or math.max(0, active - ready),
+        activeTough = ev.activeTough or 0,
         ready       = ready,
         avail       = avail,
         availNow    = ev.availNow or avail,
@@ -341,6 +355,8 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
         yellow      = yellow,
         green       = green,
         grey        = grey,
+        comfyAvail  = ev.comfyAvail,
+        toughAvail  = ev.toughAvail,
         totalRem    = totalRem,
         effective   = math.floor(effective * 10 + 0.5) / 10,
         density     = math.floor(density * 100 + 0.5) / 100,
@@ -422,6 +438,13 @@ local function FormatJumpReason(cur, target)
             rem, target.name, target.travelLabel
         )
     end
+    if (cur.comfyAvail ~= nil) and cur.comfyAvail == 0 and ((cur.toughAvail or 0) > 0 or (cur.activeTough or 0) > 0) then
+        return string.format(
+            WF.L("Only +2/+3 tough quests left here. Moving to %s (%d comfortable, %s).",
+                 "Solo quedan misiones +2/+3 aquí. Pasamos a %s (%d cómodas, %s)."),
+            target.name, target.comfyAvail or target.avail or 0, target.travelLabel
+        )
+    end
     local spreadWord = (cur.avgSpread >= 750)
         and WF.L("scattered", "dispersas")
         or  WF.L("leftover", "sueltas")
@@ -497,8 +520,13 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
         and (cur.grey or 0) > 0
         and ((bestAlt.yellow or 0) + (bestAlt.orange or 0) + (bestAlt.ready or 0)) >= 5 then
         shouldJump = true
-    elseif (cur.ready or 0) == 0 and (cur.active or 0) <= 2 then
-        local rem = cur.totalRem or 0
+    elseif (cur.ready or 0) == 0
+        and (cur.comfyAvail ~= nil) and cur.comfyAvail == 0
+        and ((cur.toughAvail or 0) > 0 or (cur.activeTough or 0) > 0)
+        and (bestAlt.comfyAvail or 0) >= 5 then
+        shouldJump = true
+    elseif (cur.ready or 0) == 0 and (cur.activeLocal or cur.active or 0) <= 2 then
+        local rem = (cur.avail or 0) + (cur.activeLocal or cur.active or 0)
         local isDepleted = (rem <= PACE.hardLeftover)
             or (rem <= PACE.maxLeftover and cur.avgSpread >= PACE.spreadYd)
             or (rem <= PACE.maxLeftover and cur.score < 210)
@@ -540,6 +568,99 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
         reason           = reason,
         isCrossContinent = isCrossJump,
         blockSummary     = blockSummary,
+    }
+end
+
+-- Cross-continent advisor: ONLY when the player restricted Orchestrator to one continent,
+-- their current zone is dry OR stuck on +2/+3 quests, the current continent has NO zone
+-- with >= 5 comfortable quests, AND the other continent holds a real profitable block.
+-- Clicking "No" persists { cont, level } in RunepathCharDB so it never nags until level-up!
+local function EvaluateCrossContAdvice(sorted, curMapID, blocks, contFilter, playerLvl)
+    if not Orch.IsEnabled() then return nil end
+    if contFilter ~= "ek" and contFilter ~= "kal" then return nil end
+    if WF.db and WF.db.routePaused then return nil end
+    if WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive() then return nil end
+    if (InCombatLockdown and InCombatLockdown()) then return nil end
+    if (UnitOnTaxi and UnitOnTaxi("player")) or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then
+        return nil
+    end
+    if IsInInstance and select(1, IsInInstance()) then return nil end
+    if not curMapID then return nil end
+
+    local cur = Orch.byMap[curMapID]
+    local isDryOrTough = false
+    if (not cur) or (cur.totalRem or 0) <= 0 then
+        isDryOrTough = true
+    elseif (cur.ready or 0) == 0 then
+        local isMostlyGrey = ((cur.yellow or 0) + (cur.orange or 0) + (cur.active or 0)) == 0 and (cur.grey or 0) > 0
+        local isStuckTough = (cur.comfyAvail ~= nil) and cur.comfyAvail == 0
+            and ((cur.toughAvail or 0) > 0 or (cur.activeTough or 0) > 0)
+        local locAct = cur.activeLocal or cur.active or 0
+        local isDepleted = locAct <= 2 and ((cur.avail or 0) + locAct) <= PACE.maxLeftover
+        if isMostlyGrey or isStuckTough or isDepleted then
+            isDryOrTough = true
+        end
+    end
+    if not isDryOrTough then return nil end
+
+    -- If ANY other zone in the allowed continent still has >= 5 comfortable quests, stay silent!
+    for i = 1, #sorted do
+        local e = sorted[i]
+        if e.mapID ~= curMapID and IsContinentAllowed(e.continent, contFilter)
+            and e.verdict ~= "skip" and (e.comfyAvail or 0) >= 5 then
+            return nil
+        end
+    end
+
+    -- Find the best comfortable zone on the OTHER continent
+    local target = nil
+    for i = 1, #sorted do
+        local e = sorted[i]
+        if e.continent and not IsContinentAllowed(e.continent, contFilter)
+            and e.totalRem > 0 and e.verdict ~= "skip" and (e.comfyAvail or 0) >= 5 then
+            target = e
+            break
+        end
+    end
+    if not target then return nil end
+
+    -- Respect persistent per-character decline for this continent + player level
+    local declined = WF.char and WF.char.orchCrossContDeclined
+    if declined and declined.cont == target.continent and declined.level == playerLvl then
+        return nil
+    end
+
+    local block = blocks and blocks[target.continent]
+    if not block or ((block.goodZones or 0) < 2 and (target.comfyAvail or 0) < 12) then
+        return nil
+    end
+    local curScore = (cur and cur.score) or 0
+    if (target.score or 0) <= (curScore + 60) then
+        return nil
+    end
+
+    local cName = FormatContinentName(target.continent)
+    local names = (#block.topNames > 0) and table.concat(block.topNames, ", ") or target.name
+    local blockSummary = string.format(
+        WF.L("%s: %d zones (%s · ~%d quests)",
+             "%s: %d zonas (%s · ~%d misiones)"),
+        cName, block.goodZones, names, block.totalRem
+    )
+    local reason = string.format(
+        WF.L("Few comfortable quests left on this continent. Cross to %s (%d comfortable, %s)?",
+             "Apenas quedan misiones cómodas aquí. ¿Cruzamos a %s (%d cómodas, %s)?"),
+        target.name, target.comfyAvail or target.avail or 0, target.travelLabel
+    )
+    return {
+        isCrossAdvice = true,
+        fromMap       = curMapID,
+        fromName      = (cur and cur.name) or (WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(curMapID)) or "",
+        target        = target,
+        targetCont    = target.continent,
+        targetContNm  = cName,
+        blockSummary  = blockSummary,
+        reason        = reason,
+        playerLvl     = playerLvl,
     }
 end
 
@@ -624,6 +745,53 @@ function Orch.Recalculate(force)
     Orch.allScored = filtered
 
     Orch.roadmap = BuildTimeline(scored, activeMapID, blocks, pCont, contFilter)
+
+    -- Check cross-continent advisor FIRST when player restricted Orchestrator to one continent
+    local advice = EvaluateCrossContAdvice(scored, activeMapID, blocks, contFilter, playerLvl)
+    if WF.Log then
+        local cur = Orch.byMap[activeMapID]
+        local bEK = blocks and blocks["EK"]
+        local bKAL = blocks and blocks["KAL"]
+        local topEK, topKAL = nil, nil
+        for i = 1, #scored do
+            local e = scored[i]
+            if e.mapID ~= activeMapID then
+                if not topEK and e.continent == "EK" then topEK = e end
+                if not topKAL and e.continent == "KAL" then topKAL = e end
+                if topEK and topKAL then break end
+            end
+        end
+        local dec = WF.char and WF.char.orchCrossContDeclined
+        Orch._lastDiag = string.format(
+            "cont=%s map=%s(c=%s t=%s r=%s a=%s g=%s s=%s) topEK=%s(c=%s s=%s) topKAL=%s(c=%s s=%s gZ=%s) adv=%s dec=%s",
+            tostring(contFilter), tostring(activeMapID),
+            tostring(cur and cur.comfyAvail), tostring(cur and cur.toughAvail),
+            tostring(cur and cur.ready), tostring(cur and cur.active),
+            tostring(cur and cur.grey), tostring(cur and cur.score),
+            tostring(topEK and topEK.name or "-"), tostring(topEK and topEK.comfyAvail), tostring(topEK and topEK.score),
+            tostring(topKAL and topKAL.name or "-"), tostring(topKAL and topKAL.comfyAvail), tostring(topKAL and topKAL.score),
+            tostring(bKAL and bKAL.goodZones or (bEK and bEK.goodZones)),
+            tostring(advice and advice.target and advice.target.name or "nil"),
+            dec and (tostring(dec.cont) .. "@" .. tostring(dec.level)) or "nil"
+        )
+        WF.Log("ORCH", Orch._lastDiag)
+    end
+    if advice then
+        local prevAdv = Orch.pendingAdvice
+        Orch.pendingAdvice = advice
+        Orch.suggestion = advice
+        if (not prevAdv) or prevAdv.target.mapID ~= advice.target.mapID or prevAdv.playerLvl ~= advice.playerLvl then
+            WF.Emit("ORCH_CROSS_ADVICE", advice)
+        end
+        WF.Emit("ORCH_UPDATED", Orch.lastTransition)
+        return Orch.roadmap
+    elseif Orch.pendingAdvice then
+        Orch.pendingAdvice = nil
+        if WF.OrchestratorPopup and WF.OrchestratorPopup.Hide then
+            WF.OrchestratorPopup.Hide()
+        end
+    end
+
     local tr = EvaluateTransition(scored, activeMapID, blocks, pCont, contFilter)
     Orch.suggestion = tr
 
@@ -669,6 +837,11 @@ function Orch.GetLastTransition()
     return Orch.lastTransition
 end
 
+function Orch.GetDiagString()
+    Orch.Recalculate(true)
+    return Orch._lastDiag or "no data"
+end
+
 -- 1-click Undo from the transition toast: go back to previous zone & pin it until finished
 function Orch.UndoLastTransition()
     local tr = Orch.lastTransition
@@ -684,6 +857,56 @@ function Orch.UndoLastTransition()
         WF.L("Orchestrator pinned |cFFFFFFFF%s|r until you finish it.",
              "Orchestrator fijó |cFFFFFFFF%s|r hasta que la termines."),
         (tr and tr.fromName) or tostring(prevMap)
+    ))
+    Orch.Recalculate(true)
+    return true
+end
+
+function Orch.AcceptCrossAdvice()
+    local adv = Orch.pendingAdvice
+    if not (adv and adv.target and adv.target.mapID) then return false end
+    Orch.pendingAdvice = nil
+    Orch.suggestion = nil
+    if WF.db then
+        WF.db.orchestratorContinents = "both"
+    end
+    if WF.char then
+        WF.char.orchCrossContDeclined = nil
+    end
+    Orch.lastTransition = {
+        fromMap      = adv.fromMap,
+        fromName     = adv.fromName,
+        target       = adv.target,
+        reason       = adv.reason,
+        blockSummary = adv.blockSummary,
+        at           = (GetTime and GetTime()) or 0,
+    }
+    ApplyZoneSwitch(adv.target.mapID, true)
+    WF.Print(string.format(
+        WF.L("Orchestrator enabled both continents -> |cFFFFE04A%s|r (%s)",
+             "Orchestrator activó ambos continentes -> |cFFFFE04A%s|r (%s)"),
+        adv.target.name or "?", adv.target.travelLabel or ""
+    ))
+    Orch.Recalculate(true)
+    WF.Emit("ORCH_TRANSITION", Orch.lastTransition)
+    return true
+end
+
+function Orch.DeclineCrossAdvice()
+    local adv = Orch.pendingAdvice
+    if not adv then return false end
+    Orch.pendingAdvice = nil
+    Orch.suggestion = nil
+    if WF.char then
+        WF.char.orchCrossContDeclined = {
+            cont  = adv.targetCont,
+            level = adv.playerLvl or ((UnitLevel and UnitLevel("player")) or 1),
+        }
+    end
+    WF.Print(string.format(
+        WF.L("Staying on this continent (won't suggest %s again until next level).",
+             "Seguimos en este continente (no volveré a sugerir %s hasta que subas de nivel)."),
+        adv.targetContNm or adv.targetCont or ""
     ))
     Orch.Recalculate(true)
     return true
@@ -724,17 +947,22 @@ function Orch.SetContinents(contId)
     if not WF.db then return end
     if contId ~= "both" and contId ~= "ek" and contId ~= "kal" then return end
     WF.db.orchestratorContinents = contId
+    Orch.pendingAdvice = nil
+    if WF.char then
+        WF.char.orchCrossContDeclined = nil
+    end
     Orch.Recalculate(true)
 end
 
 -- Pure helpers exposed for automated LuaJIT verification
 Orch._test = {
-    AnalyzeZoneGeometry    = AnalyzeZoneGeometry,
-    EvaluateSingleZone     = EvaluateSingleZone,
-    ClassifyVerdict        = ClassifyVerdict,
-    EvaluateTransition     = EvaluateTransition,
-    BuildTimeline          = BuildTimeline,
-    ComputeContinentBlocks = ComputeContinentBlocks,
+    AnalyzeZoneGeometry     = AnalyzeZoneGeometry,
+    EvaluateSingleZone      = EvaluateSingleZone,
+    ClassifyVerdict         = ClassifyVerdict,
+    EvaluateTransition      = EvaluateTransition,
+    EvaluateCrossContAdvice = EvaluateCrossContAdvice,
+    BuildTimeline           = BuildTimeline,
+    ComputeContinentBlocks  = ComputeContinentBlocks,
 }
 
 -- Macro-event listeners ONLY (zero per-frame overhead, zero movement recalculation!)

@@ -27,7 +27,7 @@ local function GetSafeMaxLevel()
     local pLvl = UnitLevel("player") or 1
     local mode = (WF.db and WF.db.mode) or "normal"
     local safeMobs = true
-    local maxLvl = (mode == "normal") and (pLvl + 2) or (pLvl + 4)
+    local maxLvl = (mode == "normal") and (pLvl + 1) or (pLvl + 4)
     return pLvl, safeMobs, maxLvl, mode
 end
 

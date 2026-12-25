@@ -774,6 +774,7 @@ end
 
 local journeyWatcher = CreateFrame("Frame")
 journeyWatcher:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+journeyWatcher:RegisterEvent("PLAYER_ENTERING_WORLD")
 journeyWatcher:RegisterEvent("PLAYER_CONTROL_LOST")
 journeyWatcher:RegisterEvent("PLAYER_CONTROL_GAINED")
 journeyWatcher:RegisterEvent("TAXIMAP_CLOSED")
@@ -804,39 +805,67 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
         end
         return
     end
-    if event == "PLAYER_CONTROL_GAINED" or event == "ZONE_CHANGED_NEW_AREA" then
+    if event == "PLAYER_CONTROL_GAINED" or event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD" then
         local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
         if onTaxi then
             AdvanceOnTaxiTakeoff()
             return
         end
-        if j.stage == "flight_to_dest" then
+        local function ReevaluateJourneyHere()
+            local jNow = Svc.journey
+            if not (jNow and WF.Nav and WF.Nav.manualTarget) then return end
+            if UnitOnTaxi and UnitOnTaxi("player") then return end
             local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
-            local tInst, twx, twy = WF.Nav.MapToWorld(j.finalStep.mapID, j.finalStep.x, j.finalStep.y)
-            local curMapNow = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil
-            local inDestZone = (curMapNow and j.finalStep.mapID and curMapNow == j.finalStep.mapID)
-            local nearDest = (pInst == tInst and pwx and twx and math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2) < 950)
-            if j.wasOnTaxi or nearDest or inDestZone then
-                j.usedFlightSameCont = true
-                ApplyNextJourneyStage()
-                if WF.GuideFrame then WF.GuideFrame.Refresh() end
+            if not (pInst and pwx and pwy) then return end
+            local mt = WF.Nav.manualTarget
+
+            local function ShouldRepickFlightMaster()
+                if not (mt and mt.service == "flight" and mt.mapID and mt.x and mt.y) then return false end
+                local curFmInst, curFmWX, curFmWY = WF.Nav.MapToWorld(mt.mapID, mt.x, mt.y)
+                if curFmInst ~= pInst then return true end
+                local curFmDist = (curFmWX and curFmWY) and math.sqrt((curFmWX - pwx) ^ 2 + (curFmWY - pwy) ^ 2) or math.huge
+                local bestFM, bestFMDist = Svc.FindNearest("flight")
+                if bestFM and bestFM.id ~= mt.npcId and bestFMDist < curFmDist * 0.65 and (curFmDist - bestFMDist) >= 250 then
+                    return true
+                end
+                return false
             end
-        elseif j.stage == "flight_to_port" and j.port then
-            local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
-            local ptInst, ptwx, ptwy = WF.Nav.MapToWorld(j.port.mapID, j.port.x, j.port.y)
-            local nearPort = (pInst == ptInst and pwx and ptwx and math.sqrt((ptwx - pwx) ^ 2 + (ptwy - pwy) ^ 2) < 600)
-            if j.wasOnTaxi or nearPort then
-                j.usedFlightToPort = true
-                ApplyNextJourneyStage()
-                if WF.GuideFrame then WF.GuideFrame.Refresh() end
+
+            if jNow.stage == "flight_to_dest" then
+                local tInst, twx, twy = WF.Nav.MapToWorld(jNow.finalStep.mapID, jNow.finalStep.x, jNow.finalStep.y)
+                local curMapNow = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil
+                local inDestZone = (curMapNow and jNow.finalStep.mapID and curMapNow == jNow.finalStep.mapID)
+                local nearDest = (pInst == tInst and twx and math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2) < 950)
+                if jNow.wasOnTaxi or nearDest or inDestZone then
+                    jNow.usedFlightSameCont = true
+                    ApplyNextJourneyStage()
+                    if WF.GuideFrame then WF.GuideFrame.Refresh() end
+                elseif ShouldRepickFlightMaster() then
+                    -- Player hearthed, portaled, or moved closer to a different Flight Master!
+                    ApplyNextJourneyStage()
+                    if WF.GuideFrame then WF.GuideFrame.Refresh() end
+                end
+            elseif jNow.stage == "flight_to_port" and jNow.port then
+                local ptInst, ptwx, ptwy = WF.Nav.MapToWorld(jNow.port.mapID, jNow.port.x, jNow.port.y)
+                local nearPort = (pInst == ptInst and ptwx and math.sqrt((ptwx - pwx) ^ 2 + (ptwy - pwy) ^ 2) < 600)
+                if jNow.wasOnTaxi or nearPort or ShouldRepickFlightMaster() then
+                    if jNow.wasOnTaxi or nearPort then
+                        jNow.usedFlightToPort = true
+                    end
+                    ApplyNextJourneyStage()
+                    if WF.GuideFrame then WF.GuideFrame.Refresh() end
+                end
+            elseif jNow.stage == "port" then
+                local tInst = WF.Nav.MapToWorld(jNow.finalStep.mapID, jNow.finalStep.x, jNow.finalStep.y)
+                if pInst and tInst and pInst == tInst then
+                    ApplyNextJourneyStage()
+                    if WF.GuideFrame then WF.GuideFrame.Refresh() end
+                end
             end
-        elseif j.stage == "port" then
-            local pInst = WF.Nav.GetPlayerWorldPos()
-            local tInst = WF.Nav.MapToWorld(j.finalStep.mapID, j.finalStep.x, j.finalStep.y)
-            if pInst and tInst and pInst == tInst then
-                ApplyNextJourneyStage()
-                if WF.GuideFrame then WF.GuideFrame.Refresh() end
-            end
+        end
+        ReevaluateJourneyHere()
+        if (event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD") and C_Timer and C_Timer.After then
+            C_Timer.After(0.6, ReevaluateJourneyHere)
         end
     end
 end)

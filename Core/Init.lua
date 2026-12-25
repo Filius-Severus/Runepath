@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "1.6.0-beta"
+WF.Version = "1.6.1-beta"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -262,6 +262,10 @@ SlashCmdList["RUNEPATH"] = function(msg)
                     O.Recalculate(true)
                 end
             end
+        elseif sub == "diag" then
+            local diag = O.GetDiagString and O.GetDiagString() or "no data"
+            WF.Print("[ORCH] " .. diag)
+            if WF.SaveSnapshot then WF.SaveSnapshot() end
         else
             O.Recalculate(true)
             if WF.RadarFrame and WF.RadarFrame.OpenTab then
@@ -281,6 +285,11 @@ SlashCmdList["RUNEPATH"] = function(msg)
             "Atlas tiles: %d | inst=%s | cell=%s (%s,%s) | curve pts=%d",
             A and A.tileCount or 0, tostring(pInst), tostring(cell), tostring(gx), tostring(gy), pts
         ))
+    elseif cmd == "dump" then
+        if WF.SaveSnapshot then
+            WF.SaveSnapshot()
+            WF.Print("Full diagnostic snapshot saved to SavedVariables\\Runepath.lua (_snapshot). Run /reload to flush to disk.")
+        end
     elseif cmd == "debug clear" then
         if WF.db then WF.db._log = {} end
         WF.Print("Debug log cleared.")
@@ -308,6 +317,205 @@ SlashCmdList["RUNEPATH"] = function(msg)
     else
         if WF.RadarFrame then WF.RadarFrame.Toggle() end
     end
+end
+
+-- Full diagnostic snapshot persisted to RunepathDB._snapshot (SavedVariables\Runepath.lua)
+function WF.SaveSnapshot()
+    if not WF.db then return end
+    local snap = {
+        at      = (date and date("%Y-%m-%d %H:%M:%S")) or "",
+        version = tostring(WF.Version or "?"),
+    }
+
+    local pMap, px, py = nil, nil, nil
+    if WF.Engine and WF.Engine.GetPlayerPosition then
+        pMap, px, py = WF.Engine.GetPlayerPosition()
+    end
+    local pInst, pwx, pwy = nil, nil, nil
+    if WF.Nav and WF.Nav.GetPlayerWorldPos then
+        pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+    end
+    snap.player = {
+        name    = (UnitName and UnitName("player")) or "?",
+        class   = select(2, UnitClass("player")) or "?",
+        faction = (UnitFactionGroup and UnitFactionGroup("player")) or "?",
+        level   = (UnitLevel and UnitLevel("player")) or 0,
+        mapID   = pMap,
+        mapName = (pMap and WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(pMap)) or "",
+        x       = px and math.floor(px * 10 + 0.5) / 10 or nil,
+        y       = py and math.floor(py * 10 + 0.5) / 10 or nil,
+        instID  = pInst,
+        wx      = pwx and math.floor(pwx + 0.5) or nil,
+        wy      = pwy and math.floor(pwy + 0.5) or nil,
+        guid    = (UnitGUID and UnitGUID("player")) or nil,
+    }
+
+    snap.config = {
+        guideMode              = WF.db.guideMode,
+        mode                   = WF.db.mode,
+        elites                 = WF.db.elites,
+        escorts                = WF.db.escorts,
+        safeMobs               = WF.db.safeMobs,
+        orchestrator           = WF.db.orchestrator,
+        orchestratorContinents = WF.db.orchestratorContinents,
+        routePaused            = WF.db.routePaused,
+        atlasLens              = WF.db.atlasLens,
+        armoryLens             = WF.db.armoryLens,
+        partySync              = WF.db.partySync,
+    }
+    if WF.char then
+        snap.char = {
+            activeMapID           = WF.char.activeMapID,
+            orchPinnedMap         = WF.char.orchPinnedMap,
+            orchCrossContDeclined = WF.char.orchCrossContDeclined,
+            skippedQuests         = WF.char.skippedQuests,
+        }
+    end
+
+    local qLog = {}
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        local hdr = ""
+        for i = 1, (C_QuestLog.GetNumQuestLogEntries() or 0) do
+            local info = C_QuestLog.GetInfo(i)
+            if info then
+                if info.isHeader then
+                    hdr = (not WF.IsSecret(info.title) and info.title) or ""
+                elseif not info.isHidden and info.questID and not WF.IsSecret(info.questID) then
+                    local ready = WF.Engine and WF.Engine.IsQuestReadyToTurnIn and WF.Engine.IsQuestReadyToTurnIn(info.questID) or false
+                    local objs = {}
+                    if WF.Data and WF.Data.GetLiveObjectives then
+                        for _, o in ipairs(WF.Data.GetLiveObjectives(info.questID) or {}) do
+                            objs[#objs + 1] = tostring(o.text or "") .. (o.finished and " [OK]" or "")
+                        end
+                    end
+                    qLog[#qLog + 1] = {
+                        id     = info.questID,
+                        title  = (not WF.IsSecret(info.title) and info.title) or "",
+                        level  = info.level,
+                        header = hdr,
+                        ready  = ready,
+                        objs   = objs,
+                    }
+                end
+            end
+        end
+    end
+    snap.questLog = qLog
+
+    if WF.Router then
+        local stepsOut = {}
+        for i = 1, math.min(#(WF.Router.steps or {}), 25) do
+            local s = WF.Router.steps[i]
+            stepsOut[#stepsOut + 1] = {
+                idx            = i,
+                kind           = s.kind,
+                questID        = s.questID,
+                title          = s.title,
+                level          = s.level,
+                mobMax         = s.mobMax,
+                mapID          = s.mapID,
+                x              = s.x and math.floor(s.x * 10 + 0.5) / 10 or nil,
+                y              = s.y and math.floor(s.y * 10 + 0.5) / 10 or nil,
+                isOverLevel    = s.isOverLevel,
+                crossMapTurnIn = s.crossMapTurnIn,
+                turnInMapID    = s.turnInMapID,
+                isBreadcrumb   = s.isBreadcrumb,
+                isPassive      = s.isPassiveGather,
+            }
+        end
+        local ev = WF.Router.zoneEval
+        snap.router = {
+            activeMapID = WF.Router.activeMapID,
+            zoneEval    = ev and {
+                avail      = ev.avail,
+                availNow   = ev.availNow,
+                availChain = ev.availChain,
+                active     = ev.active,
+                ready      = ev.ready,
+                done       = ev.done,
+                total      = ev.total,
+                orange     = ev.orange,
+                yellow     = ev.yellow,
+                green      = ev.green,
+                grey       = ev.grey,
+                comfyAvail = ev.comfyAvail,
+                toughAvail = ev.toughAvail,
+                hiddenOpt  = ev.hiddenOpt,
+                hiddenHigh = ev.hiddenHigh,
+                hiddenGrey = ev.hiddenGrey,
+                hiddenPre  = ev.hiddenPre,
+            } or nil,
+            steps       = stepsOut,
+            nearbyCount = WF.Router.nearby and #WF.Router.nearby or 0,
+        }
+    end
+
+    if WF.Nav then
+        local t = WF.Nav.target
+        local mt = WF.Nav.manualTarget
+        local j = WF.Services and WF.Services.journey
+        snap.nav = {
+            distance     = WF.Nav.distance and math.floor(WF.Nav.distance + 0.5) or nil,
+            arrived      = WF.Nav.arrived,
+            sameMap      = WF.Nav.sameMap,
+            target       = t and { kind = t.kind, questID = t.questID, title = t.title, mapID = t.mapID, x = t.x, y = t.y } or nil,
+            manualTarget = mt and { kind = mt.kind, service = mt.service, title = mt.title, mapID = mt.mapID } or nil,
+            journey      = j and { stage = j.stage, isAuto = j.isAuto, destFM = j.destFM and { id = j.destFM.id, name = j.destFM.name, mapID = j.destFM.mapID } or nil } or nil,
+            tempTravel   = WF.Places and WF.Places.tempTravel or false,
+        }
+    end
+
+    if WF.Orchestrator then
+        local O = WF.Orchestrator
+        if O.Recalculate then O.Recalculate(true) end
+        local zones = {}
+        for _, z in pairs(O.byMap or {}) do
+            zones[#zones + 1] = {
+                mapID       = z.mapID,
+                name        = z.name,
+                cont        = z.continent,
+                minL        = z.minLevel,
+                maxL        = z.maxLevel,
+                comfy       = z.comfyAvail,
+                tough       = z.toughAvail,
+                avail       = z.avail,
+                availNow    = z.availNow,
+                active      = z.active,
+                ready       = z.ready,
+                done        = z.done,
+                total       = z.total,
+                grey        = z.grey,
+                yellow      = z.yellow,
+                green       = z.green,
+                score       = z.score,
+                verdict     = z.verdict,
+                travelTier  = z.travelTier,
+                travelLabel = z.travelLabel,
+            }
+        end
+        table.sort(zones, function(a, b) return (a.score or 0) > (b.score or 0) end)
+        local adv = O.pendingAdvice
+        local ltr = O.lastTransition
+        snap.orchestrator = {
+            lastDiag       = O._lastDiag,
+            pendingAdvice  = adv and { target = adv.target and adv.target.name, targetMap = adv.target and adv.target.mapID, cont = adv.targetCont, reason = adv.reason, blockSummary = adv.blockSummary } or nil,
+            lastTransition = ltr and { from = ltr.fromName, to = ltr.target and ltr.target.name, reason = ltr.reason } or nil,
+            blocks         = O.blocks,
+            zones          = zones,
+        }
+    end
+
+    WF.db._snapshot = snap
+end
+
+local snapEv = CreateFrame and CreateFrame("Frame") or nil
+if snapEv and snapEv.RegisterEvent then
+    snapEv:RegisterEvent("PLAYER_LOGOUT")
+    snapEv:SetScript("OnEvent", function()
+        if WF.db and WF.db.debug and WF.SaveSnapshot then
+            pcall(WF.SaveSnapshot)
+        end
+    end)
 end
 
 -- Friendly startup warning if LibForeverData is missing or disabled in the AddOns list

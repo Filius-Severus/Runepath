@@ -649,10 +649,10 @@ driver:SetScript("OnUpdate", function(_, dt)
             end
         end
 
-        -- 4. Rebuild forward-only Nav.polyline slice whenever player moves >= ~2 yd along active segment
+        -- 4. Rebuild forward-only Nav.polyline slice whenever player moves >= ~1 yd along active segment
         local aPt, bPt = fullRoute[progressSeg], fullRoute[progressSeg + 1]
         local segLen = (aPt and bPt) and math.sqrt((bPt.wx - aPt.wx) ^ 2 + (bPt.wy - aPt.wy) ^ 2) or 1
-        local sKey = progressSeg .. ":" .. math.floor((progressT * segLen) / 2.0 + 0.5)
+        local sKey = progressSeg .. ":" .. math.floor((progressT * segLen) + 0.5)
         if sKey ~= lastSliceKey or not Nav.polyline then
             lastSliceKey = sKey
             local slice, rem = BuildAheadPolyline(fullRoute, progressSeg, progressT, curProjX, curProjY, curProjZ)
@@ -698,7 +698,9 @@ driver:SetScript("OnUpdate", function(_, dt)
             floorDiffSince = nil
         end
 
-        local straySq = 225 -- >= 15 yd off corridor triggers fresh recompute from player's live pos
+        -- Single-surface outdoor roads tighten stray recompute to 11 yd (121) so the path stays glued to you;
+        -- stacked multi-floor cities keep 15 yd (225) to preserve hairpin ramp stability.
+        local straySq = isMultiFloor and 225 or 121
         local offTooFar = (not didSightCut) and (offDistSq > straySq)
         local minGap = floorChanged and 0.55 or 0.65
         local failRetryOk = (not lastFailWX or not lastFailWY)
