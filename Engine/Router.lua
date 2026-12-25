@@ -663,7 +663,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
     local skippedMap = WF.char and WF.char.skippedQuests
     for _, aq in ipairs(activeList) do
         local qId = aq.id
-        local isSkippedActive = (not aq.ready) and skippedMap and skippedMap[qId]
+        local isSkippedActive = skippedMap and skippedMap[qId]
         if not isSkippedActive then
             local hdr = questHeader[qId]
             local sameSub = (curSubZone ~= "" and hdr ~= nil and hdr == curSubZone)

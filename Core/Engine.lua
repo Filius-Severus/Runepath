@@ -110,6 +110,25 @@ function Engine.GetGreyMaxLevel(playerLvl)
     else return 51 end
 end
 
+-- Typical full-reward quest XP curve for Classic/Forever (used as baseline when DB xp is missing/0)
+function Engine.ExpectedQuestXP(playerLvl)
+    local lvl = tonumber(playerLvl) or 1
+    return math.max(150, lvl * 95 - 200)
+end
+
+-- Classic/Forever quest XP scaling relative to player level
+function Engine.ScaleQuestXP(baseXp, qlvl, playerLvl)
+    local xp = tonumber(baseXp) or 0
+    if xp <= 0 then return 0 end
+    local diff = (tonumber(playerLvl) or 1) - (tonumber(qlvl) or tonumber(playerLvl) or 1)
+    if diff <= 5 then return xp
+    elseif diff == 6 then return xp * 0.80
+    elseif diff == 7 then return xp * 0.60
+    elseif diff == 8 then return xp * 0.40
+    elseif diff == 9 then return xp * 0.20
+    else return xp * 0.10 end
+end
+
 function Engine.GetDifficultyColor(qlvl, playerLvl)
     if not qlvl then return "yellow" end
     local greyMax = Engine.GetGreyMaxLevel(playerLvl)
@@ -278,20 +297,22 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
             doneCount = doneCount + 1
         elseif Engine.IsOnQuest(qId) then
             local skipped = WF.char and WF.char.skippedQuests and WF.char.skippedQuests[qId]
-            if Engine.IsQuestReadyToTurnIn(qId) then
-                -- Only count ready turn-ins that actually finish on THIS map!
-                -- (Prevents e.g. Dalaran/Theramore turn-ins from trapping Orchestrator inside STV.)
-                local fp = entry.finishPt
-                if (not fp) or (not fp.mapID) or fp.mapID == zone.mapID then
+            if not skipped then
+                if Engine.IsQuestReadyToTurnIn(qId) then
+                    -- Only count ready turn-ins that actually finish on THIS map!
+                    -- (Prevents e.g. Dalaran/Theramore turn-ins from trapping Orchestrator inside STV.)
+                    local fp = entry.finishPt
+                    if (not fp) or (not fp.mapID) or fp.mapID == zone.mapID then
+                        activeCount = activeCount + 1
+                        readyCount = readyCount + 1
+                    end
+                else
                     activeCount = activeCount + 1
-                    readyCount = readyCount + 1
-                end
-            elseif not skipped then
-                activeCount = activeCount + 1
-                activeLocal = activeLocal + 1
-                local ql = tonumber(entry.level)
-                if ql and ql >= (playerLvl + 2) then
-                    activeTough = activeTough + 1
+                    activeLocal = activeLocal + 1
+                    local ql = tonumber(entry.level)
+                    if ql and ql >= (playerLvl + 2) then
+                        activeTough = activeTough + 1
+                    end
                 end
             end
         else
@@ -339,6 +360,11 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
     local localAvail, extAvail = 0, 0
     local availLevels = {}
     local availNow = 0
+    local expectedXp = Engine.ExpectedQuestXP(playerLvl)
+    local xpKnownCount = 0
+    local estXpTotal = 0
+    local rawNonGreyW = 0
+    local xpNonGreyW = 0
     for _, entry in ipairs(candidates) do
         if reachable[entry.id] then
             if Engine.ArePrereqsMet(entry.prereqs, nil) then
@@ -365,10 +391,31 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
                 else
                     localAvail = localAvail + 1
                 end
+                local rawXp = tonumber(entry.xp)
+                if rawXp == nil and WF.Data and WF.Data.GetQuest then
+                    local qd = WF.Data.GetQuest(entry.id)
+                    rawXp = qd and tonumber(qd.xp) or 0
+                end
+                local baseW = (qlvl and qlvl >= (playerLvl + 2)) and 0.35 or ((col == "green") and 0.78 or 1.15)
+                local mult = 1.0
+                if rawXp and rawXp > 0 then
+                    xpKnownCount = xpKnownCount + 1
+                    estXpTotal = estXpTotal + Engine.ScaleQuestXP(rawXp, qlvl, playerLvl)
+                    mult = math.max(0.30, math.min(1.35, rawXp / expectedXp))
+                else
+                    estXpTotal = estXpTotal + Engine.ScaleQuestXP(expectedXp, qlvl, playerLvl)
+                end
+                rawNonGreyW = rawNonGreyW + baseW
+                xpNonGreyW = xpNonGreyW + (baseW * mult)
             end
         else
             hiddenPre = hiddenPre + 1
         end
+    end
+
+    local xpRatio = 1.0
+    if xpKnownCount >= 2 and rawNonGreyW > 0 then
+        xpRatio = math.max(0.45, math.min(1.25, xpNonGreyW / rawNonGreyW))
     end
 
     local medianLevel = nil
@@ -380,30 +427,33 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
 
     local avail = orange + yellow + green + grey
     return {
-        zone        = zone,
-        avail       = avail,
-        availNow    = availNow,
-        availChain  = math.max(0, avail - availNow),
-        localAvail  = localAvail,
-        extAvail    = extAvail,
-        medianLevel = medianLevel,
-        active      = activeCount,
-        activeLocal = activeLocal,
-        activeTough = activeTough,
-        ready       = readyCount,
-        done        = doneCount,
-        total       = #zone.quests,
-        orange      = orange,
-        yellow      = yellow,
-        green       = green,
-        grey        = grey,
-        comfyAvail  = comfyAvail,
-        toughAvail  = toughAvail,
-        hiddenOpt   = hiddenOpt,
-        hiddenHigh  = hiddenHigh,
-        hiddenGrey  = hiddenGrey,
-        hiddenPre   = hiddenPre,
-        reachable   = reachable,
+        zone         = zone,
+        avail        = avail,
+        availNow     = availNow,
+        availChain   = math.max(0, avail - availNow),
+        localAvail   = localAvail,
+        extAvail     = extAvail,
+        medianLevel  = medianLevel,
+        xpKnownCount = xpKnownCount,
+        estXpTotal   = math.floor(estXpTotal + 0.5),
+        xpRatio      = xpRatio,
+        active       = activeCount,
+        activeLocal  = activeLocal,
+        activeTough  = activeTough,
+        ready        = readyCount,
+        done         = doneCount,
+        total        = #zone.quests,
+        orange       = orange,
+        yellow       = yellow,
+        green        = green,
+        grey         = grey,
+        comfyAvail   = comfyAvail,
+        toughAvail   = toughAvail,
+        hiddenOpt    = hiddenOpt,
+        hiddenHigh   = hiddenHigh,
+        hiddenGrey   = hiddenGrey,
+        hiddenPre    = hiddenPre,
+        reachable    = reachable,
     }
 end
 

@@ -466,11 +466,12 @@ end
 -- =============================================================================
 -- 3B. Detect & Abandon ONLY Quests Outside the Current Active Guide
 -- =============================================================================
-function Auto.GetOutsideGuideQuests()
+function Auto.GetOutsideGuideQuests(includeReady)
     local out = {}
+    local keptReady = {}
     local R = WF.Router
     local mapID = R and R.activeMapID
-    if not mapID then return out end
+    if not mapID then return out, keptReady end
     local z = WF.ZoneIndex and WF.ZoneIndex.zones and WF.ZoneIndex.zones[mapID]
     local inGuide = {}
     if z and z.questById then
@@ -489,22 +490,36 @@ function Auto.GetOutsideGuideQuests()
             if info and not info.isHeader and not info.isHidden and info.questID and not WF.IsSecret(info.questID) then
                 local qId = info.questID
                 if not inGuide[qId] then
-                    out[#out + 1] = {
+                    local isReady = WF.Engine.IsQuestReadyToTurnIn(qId)
+                    local rec = {
                         id    = qId,
                         title = (info.title and not WF.IsSecret(info.title)) and info.title or WF.Data.GetQuestTitle(qId),
-                        ready = WF.Engine.IsQuestReadyToTurnIn(qId),
+                        ready = isReady,
                     }
+                    if isReady and not includeReady then
+                        keptReady[#keptReady + 1] = rec
+                    else
+                        out[#out + 1] = rec
+                    end
                 end
             end
         end
     end
-    return out
+    return out, keptReady
 end
 
 function Auto.PromptAbandonOutsideGuide()
-    local outside = Auto.GetOutsideGuideQuests()
+    local outside, keptReady = Auto.GetOutsideGuideQuests(false)
     if #outside == 0 then
-        WF.Print(WF.L("All your active quests belong to the current guide.", "Todas tus misiones activas pertenecen a la guía actual."))
+        if #keptReady > 0 then
+            WF.Print(string.format(
+                WF.L("Keeping %d completed off-guide quest(s) ready to turn in.",
+                     "Se conservan %d misiones listas para entregar (fuera de guía)."),
+                #keptReady
+            ))
+        else
+            WF.Print(WF.L("All your active quests belong to the current guide.", "Todas tus misiones activas pertenecen a la guía actual."))
+        end
         return
     end
     local ids = {}
@@ -512,17 +527,24 @@ function Auto.PromptAbandonOutsideGuide()
     for i, q in ipairs(outside) do
         ids[#ids + 1] = q.id
         if i <= 4 then
-            local tag = q.ready and (" |cFF44FF66(" .. WF.L("Done", "Lista") .. ")|r") or ""
-            names[#names + 1] = "• " .. tostring(q.title) .. tag
+            names[#names + 1] = "• " .. tostring(q.title)
         end
     end
     if #outside > 4 then
         names[#names + 1] = string.format(WF.L("... and %d more", "... y %d más"), #outside - 4)
     end
+    local keptNote = ""
+    if #keptReady > 0 then
+        keptNote = string.format(
+            WF.L("\n|cFF44FF66(Keeping %d completed quest(s) ready to turn in)|r",
+                 "\n|cFF44FF66(Se conservarán %d listas para entregar)|r"),
+            #keptReady
+        )
+    end
     local msg = string.format(
-        WF.L("Abandon %d quests NOT in your current guide?\n\n%s\n\n|cFF90E0A8(Your current zone quests will NOT be touched)|r",
-             "¿Abandonar %d misiones que NO son de tu guía actual?\n\n%s\n\n|cFF90E0A8(Las misiones de tu zona actual NO se tocarán)|r"),
-        #ids, table.concat(names, "\n")
+        WF.L("Abandon %d incomplete quests NOT in your current guide?\n\n%s\n\n|cFF90E0A8(Your current zone quests will NOT be touched)|r%s",
+             "¿Abandonar %d misiones incompletas que NO son de tu guía actual?\n\n%s\n\n|cFF90E0A8(Las misiones de tu zona actual NO se tocarán)|r%s"),
+        #ids, table.concat(names, "\n"), keptNote
     )
     local dlg = StaticPopup_Show("RUNEPATH_ABANDON_ZONE", msg)
     if dlg then

@@ -66,20 +66,25 @@ local AUCTION_HOUSES = {
     { id = 15679, name = "Auctioneer Grizzlin", faction = "B", mapID = 1452, x = 61.4, y = 38.6 }, -- Everlook
 }
 
--- Cross-continent Boat & Zeppelin hubs (source instID -> target instID)
+-- Cross-continent Boat & Zeppelin hubs (source instID -> target instID, with paired arrival coords)
 local TRANSIT_PORTS = {
     -- Eastern Kingdoms (0) -> Kalimdor (1)
-    { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 5.0,  y = 63.5, kind = "boat",     name = "Menethil Harbor -> Theramore" },
-    { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 4.6,  y = 57.1, kind = "boat",     name = "Menethil Harbor -> Auberdine" },
-    { fromInst = 0, toInst = 1, faction = "B", mapID = 1434, x = 25.8, y = 73.1, kind = "boat",     name = "Booty Bay -> Ratchet" },
-    { fromInst = 0, toInst = 1, faction = "H", mapID = 1420, x = 60.7, y = 58.8, kind = "zeppelin", name = "Tirisfal Zeppelin -> Orgrimmar" },
-    { fromInst = 0, toInst = 1, faction = "H", mapID = 1434, x = 31.6, y = 29.1, kind = "zeppelin", name = "Grom'gol Zeppelin -> Orgrimmar" },
+    { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 5.0,  y = 63.5, destMapID = 1445, destX = 71.6, destY = 56.4, kind = "boat",     name = "Menethil Harbor -> Theramore" },
+    { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 4.6,  y = 57.1, destMapID = 1439, destX = 32.4, destY = 43.8, kind = "boat",     name = "Menethil Harbor -> Auberdine" },
+    { fromInst = 0, toInst = 1, faction = "B", mapID = 1434, x = 25.8, y = 73.1, destMapID = 1413, destX = 63.7, destY = 38.6, kind = "boat",     name = "Booty Bay -> Ratchet" },
+    { fromInst = 0, toInst = 1, faction = "H", mapID = 1420, x = 60.7, y = 58.8, destMapID = 1411, destX = 50.8, destY = 13.8, kind = "zeppelin", name = "Tirisfal Zeppelin -> Orgrimmar" },
+    { fromInst = 0, toInst = 1, faction = "H", mapID = 1434, x = 31.6, y = 29.1, destMapID = 1411, destX = 50.8, destY = 13.8, kind = "zeppelin", name = "Grom'gol Zeppelin -> Orgrimmar" },
     -- Kalimdor (1) -> Eastern Kingdoms (0)
-    { fromInst = 1, toInst = 0, faction = "A", mapID = 1439, x = 32.4, y = 43.8, kind = "boat",     name = "Auberdine -> Menethil Harbor" },
-    { fromInst = 1, toInst = 0, faction = "A", mapID = 1445, x = 71.6, y = 56.4, kind = "boat",     name = "Theramore -> Menethil Harbor" },
-    { fromInst = 1, toInst = 0, faction = "B", mapID = 1413, x = 63.7, y = 38.6, kind = "boat",     name = "Ratchet -> Booty Bay" },
-    { fromInst = 1, toInst = 0, faction = "H", mapID = 1411, x = 50.8, y = 13.8, kind = "zeppelin", name = "Orgrimmar Zeppelin -> Undercity / Grom'gol" },
+    { fromInst = 1, toInst = 0, faction = "A", mapID = 1439, x = 32.4, y = 43.8, destMapID = 1437, destX = 4.6,  destY = 57.1, kind = "boat",     name = "Auberdine -> Menethil Harbor" },
+    { fromInst = 1, toInst = 0, faction = "A", mapID = 1445, x = 71.6, y = 56.4, destMapID = 1437, destX = 5.0,  destY = 63.5, kind = "boat",     name = "Theramore -> Menethil Harbor" },
+    { fromInst = 1, toInst = 0, faction = "B", mapID = 1413, x = 63.7, y = 38.6, destMapID = 1434, destX = 25.8, destY = 73.1, kind = "boat",     name = "Ratchet -> Booty Bay" },
+    { fromInst = 1, toInst = 0, faction = "H", mapID = 1411, x = 50.8, y = 13.8, destMapID = 1420, destX = 60.7, destY = 58.8,
+      altDests = { { mapID = 1434, x = 31.6, y = 29.1 } }, kind = "zeppelin", name = "Orgrimmar Zeppelin -> Undercity / Grom'gol" },
 }
+
+function Svc.GetTransitPorts()
+    return TRANSIT_PORTS
+end
 
 -- Classify an NPC's subName (or name for Auctioneers) into service categories
 local function ClassifyNpc(npc, isHorde, playerClassSub)
@@ -443,6 +448,129 @@ function Svc.EvaluateFlightSavings(walkDistYd, targetMapID, targetX, targetY)
     return nil
 end
 
+local function EnsureFlightCoords(flights)
+    if not (flights and WF.Nav and WF.Nav.MapToWorld) then return end
+    for i = 1, #flights do
+        local f = flights[i]
+        if not f.instID then
+            f.instID, f.wx, f.wy = WF.Nav.MapToWorld(f.mapID, f.x, f.y)
+        end
+    end
+end
+
+local function EstimateSameContSeconds(inst, x1, y1, x2, y2, groundSpeed, flights, store)
+    local straightDist = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
+    local walkSec = (straightDist * 1.18) / groundSpeed
+    local filterKnown = (store and store.seenCont and store.seenCont[inst] == true) or false
+    local hasNearFP = true
+
+    if not flights or #flights < 2 then
+        return walkSec, false, hasNearFP
+    end
+
+    local bestStart, bestStartD = nil, math.huge
+    local bestEnd, bestEndD = nil, math.huge
+    local bestAnyEndD = math.huge
+    for i = 1, #flights do
+        local f = flights[i]
+        if f.instID == inst and f.wx and f.wy then
+            local ds = math.sqrt((f.wx - x1) ^ 2 + (f.wy - y1) ^ 2)
+            if ds < bestStartD and ((not filterKnown) or (f.id and store.ids[f.id])) then
+                bestStartD, bestStart = ds, f
+            end
+            local de = math.sqrt((f.wx - x2) ^ 2 + (f.wy - y2) ^ 2)
+            if de < bestAnyEndD then bestAnyEndD = de end
+            if ((not filterKnown) or (f.id and store.ids[f.id])) and de < bestEndD then
+                bestEndD, bestEnd = de, f
+            end
+        end
+    end
+    if filterKnown then
+        hasNearFP = (bestEndD <= 1400)
+    end
+    if straightDist < 1000 then
+        return walkSec, false, hasNearFP
+    end
+    if bestStart and bestEnd and bestStart ~= bestEnd then
+        local flightDist = math.sqrt((bestEnd.wx - bestStart.wx) ^ 2 + (bestEnd.wy - bestStart.wy) ^ 2)
+        local hopSec = EstimateHopSeconds(bestStart, bestEnd, flightDist)
+        local flySec = (bestStartD / groundSpeed) + 6 + hopSec + (bestEndD / groundSpeed)
+        if flySec < walkSec then
+            return flySec, true, hasNearFP
+        end
+    end
+    return walkSec, false, hasNearFP
+end
+
+-- Real network-aware travel time estimator (walk vs known Flight Masters + optimal Boat/Zeppelin leg).
+-- Returns: totalSeconds, mode ("same"|"cross"), info { usedFlight, hasNearFP, portKind, portName }
+function Svc.EstimateTravelSeconds(fromInst, fromWX, fromWY, toInst, toWX, toWY)
+    if not (fromInst and fromWX and fromWY and toInst and toWX and toWY) then
+        return nil, nil, nil
+    end
+    if not (WF.Nav and WF.Nav.MapToWorld) then
+        return nil, nil, nil
+    end
+    Svc.EnsureIndex()
+    local flights = Svc.byKind["flight"]
+    if flights then EnsureFlightCoords(flights) end
+    local store = GetCharFlightStore()
+    local pLvl = (UnitLevel and UnitLevel("player")) or 1
+    local groundSpeed = (pLvl >= 40) and 11.2 or 7.0
+
+    if fromInst == toInst then
+        local sec, usedFlight, hasNearFP = EstimateSameContSeconds(fromInst, fromWX, fromWY, toWX, toWY, groundSpeed, flights, store)
+        return sec, "same", { usedFlight = usedFlight, hasNearFP = hasNearFP }
+    end
+
+    local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
+    local pFacCode = (fac == "Horde") and "H" or "A"
+    local bestSec, bestInfo = nil, nil
+
+    for i = 1, #TRANSIT_PORTS do
+        local port = TRANSIT_PORTS[i]
+        if port.fromInst == fromInst and port.toInst == toInst and (port.faction == "B" or port.faction == pFacCode) then
+            local sInst, swx, swy = WF.Nav.MapToWorld(port.mapID, port.x, port.y)
+            if sInst == fromInst and swx and swy then
+                local leg1Sec, leg1Fly = EstimateSameContSeconds(fromInst, fromWX, fromWY, swx, swy, groundSpeed, flights, store)
+                local waitRide = (port.kind == "zeppelin") and 115 or 135
+
+                local function CheckDest(dm, dx, dy)
+                    local dInst, dwx, dwy = WF.Nav.MapToWorld(dm, dx, dy)
+                    if dInst == toInst and dwx and dwy then
+                        local leg2Sec, leg2Fly, destHasFP = EstimateSameContSeconds(toInst, dwx, dwy, toWX, toWY, groundSpeed, flights, store)
+                        local total = leg1Sec + waitRide + leg2Sec
+                        if (not bestSec) or total < bestSec then
+                            bestSec = total
+                            bestInfo = {
+                                usedFlight = (leg1Fly or leg2Fly),
+                                hasNearFP  = destHasFP,
+                                portKind   = port.kind,
+                                portName   = port.name,
+                            }
+                        end
+                    end
+                end
+
+                if port.destMapID and port.destX and port.destY then
+                    CheckDest(port.destMapID, port.destX, port.destY)
+                end
+                if port.altDests then
+                    for j = 1, #port.altDests do
+                        local ad = port.altDests[j]
+                        CheckDest(ad.mapID, ad.x, ad.y)
+                    end
+                end
+            end
+        end
+    end
+
+    if bestSec then
+        return bestSec, "cross", bestInfo
+    end
+    return nil, nil, nil
+end
+
 function Svc.EnsureIndex()
     if Svc.indexReady then return end
     if not WF.Data.IsAvailable() then return end
@@ -757,19 +885,21 @@ local function AdvanceOnTaxiTakeoff()
     if not j then return end
     j.wasOnTaxi = true
     if not (WF.Nav and WF.Nav.manualTarget) then return end
-    if j.stage == "flight_to_dest" then
-        j.usedFlightSameCont = true
-        ApplyNextJourneyStage()
-        if WF.GuideFrame then WF.GuideFrame.Refresh() end
-    elseif j.stage == "flight_to_port" then
-        j.usedFlightToPort = true
-        ApplyNextJourneyStage()
-        if WF.GuideFrame then WF.GuideFrame.Refresh() end
-    elseif j.stage == "final" and j.finalStep and j.finalStep.service == "flight" then
+    if j.stage == "final" and j.finalStep and j.finalStep.service == "flight" then
         Svc.journey = nil
         if WF.Nav and WF.Nav.ClearManualTarget then WF.Nav.ClearManualTarget(true) end
         if WF.GuideFrame then WF.GuideFrame.Refresh() end
     end
+end
+
+local function IsNearFlightMaster(fm, pInst, pwx, pwy, maxYd)
+    if not (fm and pInst and pwx and pwy and WF.Nav and WF.Nav.MapToWorld) then return false end
+    if not fm.instID then
+        fm.instID, fm.wx, fm.wy = WF.Nav.MapToWorld(fm.mapID, fm.x, fm.y)
+    end
+    if fm.instID ~= pInst or not (fm.wx and fm.wy) then return false end
+    local d = math.sqrt((fm.wx - pwx) ^ 2 + (fm.wy - pwy) ^ 2)
+    return d <= (maxYd or 380)
 end
 
 local journeyWatcher = CreateFrame("Frame")
@@ -780,7 +910,25 @@ journeyWatcher:RegisterEvent("PLAYER_CONTROL_GAINED")
 journeyWatcher:RegisterEvent("TAXIMAP_CLOSED")
 journeyWatcher:SetScript("OnEvent", function(_, event)
     local j = Svc.journey
-    if not j then return end
+    if not j then
+        if (event == "PLAYER_CONTROL_GAINED" or event == "ZONE_CHANGED_NEW_AREA")
+            and not (UnitOnTaxi and UnitOnTaxi("player"))
+            and not (WF.Nav and WF.Nav.manualTarget) then
+            local function TryReAutoRoute()
+                if Svc.journey or (WF.Nav and WF.Nav.manualTarget) then return end
+                if UnitOnTaxi and UnitOnTaxi("player") then return end
+                local st = Svc.GetRoutableTargetStep and Svc.GetRoutableTargetStep()
+                if st and Svc.AutoRouteIfFar and Svc.AutoRouteIfFar(st) then
+                    if WF.GuideFrame then WF.GuideFrame.Refresh() end
+                end
+            end
+            TryReAutoRoute()
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.5, TryReAutoRoute)
+            end
+        end
+        return
+    end
     -- If user manually cancelled the destination, remember dismiss for this zone pair so we don't fight them
     if not (WF.Nav and WF.Nav.manualTarget) then
         if j.isAuto and lastAutoJourneyKey then
@@ -791,7 +939,7 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
         return
     end
     if event == "PLAYER_CONTROL_LOST" then
-        -- Fires the exact instant the player mounts a gryphon/wyvern: flip arrow forward and clear flight pill!
+        -- Mark wasOnTaxi; wait for landing to verify whether player actually reached the target hub!
         AdvanceOnTaxiTakeoff()
         if C_Timer and C_Timer.After then
             C_Timer.After(0.25, AdvanceOnTaxiTakeoff)
@@ -836,22 +984,29 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
                 local curMapNow = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil
                 local inDestZone = (curMapNow and jNow.finalStep.mapID and curMapNow == jNow.finalStep.mapID)
                 local nearDest = (pInst == tInst and twx and math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2) < 950)
-                if jNow.wasOnTaxi or nearDest or inDestZone then
+                local nearIntendedFM = IsNearFlightMaster(jNow.destFM, pInst, pwx, pwy, 380)
+                if nearDest or inDestZone or nearIntendedFM then
+                    jNow.wasOnTaxi = false
                     jNow.usedFlightSameCont = true
                     ApplyNextJourneyStage()
                     if WF.GuideFrame then WF.GuideFrame.Refresh() end
-                elseif ShouldRepickFlightMaster() then
-                    -- Player hearthed, portaled, or moved closer to a different Flight Master!
+                elseif jNow.wasOnTaxi or ShouldRepickFlightMaster() then
+                    -- Player landed at a DIFFERENT flight master (e.g. Stormwind instead of Westfall),
+                    -- hearthed, or portaled: re-evaluate flying from the new location!
+                    jNow.wasOnTaxi = false
                     ApplyNextJourneyStage()
                     if WF.GuideFrame then WF.GuideFrame.Refresh() end
                 end
             elseif jNow.stage == "flight_to_port" and jNow.port then
                 local ptInst, ptwx, ptwy = WF.Nav.MapToWorld(jNow.port.mapID, jNow.port.x, jNow.port.y)
                 local nearPort = (pInst == ptInst and ptwx and math.sqrt((ptwx - pwx) ^ 2 + (ptwy - pwy) ^ 2) < 600)
-                if jNow.wasOnTaxi or nearPort or ShouldRepickFlightMaster() then
-                    if jNow.wasOnTaxi or nearPort then
-                        jNow.usedFlightToPort = true
-                    end
+                if nearPort then
+                    jNow.wasOnTaxi = false
+                    jNow.usedFlightToPort = true
+                    ApplyNextJourneyStage()
+                    if WF.GuideFrame then WF.GuideFrame.Refresh() end
+                elseif jNow.wasOnTaxi or ShouldRepickFlightMaster() then
+                    jNow.wasOnTaxi = false
                     ApplyNextJourneyStage()
                     if WF.GuideFrame then WF.GuideFrame.Refresh() end
                 end
@@ -1351,6 +1506,36 @@ function Svc.GetFreeBagSlots()
     return free
 end
 
+-- Find the closest undiscovered friendly Flight Master on the current continent within maxYd.
+-- Only returns a result once the character's flight map for this continent has been scanned.
+function Svc.FindNearestUnknownFlight(maxYd)
+    local store = GetCharFlightStore()
+    if not (store and WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.MapToWorld) then
+        return nil, nil
+    end
+    local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+    if not (pInst and pwx and pwy and store.seenCont and store.seenCont[pInst]) then
+        return nil, nil
+    end
+    Svc.EnsureIndex()
+    local flights = Svc.byKind["flight"]
+    if not flights or #flights == 0 then return nil, nil end
+    EnsureFlightCoords(flights)
+
+    local best, bestD = nil, (maxYd or 700)
+    for i = 1, #flights do
+        local f = flights[i]
+        if f.id and f.instID == pInst and f.wx and f.wy and not store.ids[f.id] then
+            local d = math.sqrt((f.wx - pwx) ^ 2 + (f.wy - pwy) ^ 2)
+            if d <= bestD then
+                bestD = d
+                best = f
+            end
+        end
+    end
+    return best, bestD
+end
+
 function Svc.GetAlert()
     local dur = Svc.GetLowestDurability()
     if dur <= 25 then
@@ -1359,6 +1544,29 @@ function Svc.GetAlert()
             text    = string.format(WF.L("REPAIR NEEDED (%d%%) • Click to go", "REPARAR EQUIPO (%d%%) • Clic para ir"), dur),
             service = "repair",
             label   = WF.L("Repair", "Reparar"),
+        }
+    end
+    local unkFM, unkDist = Svc.FindNearestUnknownFlight(700)
+    if unkFM and unkDist then
+        local zName = (unkFM.mapID and WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(unkFM.mapID)) or ""
+        return {
+            kind    = "flight_discover",
+            text    = string.format(WF.L("NEW FLIGHT MASTER (%dy)!", "¡NUEVO VUELO CERCA (%dy)!"), math.floor(unkDist + 0.5)),
+            sub     = (unkFM.name or "Flight Master") .. (zName ~= "" and (" · " .. zName) or ""),
+            btnLbl  = WF.L("Get FP", "Pillar"),
+            service = "flight",
+            label   = WF.L("New Flight Master", "Nuevo Maestro Vuelo"),
+            target  = {
+                kind    = "service",
+                service = "flight",
+                title   = WF.L("New Flight Master", "Nuevo vuelo") .. (zName ~= "" and (" · " .. zName) or ""),
+                npcName = unkFM.name,
+                npcId   = unkFM.id,
+                mapID   = unkFM.mapID,
+                x       = unkFM.x,
+                y       = unkFM.y,
+                note    = unkFM.name,
+            },
         }
     end
     local free = Svc.GetFreeBagSlots()

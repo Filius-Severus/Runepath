@@ -134,6 +134,7 @@ function Index.BuildAsync()
                             id         = qId,
                             level      = qlvl,
                             minLevel   = minReq,
+                            xp         = tonumber(q.xp) or 0,
                             isGroup    = isGroup,
                             isEscort   = isEscort,
                             prereqs    = q.prereqs,

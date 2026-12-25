@@ -65,8 +65,9 @@ local function FormatContinentName(cKey)
     else return tostring(cKey or "?") end
 end
 
-local function AnalyzeZoneGeometry(ev, activeMapPoints)
+local function AnalyzeZoneGeometry(ev, activeMapPoints, mapID)
     local xs, ys = {}, {}
+    local ptMaps = {}
     local n = 0
     local hasChain = (ev.availChain or 0) > 0
 
@@ -77,6 +78,7 @@ local function AnalyzeZoneGeometry(ev, activeMapPoints)
                 n = n + 1
                 xs[n] = pt.x
                 ys[n] = pt.y
+                ptMaps[n] = pt.mapID or mapID
             end
         end
     end
@@ -87,12 +89,13 @@ local function AnalyzeZoneGeometry(ev, activeMapPoints)
                 n = n + 1
                 xs[n] = pt.x
                 ys[n] = pt.y
+                ptMaps[n] = pt.mapID or mapID
             end
         end
     end
 
     if n == 0 then
-        return 0.85, 0, 50, 50, hasChain
+        return 0.85, 0, 50, 50, hasChain, nil, nil, nil
     end
 
     local sumX, sumY = 0, 0
@@ -102,23 +105,77 @@ local function AnalyzeZoneGeometry(ev, activeMapPoints)
     end
     local cx, cy = sumX / n, sumY / n
 
+    -- True world-yard centroid & spread via MapToWorld (eliminates map-scale distortion!)
+    local cInst, cwx, cwy = nil, nil, nil
+    local wxs, wys, wn = {}, {}, 0
+    local canWorld = (WF.Nav and WF.Nav.MapToWorld) and true or false
+    if canWorld then
+        local instCount = {}
+        local rawInst, rawWX, rawWY = {}, {}, {}
+        local bestInst, bestCount = nil, 0
+        for i = 1, n do
+            local m = ptMaps[i]
+            if m then
+                local inst, wx, wy = WF.Nav.MapToWorld(m, xs[i], ys[i])
+                if inst and wx and wy then
+                    rawInst[i], rawWX[i], rawWY[i] = inst, wx, wy
+                    local cnt = (instCount[inst] or 0) + 1
+                    instCount[inst] = cnt
+                    if cnt > bestCount then
+                        bestCount = cnt
+                        bestInst = inst
+                    end
+                end
+            end
+        end
+        if bestInst and bestCount >= 1 then
+            local swx, swy = 0, 0
+            for i = 1, n do
+                if rawInst[i] == bestInst then
+                    wn = wn + 1
+                    wxs[wn] = rawWX[i]
+                    wys[wn] = rawWY[i]
+                    swx = swx + rawWX[i]
+                    swy = swy + rawWY[i]
+                end
+            end
+            cInst = bestInst
+            cwx = swx / wn
+            cwy = swy / wn
+        end
+    end
+
     if n == 1 then
-        return 0.72, 0, cx, cy, hasChain
+        return 0.72, 0, cx, cy, hasChain, cInst, cwx, cwy
     end
 
     local sumDist = 0
     local nearHub = 0
-    for i = 1, n do
-        local dx = (xs[i] - cx) * YARDS_PER_PCT
-        local dy = (ys[i] - cy) * YARDS_PER_PCT
-        local d = math.sqrt(dx * dx + dy * dy)
-        sumDist = sumDist + d
-        if d <= 520 then
-            nearHub = nearHub + 1
+    local denom = n
+    if wn >= 2 and cwx and cwy then
+        denom = wn
+        for i = 1, wn do
+            local dx = wxs[i] - cwx
+            local dy = wys[i] - cwy
+            local d = math.sqrt(dx * dx + dy * dy)
+            sumDist = sumDist + d
+            if d <= 520 then
+                nearHub = nearHub + 1
+            end
+        end
+    else
+        for i = 1, n do
+            local dx = (xs[i] - cx) * YARDS_PER_PCT
+            local dy = (ys[i] - cy) * YARDS_PER_PCT
+            local d = math.sqrt(dx * dx + dy * dy)
+            sumDist = sumDist + d
+            if d <= 520 then
+                nearHub = nearHub + 1
+            end
         end
     end
-    local avgSpread = sumDist / n
-    local hubFrac = nearHub / n
+    local avgSpread = sumDist / denom
+    local hubFrac = nearHub / denom
 
     local density = 1.0
     if avgSpread <= 360 then
@@ -132,16 +189,16 @@ local function AnalyzeZoneGeometry(ev, activeMapPoints)
     else
         density = 0.60
     end
-    if n >= 6 and hubFrac >= 0.65 then
+    if denom >= 6 and hubFrac >= 0.65 then
         density = math.min(1.30, density + 0.08)
-    elseif n <= 4 and avgSpread >= 850 then
+    elseif denom <= 4 and avgSpread >= 850 then
         density = math.max(0.55, density - 0.14)
     end
 
-    return density, math.floor(avgSpread + 0.5), cx, cy, hasChain
+    return density, math.floor(avgSpread + 0.5), cx, cy, hasChain, cInst, cwx, cwy
 end
 
-local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy)
+local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy, cInst, cwx, cwy)
     if pMap and zone.mapID == pMap then
         return 0, 0, "here", WF.L("Here", "Aquí")
     end
@@ -149,9 +206,12 @@ local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy)
     local zCont = zone.continent
     local sameCont = (pCont ~= nil and zCont ~= nil and pCont == zCont)
     local distYd = nil
+    local zInst, zwx, zwy = cInst, cwx, cwy
 
-    if pInst and pwx and pwy and WF.Nav and WF.Nav.MapToWorld then
-        local zInst, zwx, zwy = WF.Nav.MapToWorld(zone.mapID, cx or 50, cy or 50)
+    if pInst and pwx and pwy then
+        if not (zInst and zwx and zwy) and WF.Nav and WF.Nav.MapToWorld then
+            zInst, zwx, zwy = WF.Nav.MapToWorld(zone.mapID, cx or 50, cy or 50)
+        end
         if zInst and zwx and zwy then
             if zInst == pInst then
                 sameCont = true
@@ -163,6 +223,39 @@ local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy)
     end
 
     local tMult = PACE.travelMult
+
+    -- Network-aware travel cost using real Flight Masters (known + recorded flight times) and Boat/Zeppelin ports
+    if pInst and pwx and pwy and zInst and zwx and zwy and WF.Services and WF.Services.EstimateTravelSeconds then
+        local netSec, netMode, info = WF.Services.EstimateTravelSeconds(pInst, pwx, pwy, zInst, zwx, zwy)
+        if netSec and netMode == "same" then
+            local mins = math.max(0.5, math.min(10.0, netSec / 60))
+            if distYd and distYd < 1200 then
+                return 12 * tMult, math.floor(netSec + 0.5), "same", WF.L("Nearby", "Cerca")
+            end
+            local cost = math.min(135, (16 + mins * 14) * tMult)
+            local eta
+            if info and info.hasNearFP == false then
+                cost = cost + 18 * tMult
+                eta = string.format(WF.L("~%dm (no FP)", "~%dm (sin vuelo)"), math.floor(mins + 0.5))
+            elseif info and info.usedFlight then
+                eta = (mins < 1.2)
+                    and WF.L("~1m flight", "~1m vuelo")
+                    or  string.format(WF.L("~%dm flight", "~%dm vuelo"), math.floor(mins + 0.5))
+            else
+                eta = string.format(WF.L("~%dm ride", "~%dm ruta"), math.floor(mins + 0.5))
+            end
+            return cost, math.floor(netSec + 0.5), "same", eta
+        elseif netSec and netMode == "cross" then
+            local mins = math.max(1.5, math.min(12.0, netSec / 60))
+            local cost = math.min(225, (45 + mins * 19) * tMult)
+            local isZepp = info and info.portKind == "zeppelin"
+            local eta = isZepp
+                and string.format(WF.L("Zeppelin ~%dm", "Zepelín ~%dm"), math.floor(mins + 0.5))
+                or  string.format(WF.L("Boat ~%dm", "Barco ~%dm"), math.floor(mins + 0.5))
+            return cost, math.floor(netSec + 0.5), "cross", eta
+        end
+    end
+
     if sameCont then
         local d = distYd or 2400
         local mins = math.max(0.5, math.min(7.5, (d / 1600) + 0.6))
@@ -176,7 +269,6 @@ local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy)
         elseif pInst and WF.Services and WF.Services.HasSeenContinentFlights
             and WF.Services.HasSeenContinentFlights(pInst) and WF.Services.byKind and WF.Services.byKind["flight"]
             and WF.Nav and WF.Nav.MapToWorld then
-            local zInst, zwx, zwy = WF.Nav.MapToWorld(zone.mapID, cx or 50, cy or 50)
             if zInst == pInst and zwx and zwy then
                 local hasNearKnownFP = false
                 local flights = WF.Services.byKind["flight"]
@@ -330,8 +422,8 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
         return nil
     end
 
-    local density, avgSpread, cx, cy, hasChain = AnalyzeZoneGeometry(ev, activePts)
-    local travelCost, travelSec, travelTier, travelLabel = EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy)
+    local density, avgSpread, cx, cy, hasChain, cInst, cwx, cwy = AnalyzeZoneGeometry(ev, activePts, zone.mapID)
+    local travelCost, travelSec, travelTier, travelLabel = EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy, cInst, cwx, cwy)
 
     local comfyAvail = ev.comfyAvail
     local toughAvail = ev.toughAvail
@@ -383,7 +475,9 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
         levelFit = levelFit - 95
     end
 
-    local cappedAvail = math.min(weightedAvail, 26)
+    -- Real XP weighting (defaults to 1.0 when DB XP is absent or in mocks)
+    local xpRatio = (ev.xpRatio and ev.xpRatio > 0) and ev.xpRatio or 1.0
+    local cappedAvail = math.min(weightedAvail * xpRatio, 26)
     -- Fresh-zone bonus: favor unstarted/open zones (e.g. 0/48, 4/46 with many quests open now)
     -- over half-cleared leftover zones (e.g. 43/89) so each move gives a long, satisfying stay!
     local totalQ = ev.total or 0
@@ -394,34 +488,61 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
     elseif (ev.availNow or 0) >= 4 and doneFrac < 0.50 then
         freshBonus = 20
     end
+    -- Zone expiration / cadence tie-breaker: do lower-level comfortable zones BEFORE they turn grey,
+    -- while slightly deferring higher-level zones that will still be yellow in a few levels.
+    local expiryBonus = 0
+    local expiringSoon = false
+    if ev.medianLevel and ev.medianLevel > 0 then
+        local delta = playerLvl - ev.medianLevel
+        local comfyEnough = (comfyAvail == nil) or (comfyAvail >= 5)
+        if comfyEnough and delta >= 2 and delta <= 4 then
+            if delta == 2 then
+                expiryBonus = 14
+            elseif delta == 3 then
+                expiryBonus = 28
+                expiringSoon = true
+            else
+                expiryBonus = 34
+                expiringSoon = true
+            end
+        elseif delta == -1 then
+            expiryBonus = -12
+        end
+    end
     local rawValue = (cappedAvail * 34 * density)
         + (ready * 62)
         + (activeNotReady * 28)
         + (math.min(ev.availNow or 0, 8) * 6)
         + freshBonus
+        + expiryBonus
     local score = math.max(0, math.floor((rawValue + levelFit - travelCost) + 0.5))
 
     local item = {
-        mapID       = zone.mapID,
-        name        = zone.name or (WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(zone.mapID)) or ("Zone #" .. tostring(zone.mapID)),
-        continent   = zone.continent,
-        minLevel    = minL,
-        maxLevel    = maxL,
-        active      = active,
-        activeLocal = ev.activeLocal or math.max(0, active - ready),
-        activeTough = ev.activeTough or 0,
-        ready       = ready,
-        avail       = avail,
-        availNow    = ev.availNow or avail,
-        availChain  = chain,
-        done        = ev.done or 0,
-        total       = ev.total or 0,
-        orange      = orange,
-        yellow      = yellow,
-        green       = green,
-        grey        = grey,
-        comfyAvail  = ev.comfyAvail,
-        toughAvail  = ev.toughAvail,
+        mapID        = zone.mapID,
+        name         = zone.name or (WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(zone.mapID)) or ("Zone #" .. tostring(zone.mapID)),
+        continent    = zone.continent,
+        minLevel     = minL,
+        maxLevel     = maxL,
+        active       = active,
+        activeLocal  = ev.activeLocal or math.max(0, active - ready),
+        activeTough  = ev.activeTough or 0,
+        ready        = ready,
+        avail        = avail,
+        availNow     = ev.availNow or avail,
+        availChain   = chain,
+        done         = ev.done or 0,
+        total        = ev.total or 0,
+        orange       = orange,
+        yellow       = yellow,
+        green        = green,
+        grey         = grey,
+        comfyAvail   = ev.comfyAvail,
+        toughAvail   = ev.toughAvail,
+        xpRatio      = math.floor(xpRatio * 100 + 0.5) / 100,
+        estXpTotal   = ev.estXpTotal or 0,
+        xpKnownCount = ev.xpKnownCount or 0,
+        expiringSoon = expiringSoon,
+        expiryBonus  = expiryBonus,
         totalRem    = totalRem,
         effective   = math.floor(effective * 10 + 0.5) / 10,
         density     = math.floor(density * 100 + 0.5) / 100,

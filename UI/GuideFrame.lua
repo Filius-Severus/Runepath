@@ -947,22 +947,30 @@ offGuideBtn:SetScript("OnEnter", function(self)
         return
     end
     WF.Theme.StyleBox(self, { 0.28, 0.08, 0.09, 0.96 }, p.danger, 0.96)
-    local list = WF.Auto and WF.Auto.GetOutsideGuideQuests and WF.Auto.GetOutsideGuideQuests() or {}
+    local list, keptReady = {}, {}
+    if WF.Auto and WF.Auto.GetOutsideGuideQuests then
+        list, keptReady = WF.Auto.GetOutsideGuideQuests(false)
+    end
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:AddLine(WF.L("Off-Guide Quests in Your Log", "Misiones fuera de esta guía"), 1.0, 0.55, 0.52)
-    GameTooltip:AddLine(WF.L("Click to abandon ONLY these quests and keep your log clean for this zone:",
-                             "Haz clic para abandonar SOLO estas misiones y dejar tu registro limpio:"), 0.90, 0.91, 0.94, true)
+    GameTooltip:AddLine(WF.L("Click to abandon ONLY these incomplete quests (completed ones are kept):",
+                             "Haz clic para abandonar SOLO estas misiones incompletas (las listas se conservan):"), 0.90, 0.91, 0.94, true)
     GameTooltip:AddLine(" ")
     for i = 1, math.min(#list, 8) do
-        local q = list[i]
-        if q.ready then
-            GameTooltip:AddLine("• " .. tostring(q.title) .. " |cFF44FF66(" .. WF.L("Completed!", "¡Completada!") .. ")|r", 0.95, 0.95, 0.95)
-        else
-            GameTooltip:AddLine("• " .. tostring(q.title), 0.85, 0.85, 0.88)
-        end
+        GameTooltip:AddLine("• " .. tostring(list[i].title), 0.85, 0.85, 0.88)
     end
     if #list > 8 then
         GameTooltip:AddLine(string.format(WF.L("... and %d more", "... y %d más"), #list - 8), 0.65, 0.68, 0.74)
+    end
+    if keptReady and #keptReady > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(WF.L("Kept (ready to turn in):", "Se conservan (listas para entregar):"), 0.30, 0.94, 0.56)
+        for i = 1, math.min(#keptReady, 4) do
+            GameTooltip:AddLine("• " .. tostring(keptReady[i].title), 0.70, 0.95, 0.78)
+        end
+        if #keptReady > 4 then
+            GameTooltip:AddLine(string.format(WF.L("... and %d more", "... y %d más"), #keptReady - 4), 0.55, 0.80, 0.62)
+        end
     end
     GameTooltip:Show()
 end)
@@ -1567,9 +1575,9 @@ function GF.Refresh()
             actions[#actions + 1] = {
                 kind   = "alert",
                 title  = alert.text or WF.L("Service Reminder", "Aviso de servicio"),
-                sub    = WF.L("Guide to nearest service NPC", "Guiar al NPC de servicio más cercano"),
-                btnLbl = WF.L("Go", "Ir"),
-                accent = p.warn,
+                sub    = alert.sub or WF.L("Guide to nearest service NPC", "Guiar al NPC de servicio más cercano"),
+                btnLbl = alert.btnLbl or WF.L("Go", "Ir"),
+                accent = (alert.kind == "flight_discover") and p.ok or p.warn,
                 data   = alert,
             }
         end
@@ -2850,7 +2858,11 @@ for i = 1, MAX_SHOP_ROWS do
                 WF.Services.Go("flight", WF.L("Flight Master", "Maestro Vuelo"))
             end
         elseif act.kind == "alert" and act.data and WF.Services then
-            WF.Services.Go(act.data.service, act.data.label)
+            if act.data.target and WF.Services.GoToPoint then
+                WF.Services.GoToPoint(act.data.target)
+            else
+                WF.Services.Go(act.data.service, act.data.label)
+            end
         elseif act.kind == "shop" and act.data then
             local it = act.data
             if it.sourceKind == "vendor" and it.vendor then
