@@ -302,7 +302,7 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
                     -- Only count ready turn-ins that actually finish on THIS map!
                     -- (Prevents e.g. Dalaran/Theramore turn-ins from trapping Orchestrator inside STV.)
                     local fp = entry.finishPt
-                    if (not fp) or (not fp.mapID) or fp.mapID == zone.mapID then
+                    if (not fp) or (not fp.mapID) or fp.mapID == zone.mapID or entry.finishBorderRehomed then
                         activeCount = activeCount + 1
                         readyCount = readyCount + 1
                     end
@@ -386,7 +386,7 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
                     availLevels[#availLevels + 1] = qlvl
                 end
                 local fp = entry.finishPt
-                if fp and fp.mapID and fp.mapID ~= zone.mapID then
+                if fp and fp.mapID and fp.mapID ~= zone.mapID and (not entry.finishBorderRehomed) then
                     extAvail = extAvail + 1
                 else
                     localAvail = localAvail + 1

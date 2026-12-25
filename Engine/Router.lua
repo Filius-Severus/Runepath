@@ -469,7 +469,7 @@ local function MakeStep(kind, questID, level, mapID, pt, extra)
         finishPt         = extra and extra.finishPt or nil,
         isPassiveGather  = extra and extra.isPassiveGather or false,
         isOverLevel      = extra and extra.isOverLevel or false,
-        inZone           = (not pt or not pt.mapID or pt.mapID == mapID),
+        inZone           = (extra and extra.forceInZone) or (not pt or not pt.mapID or pt.mapID == mapID),
     }
     return s
 end
@@ -682,8 +682,9 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     live  = true,
                 }
             end
-            -- Only include turn-in if it is on this map (strict In-Site!)
-            if finPt and finPt.mapID == mapID then
+            -- Only include turn-in if it is on this map (or border-rehomed into this map)
+            local finBorderOk = aq.entry and aq.entry.finishBorderRehomed
+            if finPt and (finPt.mapID == mapID or finBorderOk) then
                 local qData = WF.Data and WF.Data.GetQuest and WF.Data.GetQuest(qId)
                 local qXp = qData and tonumber(qData.xp) or nil
                 turnIns[#turnIns + 1] = MakeStep("turnin", qId, aq.level, mapID, finPt, {
@@ -691,6 +692,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     inCurrentSubZone = sameSub,
                     unlocksLocal     = (unlocksLocalMap[qId] or 0) > 0,
                     isLowXpTurnIn    = (qXp ~= nil and qXp > 0 and qXp <= 600),
+                    forceInZone      = finBorderOk and true or false,
                 })
             end
         else
@@ -727,7 +729,8 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             local overByMob = mobMax and (mobMax >= (playerLvl + 2))
             local isOverSafe = (mode == "normal") and (overByQuest or overByMob or (objPt and objPt.isOverLevel == true))
             local fp = aq.entry and aq.entry.finishPt or nil
-            local isCrossTurnIn = (fp and fp.mapID and fp.mapID ~= mapID) and true or false
+            local finBorderOk = aq.entry and aq.entry.finishBorderRehomed
+            local isCrossTurnIn = (fp and fp.mapID and fp.mapID ~= mapID and not finBorderOk) and true or false
             -- Never let a 60s kill/loot timer temporarily pull an over-level (+2/+3) quest into fieldWork
             -- (caused flip-flopping between #1 and highField every 60 seconds and on /reload!).
             local isHigh = isOverSafe or ((not isHereNow) and qlvl and (qlvl > (playerLvl + 2)) and not WF.Engine.IsQuestInMode(qlvl, playerLvl, mode))
@@ -754,12 +757,19 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
         for _, entry in pairs(eval.reachable) do
             if WF.Engine.ArePrereqsMet(entry.prereqs, nil) then
                 local pt = entry.startPt
-                if pt and pt.mapID == mapID then
+                if pt and (pt.mapID == mapID or entry.borderRehomed) then
                     local isBC = IsBreadcrumbQuest(entry)
                     local fp = entry.finishPt
-                    local extTurnInMap = (fp and fp.mapID and fp.mapID ~= mapID) and fp.mapID or nil
+                    local extTurnInMap = (fp and fp.mapID and fp.mapID ~= mapID and not entry.finishBorderRehomed) and fp.mapID or nil
                     local isCrossTurnIn = (not isBC) and (extTurnInMap ~= nil)
                     local dFromPlayer = DistYards(startX, startY, pt.x, pt.y)
+                    if pt.mapID ~= mapID and WF.Nav and WF.Nav.MapToWorld then
+                        local pI, pxw, pyw = WF.Nav.MapToWorld(mapID, startX, startY)
+                        local sI, sxw, syw = WF.Nav.MapToWorld(pt.mapID, pt.x, pt.y)
+                        if pI and sI and pI == sI and pxw and pyw and sxw and syw then
+                            dFromPlayer = math.sqrt((sxw - pxw) ^ 2 + (syw - pyw) ^ 2)
+                        end
+                    end
                     local qlvl = tonumber(entry.level)
                     local isHighAccept = qlvl and (qlvl >= (playerLvl + 2))
                     local overlaps = false
@@ -782,6 +792,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                         turnInMapID      = extTurnInMap,
                         overlapsField    = overlaps,
                         inCurrentSubZone = (not isBC) and (not isCrossTurnIn) and (dFromPlayer <= 360),
+                        forceInZone      = entry.borderRehomed and true or false,
                     })
                 end
             end

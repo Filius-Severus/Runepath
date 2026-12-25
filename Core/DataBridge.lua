@@ -102,6 +102,12 @@ local AREA_TO_UIMAP = {
     [1519] = 1453, [1537] = 1455, [1637] = 1454, [1638] = 1456, [1657] = 1457,
 }
 
+-- Translate Classic/Forever AreaTable ID (q.zone) to WoW uiMapID (returns nil if unknown)
+function DB.GetZoneMapID(areaID)
+    if not areaID or areaID <= 0 then return nil end
+    return AREA_TO_UIMAP[areaID]
+end
+
 local function ConvertQuestieSpawns(qSpawns)
     if type(qSpawns) ~= "table" then return nil end
     local out
@@ -685,6 +691,7 @@ end
 function DB.ResolveEntityPoint(entities, preferredMapID)
     if type(entities) ~= "table" or #entities == 0 then return nil end
     local fallback = nil
+    local fallbackScore = math.huge
     for _, ent in ipairs(entities) do
         local rec = nil
         if ent.kind == "npc" then
@@ -707,13 +714,20 @@ function DB.ResolveEntityPoint(entities, preferredMapID)
                     rank   = rec.rank,
                 }
             end
-            if not fallback then
-                for mapID, coords in pairs(rec.spawns) do
-                    if not DB.EXCLUDED_MAPS[mapID] and type(coords) == "table" and #coords >= 2 then
+            -- Deterministic selection when preferredMapID is missing/absent:
+            -- prefer non-city maps whose coordinates sit deeper inside the zone (smaller Chebyshev
+            -- distance from center 50,50) rather than arbitrary border-overlap coordinates (e.g. 87.7, 95.5)!
+            for mapID, coords in pairs(rec.spawns) do
+                if not DB.EXCLUDED_MAPS[mapID] and type(coords) == "table" and #coords >= 2 then
+                    local x, y = coords[1], coords[2]
+                    local edgeDist = math.max(math.abs((x or 50) - 50), math.abs((y or 50) - 50))
+                    local score = edgeDist + (DB.CITY_MAPS[mapID] and 200 or 0)
+                    if (score < fallbackScore - 0.01) or (math.abs(score - fallbackScore) <= 0.01 and (not fallback or mapID < fallback.mapID)) then
+                        fallbackScore = score
                         fallback = {
                             mapID  = mapID,
-                            x      = coords[1],
-                            y      = coords[2],
+                            x      = x,
+                            y      = y,
                             name   = rec.name,
                             kind   = ent.kind,
                             id     = ent.id,
@@ -721,9 +735,6 @@ function DB.ResolveEntityPoint(entities, preferredMapID)
                             maxLvl = rec.maxLevel,
                             rank   = rec.rank,
                         }
-                        if not DB.CITY_MAPS[mapID] then
-                            break
-                        end
                     end
                 end
             end

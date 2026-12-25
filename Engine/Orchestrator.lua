@@ -1,15 +1,14 @@
 -- =============================================================================
--- Runepath // Orchestrator (Pure Autopilot Cross-Zone Director)
--- Always-AUTO leveling director with a single tuned Balanced pace:
---   * Zero configuration except continents: Both | EK Only | Kalimdor Only
---   * Evaluates every zone's real profitability (weighted XP, hub density,
---     chains, ready turn-ins, level fit, and flight/boat travel cost)
---   * Continent Stay-Value ("Bloque de Continente"): never crosses continents
---     on a boat for a single lone zone while the current continent still has
---     good work available
---   * Automatically transitions to the next optimal stop when a zone is
---     depleted and fires a sleek non-blocking toast with 1-click "Stay here"
---   * Recalculates ONLY on macro events, never per frame or while walking
+-- Runepath // Orchestrator (Clean XP/Min Cross-Zone Autopilot Director)
+-- Modeled on Polestar_FreeMode's proven data-driven architecture:
+--   * Zero magic bonus soup: scores every zone by REAL estimated XP/minute
+--     using takeable-NOW quests (prereqs met), real XP scaling, dense hubs
+--     (180 yd radius), real world-yard geometry, and real Flight/Boat ETAs
+--   * Strict playability tiers: chained-only (availNow=0, active=0, ready=0)
+--     or no-coordinate dead ends NEVER trap the player
+--   * Continent stay-value blocks + guarded 2-button cross-continent advisor
+--   * Simple 1.20x hold hysteresis (zero flip-flopping)
+--   * Recalculates ONLY on macro events (never per frame or while walking)
 -- =============================================================================
 
 local _, WF = ...
@@ -17,30 +16,46 @@ local _, WF = ...
 local Orch = {}
 WF.Orchestrator = Orch
 
-Orch.roadmap        = {}  -- ordered journey stops (up to 4: Now -> Next -> Later)
-Orch.allScored      = {}  -- all allowed scored zones sorted by profitability
-Orch.byMap          = {}  -- [mapID] = enriched entry
-Orch.blocks         = {}  -- [continentKey] = { goodZones, effectiveTotal, topNames, blockReady }
-Orch.suggestion     = nil -- latest transition candidate (nil when optimal)
-Orch.lastTransition = nil -- last automatic jump info (for toast + 1-click undo)
+Orch.roadmap        = {}
+Orch.allScored      = {}
+Orch.byMap          = {}
+Orch.blocks         = {}
+Orch.suggestion     = nil
+Orch.lastTransition = nil
+Orch.pendingAdvice  = nil
 Orch.lastCalcAt     = 0
-local lastTurnInAt  = -100 -- grace window so handing in a quest never jumps away before follow-up chains unlock
+local lastTurnInAt  = -100
 
--- Single tuned Balanced profile (always used — zero pace toggles to confuse users)
-local PACE = {
-    id           = "balanced",
-    en           = "Balanced",
-    es           = "Equilibrado",
-    maxLeftover  = 4,     -- zone counts as depleted at <= 4 scattered leftover quests
-    hardLeftover = 2,     -- always depleted even if clustered at <= 2
-    spreadYd     = 800,   -- avg centroid spread above which leftovers feel scattered
-    ratio        = 1.50,  -- target must score >= 1.50x current zone (avoids nervous hopping)
-    minDiff      = 155,   -- balanced gap: leaves dead/dry zones cleanly, stays in rich ones
-    travelMult   = 1.00,
-}
-Orch.PACE = PACE
+-- Tuned physical constants (Polestar_FreeMode calibrated style)
+local HUB_RADIUS_YD  = 180   -- givers within 180 yd count as one hub
+local YARDS_PER_PCT  = 40    -- fallback only when MapToWorld is unavailable
+local WALK_WEIGHT    = 1.65  -- travel seconds weighted slightly heavier than combat/quest work
+local HOLD_RATIO     = 1.20  -- current healthy zone holds unless rival beats by >= 20%
+local MAX_LEFTOVER   = 4     -- zone counts as winding down at <= 4 remaining quests
+local HARD_LEFTOVER  = 2     -- always eligible to leave at <= 2 remaining quests
+local SPREAD_YD      = 780   -- avg centroid spread above which leftovers are scattered
+local READY_EFFORT_S = 10    -- seconds per ready turn-in stop
+local SAME_CAP_SEC   = 480   -- cap travel sec in denominator so far rich zones stay reachable
+local CROSS_CAP_SEC  = 540   -- cap cross-continent boat travel sec in denominator
+local DEFAULT_CROSS_S = 330  -- fallback boat ETA (~5.5m)
 
-local YARDS_PER_PCT = 40
+local function EffortPerQuestSec(playerLvl)
+    local lvl = tonumber(playerLvl) or 1
+    if lvl < 10 then return 135
+    elseif lvl < 20 then return 165
+    elseif lvl < 30 then return 190
+    elseif lvl < 40 then return 215
+    elseif lvl < 50 then return 235
+    else return 255 end
+end
+
+local function ExpectedQuestXP(playerLvl)
+    if WF.Engine and WF.Engine.ExpectedQuestXP then
+        return WF.Engine.ExpectedQuestXP(playerLvl)
+    end
+    local lvl = tonumber(playerLvl) or 1
+    return math.max(150, lvl * 95 - 200)
+end
 
 function Orch.IsEnabled()
     return (not WF.db) or (WF.db.orchestrator ~= false)
@@ -65,139 +80,184 @@ local function FormatContinentName(cKey)
     else return tostring(cKey or "?") end
 end
 
-local function AnalyzeZoneGeometry(ev, activeMapPoints, mapID)
-    local xs, ys = {}, {}
-    local ptMaps = {}
+local function IsActionableZone(e)
+    if not e then return false end
+    local openNow = (e.availNow ~= nil) and e.availNow or (e.avail or e.comfyAvail or 0)
+    return openNow > 0 or (e.ready or 0) > 0 or (e.activeLocal or e.active or 0) > 0
+end
+
+local function CollectActivePointsByMap()
+    local byMap = {}
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then
+        return byMap
+    end
+    local idx = WF.ZoneIndex
+    local DB = WF.Data
+    if not (idx and idx.questMap) then return byMap end
+
+    local num = C_QuestLog.GetNumQuestLogEntries() or 0
+    for i = 1, num do
+        local info = C_QuestLog.GetInfo(i)
+        if info and not info.isHeader and not info.isHidden and info.questID and not WF.IsSecret(info.questID) then
+            local qId = info.questID
+            local mId = idx.questMap[qId]
+            local z = mId and idx.zones and idx.zones[mId]
+            local entry = z and z.questById and z.questById[qId]
+            local pt = nil
+            if entry then
+                pt = entry.finishPt or entry.startPt
+            elseif mId and DB and DB.GetQuest and DB.ResolveEntityPoint then
+                local q = DB.GetQuest(qId)
+                pt = q and q.finish and DB.ResolveEntityPoint(q.finish, mId)
+            end
+            if mId and pt and pt.x and pt.y then
+                local list = byMap[mId]
+                if not list then list = {}; byMap[mId] = list end
+                list[#list + 1] = pt
+            end
+        end
+    end
+    return byMap
+end
+
+-- Find the zone's densest real hub (giver with most other takeable quests within HUB_RADIUS_YD)
+-- and compute real world-yard centroid/spread via MapToWorld (falling back cleanly to YARDS_PER_PCT).
+local function AnalyzeZoneHub(ev, activeMapPoints, mapID)
+    local pts = {}
     local n = 0
     local hasChain = (ev.availChain or 0) > 0
+    local canCheckPre = (WF.Engine and WF.Engine.ArePrereqsMet) and true or false
+
+    local function PushPoint(pt, isOpenNow)
+        if not (pt and pt.x and pt.y) then return end
+        n = n + 1
+        pts[n] = { x = pt.x, y = pt.y, mapID = pt.mapID or mapID, open = isOpenNow and true or false }
+    end
 
     if ev.reachable then
         for _, entry in pairs(ev.reachable) do
-            local pt = entry.startPt or entry.finishPt
-            if pt and pt.x and pt.y then
-                n = n + 1
-                xs[n] = pt.x
-                ys[n] = pt.y
-                ptMaps[n] = pt.mapID or mapID
-            end
+            local isOpen = (not canCheckPre) or (entry.prereqs == nil) or WF.Engine.ArePrereqsMet(entry.prereqs, nil)
+            PushPoint(entry.startPt or entry.finishPt, isOpen)
         end
     end
     if activeMapPoints then
         for i = 1, #activeMapPoints do
-            local pt = activeMapPoints[i]
-            if pt and pt.x and pt.y then
-                n = n + 1
-                xs[n] = pt.x
-                ys[n] = pt.y
-                ptMaps[n] = pt.mapID or mapID
-            end
+            PushPoint(activeMapPoints[i], true)
         end
     end
 
     if n == 0 then
-        return 0.85, 0, 50, 50, hasChain, nil, nil, nil
+        return 0.85, 0, 50, 50, hasChain, nil, nil, nil, 0
     end
 
     local sumX, sumY = 0, 0
     for i = 1, n do
-        sumX = sumX + xs[i]
-        sumY = sumY + ys[i]
+        sumX = sumX + pts[i].x
+        sumY = sumY + pts[i].y
     end
     local cx, cy = sumX / n, sumY / n
 
-    -- True world-yard centroid & spread via MapToWorld (eliminates map-scale distortion!)
+    -- Project to real world yards (pick dominant continent/instance)
     local cInst, cwx, cwy = nil, nil, nil
-    local wxs, wys, wn = {}, {}, 0
+    local wpts, wn = {}, 0
     local canWorld = (WF.Nav and WF.Nav.MapToWorld) and true or false
     if canWorld then
-        local instCount = {}
-        local rawInst, rawWX, rawWY = {}, {}, {}
-        local bestInst, bestCount = nil, 0
+        local instCount, bestInst, bestCnt = {}, nil, 0
+        local tmp = {}
         for i = 1, n do
-            local m = ptMaps[i]
-            if m then
-                local inst, wx, wy = WF.Nav.MapToWorld(m, xs[i], ys[i])
+            local p = pts[i]
+            if p.mapID then
+                local inst, wx, wy = WF.Nav.MapToWorld(p.mapID, p.x, p.y)
                 if inst and wx and wy then
-                    rawInst[i], rawWX[i], rawWY[i] = inst, wx, wy
+                    tmp[i] = { inst = inst, wx = wx, wy = wy, x = p.x, y = p.y, open = p.open }
                     local cnt = (instCount[inst] or 0) + 1
                     instCount[inst] = cnt
-                    if cnt > bestCount then
-                        bestCount = cnt
-                        bestInst = inst
-                    end
+                    if cnt > bestCnt then bestCnt, bestInst = cnt, inst end
                 end
             end
         end
-        if bestInst and bestCount >= 1 then
+        if bestInst then
             local swx, swy = 0, 0
             for i = 1, n do
-                if rawInst[i] == bestInst then
+                local t = tmp[i]
+                if t and t.inst == bestInst then
                     wn = wn + 1
-                    wxs[wn] = rawWX[i]
-                    wys[wn] = rawWY[i]
-                    swx = swx + rawWX[i]
-                    swy = swy + rawWY[i]
+                    wpts[wn] = t
+                    swx = swx + t.wx
+                    swy = swy + t.wy
                 end
             end
-            cInst = bestInst
-            cwx = swx / wn
-            cwy = swy / wn
+            cInst, cwx, cwy = bestInst, swx / wn, swy / wn
         end
     end
 
-    if n == 1 then
-        return 0.72, 0, cx, cy, hasChain, cInst, cwx, cwy
-    end
-
-    local sumDist = 0
-    local nearHub = 0
-    local denom = n
-    if wn >= 2 and cwx and cwy then
-        denom = wn
-        for i = 1, wn do
-            local dx = wxs[i] - cwx
-            local dy = wys[i] - cwy
-            local d = math.sqrt(dx * dx + dy * dy)
-            sumDist = sumDist + d
-            if d <= 520 then
-                nearHub = nearHub + 1
+    -- Hub detection among open/active points (Polestar hubOf style)
+    local bestHubN, bestHubX, bestHubY, bestHubWX, bestHubWY = 0, cx, cy, cwx, cwy
+    local useWorld = (wn >= 2 and cwx and cwy)
+    local src = useWorld and wpts or pts
+    local cnt = useWorld and wn or n
+    for i = 1, cnt do
+        local a = src[i]
+        if a.open then
+            local localN = 0
+            for j = 1, cnt do
+                local b = src[j]
+                if b.open then
+                    local d
+                    if useWorld then
+                        d = math.sqrt((a.wx - b.wx) ^ 2 + (a.wy - b.wy) ^ 2)
+                    else
+                        d = math.sqrt(((a.x - b.x) * YARDS_PER_PCT) ^ 2 + ((a.y - b.y) * YARDS_PER_PCT) ^ 2)
+                    end
+                    if d <= HUB_RADIUS_YD then localN = localN + 1 end
+                end
             end
-        end
-    else
-        for i = 1, n do
-            local dx = (xs[i] - cx) * YARDS_PER_PCT
-            local dy = (ys[i] - cy) * YARDS_PER_PCT
-            local d = math.sqrt(dx * dx + dy * dy)
-            sumDist = sumDist + d
-            if d <= 520 then
-                nearHub = nearHub + 1
+            if localN > bestHubN then
+                bestHubN = localN
+                bestHubX, bestHubY = a.x, a.y
+                if useWorld then bestHubWX, bestHubWY = a.wx, a.wy end
             end
         end
     end
-    local avgSpread = sumDist / denom
-    local hubFrac = nearHub / denom
 
-    local density = 1.0
-    if avgSpread <= 360 then
-        density = 1.26
-    elseif avgSpread <= 600 then
-        density = 1.12
-    elseif avgSpread <= 900 then
-        density = 0.96
-    elseif avgSpread <= 1250 then
-        density = 0.76
-    else
-        density = 0.60
+    if cnt == 1 then
+        return 0.78, 0, bestHubX, bestHubY, hasChain, cInst, bestHubWX, bestHubWY, bestHubN
     end
-    if denom >= 6 and hubFrac >= 0.65 then
+
+    -- Spread around dominant hub (if strong hub >= 3) or centroid
+    local refWX, refWY = (bestHubN >= 3 and bestHubWX) or cwx, (bestHubN >= 3 and bestHubWY) or cwy
+    local refX, refY = (bestHubN >= 3 and bestHubX) or cx, (bestHubN >= 3 and bestHubY) or cy
+    local sumDist, nearHub = 0, 0
+    for i = 1, cnt do
+        local p = src[i]
+        local d
+        if useWorld then
+            d = math.sqrt((p.wx - refWX) ^ 2 + (p.wy - refWY) ^ 2)
+        else
+            d = math.sqrt(((p.x - refX) * YARDS_PER_PCT) ^ 2 + ((p.y - refY) * YARDS_PER_PCT) ^ 2)
+        end
+        sumDist = sumDist + d
+        if d <= 520 then nearHub = nearHub + 1 end
+    end
+    local avgSpread = sumDist / cnt
+    local hubFrac = nearHub / cnt
+
+    local density
+    if avgSpread <= 360 then density = 1.24
+    elseif avgSpread <= 600 then density = 1.12
+    elseif avgSpread <= 900 then density = 0.96
+    elseif avgSpread <= 1250 then density = 0.78
+    else density = 0.62 end
+    if cnt >= 6 and hubFrac >= 0.65 then
         density = math.min(1.30, density + 0.08)
-    elseif denom <= 4 and avgSpread >= 850 then
-        density = math.max(0.55, density - 0.14)
+    elseif cnt <= 4 and avgSpread >= 850 then
+        density = math.max(0.58, density - 0.12)
     end
 
-    return density, math.floor(avgSpread + 0.5), cx, cy, hasChain, cInst, cwx, cwy
+    return density, math.floor(avgSpread + 0.5), bestHubX, bestHubY, hasChain, cInst, bestHubWX, bestHubWY, bestHubN
 end
 
+-- Real travel estimator using Services.EstimateTravelSeconds (Flight Masters + Boat/Zeppelin ports)
 local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy, cInst, cwx, cwy)
     if pMap and zone.mapID == pMap then
         return 0, 0, "here", WF.L("Here", "Aquí")
@@ -222,20 +282,15 @@ local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy, cInst,
         end
     end
 
-    local tMult = PACE.travelMult
-
-    -- Network-aware travel cost using real Flight Masters (known + recorded flight times) and Boat/Zeppelin ports
     if pInst and pwx and pwy and zInst and zwx and zwy and WF.Services and WF.Services.EstimateTravelSeconds then
         local netSec, netMode, info = WF.Services.EstimateTravelSeconds(pInst, pwx, pwy, zInst, zwx, zwy)
         if netSec and netMode == "same" then
-            local mins = math.max(0.5, math.min(10.0, netSec / 60))
             if distYd and distYd < 1200 then
-                return 12 * tMult, math.floor(netSec + 0.5), "same", WF.L("Nearby", "Cerca")
+                return 25, math.floor(netSec + 0.5), "same", WF.L("Nearby", "Cerca")
             end
-            local cost = math.min(135, (16 + mins * 14) * tMult)
+            local mins = math.max(0.5, math.min(10.0, netSec / 60))
             local eta
             if info and info.hasNearFP == false then
-                cost = cost + 18 * tMult
                 eta = string.format(WF.L("~%dm (no FP)", "~%dm (sin vuelo)"), math.floor(mins + 0.5))
             elseif info and info.usedFlight then
                 eta = (mins < 1.2)
@@ -244,62 +299,222 @@ local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy, cInst,
             else
                 eta = string.format(WF.L("~%dm ride", "~%dm ruta"), math.floor(mins + 0.5))
             end
-            return cost, math.floor(netSec + 0.5), "same", eta
+            local effSec = math.min(SAME_CAP_SEC, netSec) + ((info and info.hasNearFP == false) and 45 or 0)
+            return effSec, math.floor(netSec + 0.5), "same", eta
         elseif netSec and netMode == "cross" then
             local mins = math.max(1.5, math.min(12.0, netSec / 60))
-            local cost = math.min(225, (45 + mins * 19) * tMult)
             local isZepp = info and info.portKind == "zeppelin"
             local eta = isZepp
                 and string.format(WF.L("Zeppelin ~%dm", "Zepelín ~%dm"), math.floor(mins + 0.5))
                 or  string.format(WF.L("Boat ~%dm", "Barco ~%dm"), math.floor(mins + 0.5))
-            return cost, math.floor(netSec + 0.5), "cross", eta
+            return math.min(CROSS_CAP_SEC, netSec), math.floor(netSec + 0.5), "cross", eta
         end
     end
 
     if sameCont then
         local d = distYd or 2400
-        local mins = math.max(0.5, math.min(7.5, (d / 1600) + 0.6))
-        local cost = (22 + mins * 26) * tMult
+        if d < 1200 then
+            return 25, math.floor(d / 11 + 0.5), "same", WF.L("Nearby", "Cerca")
+        end
+        local mins = math.max(0.8, math.min(7.5, (d / 1600) + 0.6))
+        local sec = math.floor(mins * 60 + 0.5)
         local eta = (mins < 1.2)
             and WF.L("~1m flight", "~1m vuelo")
             or  string.format(WF.L("~%dm flight", "~%dm vuelo"), math.floor(mins + 0.5))
-        if d < 1200 then
-            eta = WF.L("Nearby", "Cerca")
-            cost = 12 * tMult
-        elseif pInst and WF.Services and WF.Services.HasSeenContinentFlights
+        if pInst and WF.Services and WF.Services.HasSeenContinentFlights
             and WF.Services.HasSeenContinentFlights(pInst) and WF.Services.byKind and WF.Services.byKind["flight"]
-            and WF.Nav and WF.Nav.MapToWorld then
-            if zInst == pInst and zwx and zwy then
-                local hasNearKnownFP = false
-                local flights = WF.Services.byKind["flight"]
-                for fi = 1, #flights do
-                    local f = flights[fi]
-                    if f.id and WF.Services.IsFlightKnown and WF.Services.IsFlightKnown(f.id, pInst) then
-                        if not f.instID then
-                            f.instID, f.wx, f.wy = WF.Nav.MapToWorld(f.mapID, f.x, f.y)
-                        end
-                        if f.instID == pInst and f.wx and f.wy then
-                            local fdSq = (f.wx - zwx) ^ 2 + (f.wy - zwy) ^ 2
-                            if fdSq <= (1400 * 1400) then
-                                hasNearKnownFP = true
-                                break
-                            end
-                        end
+            and WF.Nav and WF.Nav.MapToWorld and zInst == pInst and zwx and zwy then
+            local hasNearKnownFP = false
+            local flights = WF.Services.byKind["flight"]
+            for fi = 1, #flights do
+                local f = flights[fi]
+                if f.id and WF.Services.IsFlightKnown and WF.Services.IsFlightKnown(f.id, pInst) then
+                    if not f.instID then
+                        f.instID, f.wx, f.wy = WF.Nav.MapToWorld(f.mapID, f.x, f.y)
+                    end
+                    if f.instID == pInst and f.wx and f.wy and ((f.wx - zwx) ^ 2 + (f.wy - zwy) ^ 2) <= (1400 * 1400) then
+                        hasNearKnownFP = true
+                        break
                     end
                 end
-                if not hasNearKnownFP then
-                    cost = cost + 25 * tMult
-                    eta = string.format(WF.L("~%dm (no FP)", "~%dm (sin vuelo)"), math.floor(mins + 1.0))
-                end
+            end
+            if not hasNearKnownFP then
+                sec = sec + 45
+                eta = string.format(WF.L("~%dm (no FP)", "~%dm (sin vuelo)"), math.floor(mins + 1.0))
             end
         end
-        return cost, math.floor(mins * 60 + 0.5), "same", eta
+        return math.min(SAME_CAP_SEC, sec), sec, "same", eta
     else
-        -- Cross-continent requires flight + boat/zeppelin + new flight master setup
-        local mins = 5.5
-        local cost = 245 * tMult
-        return cost, math.floor(mins * 60 + 0.5), "cross", WF.L("Boat ~5m", "Barco ~5m")
+        return DEFAULT_CROSS_S, DEFAULT_CROSS_S, "cross", WF.L("Boat ~5m", "Barco ~5m")
     end
+end
+
+local function ClassifyVerdict(entry)
+    if entry.ready > 0 and (entry.ready >= 2 or entry.totalRem <= 5) then
+        return "ready", WF.L("Ready!", "Listas"), { 0.30, 0.94, 0.56 }
+    end
+    if not IsActionableZone(entry) then
+        return "skip", WF.L("Skip / Low", "No compensa"), { 0.92, 0.44, 0.40 }
+    end
+    local openNow = entry.availNow or 0
+    if (entry.comfyAvail == nil or entry.comfyAvail >= 8) and openNow >= 5 and entry.score >= 380 then
+        return "prime", WF.L("Prime Zone", "Muy rentable"), { 0.96, 0.78, 0.30 }
+    end
+    if entry.score >= 220 and (entry.effective >= 4.5 or openNow >= 4) then
+        return "good", WF.L("Good Pick", "Buena opción"), { 0.38, 0.88, 0.84 }
+    end
+    if entry.travelTier ~= "cross" and entry.totalRem >= 1 and entry.totalRem <= 6 and entry.score >= 120 then
+        return "quick", WF.L("Quick Stop", "De paso"), { 0.68, 0.80, 0.96 }
+    end
+    if entry.score < 120 or (entry.travelTier == "cross" and (entry.effective or 0) < 6) then
+        return "skip", WF.L("Skip / Low", "No compensa"), { 0.92, 0.44, 0.40 }
+    end
+    return "good", WF.L("Good Pick", "Buena opción"), { 0.38, 0.88, 0.84 }
+end
+
+local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, pInst, pwx, pwy)
+    local active = ev.active or 0
+    local activeLocal = ev.activeLocal or math.max(0, active - (ev.ready or 0))
+    local ready  = ev.ready or 0
+    local avail  = ev.avail or 0
+    local availNow = (ev.availNow ~= nil) and ev.availNow or avail
+    local orange = ev.orange or 0
+    local yellow = ev.yellow or 0
+    local green  = ev.green or 0
+    local grey   = ev.grey or 0
+    local chain  = ev.availChain or math.max(0, avail - availNow)
+    local totalRem = active + avail
+    if totalRem <= 0 and zone.mapID ~= pMap then
+        return nil
+    end
+
+    local density, avgSpread, hx, hy, hasChain, hInst, hwx, hwy, hubCount = AnalyzeZoneHub(ev, activePts, zone.mapID)
+    local travelEffSec, travelSec, travelTier, travelLabel = EstimateTravel(zone, hx, hy, pMap, pCont, pInst, pwx, pwy, hInst, hwx, hwy)
+
+    local comfyAvail = ev.comfyAvail
+    local toughAvail = ev.toughAvail
+    local weightedAvail
+    if comfyAvail ~= nil and toughAvail ~= nil then
+        local comfyYellow = math.max(0, comfyAvail - green)
+        weightedAvail = (comfyYellow * 1.10) + (green * 0.82) + (toughAvail * 0.35) + (grey * 0.15)
+    else
+        weightedAvail = (yellow * 1.10) + (orange * 1.00) + (green * 0.78) + (grey * 0.15)
+    end
+    if ev.extAvail and ev.extAvail > 0 then
+        weightedAvail = math.max(0, weightedAvail - ev.extAvail * 0.25)
+    end
+    local activeNotReady = math.max(0, activeLocal)
+    local effective = weightedAvail + (activeNotReady * 0.90) + (ready * 1.35)
+
+    -- Real XP/minute engine (Polestar_FreeMode Order.lua style)
+    local baseXP = ExpectedQuestXP(playerLvl)
+    local xpRatio = (ev.xpRatio and ev.xpRatio > 0) and ev.xpRatio or 1.0
+    local qEffort = EffortPerQuestSec(playerLvl)
+    local minL = zone.minLevel or 1
+    local maxL = zone.maxLevel or 60
+
+    local actionable = (availNow > 0) or (ready > 0) or (activeNotReady > 0)
+    local score = 0
+    local expiringSoon = false
+    if actionable then
+        -- ONLY open-now quests (plus gentle credit for immediate chain potential up to openNow) earn XP value!
+        local usableAvail = math.min(weightedAvail, availNow + math.min(chain, availNow))
+        if availNow == 0 then usableAvail = 0 end
+        local hubMult = 1.0 + math.min(0.45, math.max(0, hubCount - 1) * 0.08)
+        local densityMult = math.max(0.70, math.min(1.25, density))
+
+        -- Gentle expiration cadence factor when comfortable quests are close to turning grey
+        local expireMult = 1.0
+        if ev.medianLevel and ev.medianLevel > 0 then
+            local delta = playerLvl - ev.medianLevel
+            if (comfyAvail == nil or comfyAvail >= 5) and delta >= 2 and delta <= 4 then
+                expireMult = (delta == 2) and 1.06 or ((delta == 3) and 1.12 or 1.16)
+                expiringSoon = (delta >= 3)
+            elseif delta < -1 then
+                expireMult = math.max(0.60, 1.0 - ((-delta - 1) * 0.14))
+            end
+        end
+
+        -- Cross-map turn-in quests add extra trip overhead without reducing local quest work
+        local extCount = ev.extAvail or 0
+        local extFactor = (usableAvail > 0 and extCount > 0)
+            and math.max(0.72, 1.0 - (math.min(extCount, usableAvail) / usableAvail) * 0.25)
+            or 1.0
+
+        local totalValXP = ((usableAvail * baseXP * xpRatio * hubMult * densityMult * expireMult * extFactor)
+            + (ready * baseXP * 1.15)
+            + (activeNotReady * baseXP * xpRatio * 0.72))
+
+        -- Work duration in seconds + weighted travel time
+        local workCount = math.max(0, usableAvail)
+        local effortSec = (workCount * qEffort) + (ready * READY_EFFORT_S) + (activeNotReady * qEffort * 0.55)
+        local denomMin = math.max(0.5, (travelEffSec * WALK_WEIGHT + effortSec) / 60)
+
+        -- Scale cleanly into readable integer range (~0..600+, where 100 = 0.05 quests-of-XP/min)
+        local xpPerMin = totalValXP / denomMin
+        score = math.max(1, math.floor((xpPerMin / math.max(1, baseXP * 0.0005)) + 0.5))
+        -- Keep fresh rich hubs slightly preferred over dying 1-2 leftover stops when XP/min is close
+        local totalQ = ev.total or 0
+        local doneFrac = (totalQ > 0) and ((ev.done or 0) / totalQ) or 0
+        if availNow >= 6 and doneFrac < 0.35 then
+            score = math.floor(score * 1.10 + 0.5)
+        end
+        -- Tough-only (+2/+3) zone penalty so comfortable zones always rank ahead
+        if ready == 0 and comfyAvail ~= nil and comfyAvail == 0 and toughAvail ~= nil and toughAvail > 0 then
+            score = math.floor(score * 0.45 + 0.5)
+        end
+    end
+
+    local tier = 0
+    if not actionable then
+        tier = 1
+    elseif ready == 0 and comfyAvail ~= nil and comfyAvail == 0 and toughAvail ~= nil and toughAvail > 0 then
+        tier = 1
+    end
+
+    local item = {
+        mapID        = zone.mapID,
+        name         = zone.name or (WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(zone.mapID)) or ("Zone #" .. tostring(zone.mapID)),
+        continent    = zone.continent,
+        minLevel     = minL,
+        maxLevel     = maxL,
+        active       = active,
+        activeLocal  = activeLocal,
+        activeTough  = ev.activeTough or 0,
+        ready        = ready,
+        avail        = avail,
+        availNow     = availNow,
+        availChain   = chain,
+        done         = ev.done or 0,
+        total        = ev.total or 0,
+        orange       = orange,
+        yellow       = yellow,
+        green        = green,
+        grey         = grey,
+        comfyAvail   = comfyAvail,
+        toughAvail   = toughAvail,
+        xpRatio      = math.floor(xpRatio * 100 + 0.5) / 100,
+        estXpTotal   = ev.estXpTotal or 0,
+        xpKnownCount = ev.xpKnownCount or 0,
+        expiringSoon = expiringSoon,
+        hubCount     = hubCount,
+        totalRem     = totalRem,
+        effective    = math.floor(effective * 10 + 0.5) / 10,
+        density      = math.floor(density * 100 + 0.5) / 100,
+        avgSpread    = avgSpread,
+        hasChain     = hasChain or (chain >= 1),
+        travelCost   = math.floor(travelEffSec + 0.5),
+        travelSec    = travelSec,
+        travelTier   = travelTier,
+        travelLabel  = travelLabel,
+        tier         = tier,
+        score        = score,
+        cx           = hx,
+        cy           = hy,
+        ev           = ev,
+    }
+    item.verdict, item.verdictLabel, item.verdictColor = ClassifyVerdict(item)
+    return item
 end
 
 local function ComputeContinentBlocks(scored, playerLvl)
@@ -325,11 +540,8 @@ local function ComputeContinentBlocks(scored, playerLvl)
                 blocks[ck] = b
             end
             local inBand = (e.minLevel <= maxBand) and (e.maxLevel >= minBand)
-            -- Judge a zone's block value by its INTRINSIC score inside that continent (you only pay the boat ONCE
-            -- per continent, NOT once per zone — subtracting 245 from every Kalimdor zone falsely hid Desolace/Feralas!).
-            local intrinsicScore = (e.score or 0) + ((e.travelTier == "cross") and (e.travelCost or 0) or 0)
-            local isGood = (e.verdict == "prime" or e.verdict == "good" or e.verdict == "ready")
-                or (e.travelTier == "cross" and (e.effective or 0) >= 6 and intrinsicScore >= 220)
+            local isGood = IsActionableZone(e) and (e.verdict == "prime" or e.verdict == "good" or e.verdict == "ready"
+                or ((e.comfyAvail or 0) >= 6 and (e.availNow or 0) >= 4))
             if inBand and isGood and (e.totalRem or 0) > 0 then
                 b.goodZones = b.goodZones + 1
                 b.effectiveTotal = b.effectiveTotal + (e.effective or 0)
@@ -350,224 +562,11 @@ local function ComputeContinentBlocks(scored, playerLvl)
     return blocks
 end
 
-local function CollectActivePointsByMap()
-    local byMap = {}
-    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then
-        return byMap
-    end
-    local idx = WF.ZoneIndex
-    local DB = WF.Data
-    if not (idx and idx.questMap) then return byMap end
-
-    local num = C_QuestLog.GetNumQuestLogEntries() or 0
-    for i = 1, num do
-        local info = C_QuestLog.GetInfo(i)
-        if info and not info.isHeader and not info.isHidden and info.questID and not WF.IsSecret(info.questID) then
-            local qId = info.questID
-            local mId = idx.questMap[qId]
-            local z = mId and idx.zones and idx.zones[mId]
-            local entry = z and z.questById and z.questById[qId]
-            if mId and entry then
-                local pt = entry.finishPt or entry.startPt
-                if pt and pt.x and pt.y then
-                    local list = byMap[mId]
-                    if not list then list = {}; byMap[mId] = list end
-                    list[#list + 1] = pt
-                end
-            elseif mId and DB and DB.GetQuest then
-                local q = DB.GetQuest(qId)
-                local pt = q and q.finish and DB.ResolveEntityPoint and DB.ResolveEntityPoint(q.finish, mId)
-                if pt and pt.x and pt.y then
-                    local list = byMap[mId]
-                    if not list then list = {}; byMap[mId] = list end
-                    list[#list + 1] = pt
-                end
-            end
-        end
-    end
-    return byMap
-end
-
-local function ClassifyVerdict(entry)
-    local totalRem = entry.totalRem
-    if entry.ready > 0 and (entry.ready >= 2 or totalRem <= 5) then
-        return "ready", WF.L("Ready!", "Listas"), { 0.30, 0.94, 0.56 }
-    end
-    if entry.effective >= 10 and (entry.score >= 280 or (entry.travelTier == "here" and entry.score >= 220)) then
-        return "prime", WF.L("Prime Zone", "Muy rentable"), { 0.96, 0.78, 0.30 }
-    end
-    if entry.score >= 170 and entry.effective >= 5.5 then
-        return "good", WF.L("Good Pick", "Buena opción"), { 0.38, 0.88, 0.84 }
-    end
-    if entry.travelTier ~= "cross" and totalRem >= 1 and totalRem <= 6 and entry.score >= 70 then
-        return "quick", WF.L("Quick Stop", "De paso"), { 0.68, 0.80, 0.96 }
-    end
-    if totalRem > 0 and (entry.travelTier == "cross" or entry.avgSpread >= 850 or entry.score < 70) then
-        return "skip", WF.L("Skip / Low", "No compensa"), { 0.92, 0.44, 0.40 }
-    end
-    return "good", WF.L("Good Pick", "Buena opción"), { 0.38, 0.88, 0.84 }
-end
-
-local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, pInst, pwx, pwy)
-    local active = ev.active or 0
-    local ready  = ev.ready or 0
-    local avail  = ev.avail or 0
-    local orange = ev.orange or 0
-    local yellow = ev.yellow or 0
-    local green  = ev.green or 0
-    local grey   = ev.grey or 0
-    local chain  = ev.availChain or 0
-    local totalRem = active + avail
-    if totalRem <= 0 and zone.mapID ~= pMap then
-        return nil
-    end
-
-    local density, avgSpread, cx, cy, hasChain, cInst, cwx, cwy = AnalyzeZoneGeometry(ev, activePts, zone.mapID)
-    local travelCost, travelSec, travelTier, travelLabel = EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy, cInst, cwx, cwy)
-
-    local comfyAvail = ev.comfyAvail
-    local toughAvail = ev.toughAvail
-    local weightedAvail
-    if comfyAvail ~= nil and toughAvail ~= nil then
-        local comfyYellow = math.max(0, comfyAvail - green)
-        weightedAvail = (comfyYellow * 1.15) + (green * 0.78) + (toughAvail * 0.35) + (grey * 0.15)
-    else
-        weightedAvail = (yellow * 1.15) + (orange * 1.05) + (green * 0.72) + (grey * 0.15)
-    end
-    -- Gently favor immediately open quests (availNow) over chained ones without crushing rich chain zones,
-    -- and gently discount quests whose turn-in is on another map (extAvail).
-    if avail > 0 then
-        local openNow = ev.availNow or avail
-        local openRatio = math.max(0, math.min(1, openNow / avail))
-        local chainFactor = 0.78 + 0.22 * openRatio
-        weightedAvail = weightedAvail * chainFactor
-    end
-    if ev.extAvail and ev.extAvail > 0 then
-        weightedAvail = math.max(0, weightedAvail - ev.extAvail * 0.20)
-    end
-    local activeNotReady = math.max(0, active - ready)
-    local effective = weightedAvail + (activeNotReady * 0.90) + (ready * 1.35)
-
-    local minL = zone.minLevel or 1
-    local maxL = zone.maxLevel or 60
-    local levelFit = 0
-    if ev.medianLevel and ev.medianLevel > 0 then
-        -- Use real median level of available non-grey quests (immune to stray Lv 1 / Lv 60 zone outliers!)
-        -- Comfortably accepts green quests down to -4 below player level before decaying.
-        local delta = playerLvl - ev.medianLevel
-        if delta >= -1 and delta <= 4 then
-            levelFit = math.max(0, 42 - math.abs(delta - 1.0) * 7)
-        elseif delta > 4 then
-            levelFit = -math.min(90, (delta - 4) * 14)
-        else
-            levelFit = -math.min(140, (-delta - 1) * 26)
-        end
-    elseif playerLvl >= (minL - 1) and playerLvl <= (maxL + 1) then
-        local mid = (minL + maxL) * 0.5
-        levelFit = math.max(0, 40 - math.abs(playerLvl - mid) * 4)
-    elseif playerLvl > (maxL + 1) then
-        levelFit = -math.min(120, (playerLvl - maxL) * 16)
-    else
-        levelFit = -math.min(140, (minL - playerLvl) * 20)
-    end
-    -- If this zone only has tough (+2/+3) quests left right now, nudge Orchestrator toward a comfortable zone first
-    if comfyAvail ~= nil and toughAvail ~= nil and comfyAvail == 0 and toughAvail > 0 then
-        levelFit = levelFit - 95
-    end
-
-    -- Real XP weighting (defaults to 1.0 when DB XP is absent or in mocks)
-    local xpRatio = (ev.xpRatio and ev.xpRatio > 0) and ev.xpRatio or 1.0
-    local cappedAvail = math.min(weightedAvail * xpRatio, 26)
-    -- Fresh-zone bonus: favor unstarted/open zones (e.g. 0/48, 4/46 with many quests open now)
-    -- over half-cleared leftover zones (e.g. 43/89) so each move gives a long, satisfying stay!
-    local totalQ = ev.total or 0
-    local doneFrac = (totalQ > 0) and ((ev.done or 0) / totalQ) or 0
-    local freshBonus = 0
-    if (ev.availNow or 0) >= 6 and doneFrac < 0.35 then
-        freshBonus = 45
-    elseif (ev.availNow or 0) >= 4 and doneFrac < 0.50 then
-        freshBonus = 20
-    end
-    -- Zone expiration / cadence tie-breaker: do lower-level comfortable zones BEFORE they turn grey,
-    -- while slightly deferring higher-level zones that will still be yellow in a few levels.
-    local expiryBonus = 0
-    local expiringSoon = false
-    if ev.medianLevel and ev.medianLevel > 0 then
-        local delta = playerLvl - ev.medianLevel
-        local comfyEnough = (comfyAvail == nil) or (comfyAvail >= 5)
-        if comfyEnough and delta >= 2 and delta <= 4 then
-            if delta == 2 then
-                expiryBonus = 14
-            elseif delta == 3 then
-                expiryBonus = 28
-                expiringSoon = true
-            else
-                expiryBonus = 34
-                expiringSoon = true
-            end
-        elseif delta == -1 then
-            expiryBonus = -12
-        end
-    end
-    local rawValue = (cappedAvail * 34 * density)
-        + (ready * 62)
-        + (activeNotReady * 28)
-        + (math.min(ev.availNow or 0, 8) * 6)
-        + freshBonus
-        + expiryBonus
-    local score = math.max(0, math.floor((rawValue + levelFit - travelCost) + 0.5))
-
-    local item = {
-        mapID        = zone.mapID,
-        name         = zone.name or (WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(zone.mapID)) or ("Zone #" .. tostring(zone.mapID)),
-        continent    = zone.continent,
-        minLevel     = minL,
-        maxLevel     = maxL,
-        active       = active,
-        activeLocal  = ev.activeLocal or math.max(0, active - ready),
-        activeTough  = ev.activeTough or 0,
-        ready        = ready,
-        avail        = avail,
-        availNow     = ev.availNow or avail,
-        availChain   = chain,
-        done         = ev.done or 0,
-        total        = ev.total or 0,
-        orange       = orange,
-        yellow       = yellow,
-        green        = green,
-        grey         = grey,
-        comfyAvail   = ev.comfyAvail,
-        toughAvail   = ev.toughAvail,
-        xpRatio      = math.floor(xpRatio * 100 + 0.5) / 100,
-        estXpTotal   = ev.estXpTotal or 0,
-        xpKnownCount = ev.xpKnownCount or 0,
-        expiringSoon = expiringSoon,
-        expiryBonus  = expiryBonus,
-        totalRem    = totalRem,
-        effective   = math.floor(effective * 10 + 0.5) / 10,
-        density     = math.floor(density * 100 + 0.5) / 100,
-        avgSpread   = avgSpread,
-        hasChain    = hasChain or (chain >= 1),
-        travelCost  = math.floor(travelCost + 0.5),
-        travelSec   = travelSec,
-        travelTier  = travelTier,
-        travelLabel = travelLabel,
-        score       = score,
-        cx          = cx,
-        cy          = cy,
-        ev          = ev,
-    }
-    item.verdict, item.verdictLabel, item.verdictColor = ClassifyVerdict(item)
-    return item
-end
-
--- Build coherent 4-stop timeline: NOW -> NEXT -> LATER -> LATER
 local function BuildTimeline(sorted, activeMapID, blocks, pCont, contFilter)
     local plan = {}
     local used = {}
     local curEntry = activeMapID and Orch.byMap[activeMapID] or nil
 
-    -- Slot 1: always show current active zone when it still has work (gives clear context)
     if curEntry and curEntry.totalRem > 0 then
         plan[#plan + 1] = curEntry
         used[curEntry.mapID] = true
@@ -577,68 +576,83 @@ local function BuildTimeline(sorted, activeMapID, blocks, pCont, contFilter)
     local homeBlock = (homeCont and blocks) and blocks[homeCont] or nil
     local homeHasWork = (homeBlock and (homeBlock.goodZones or 0) >= 1) or false
 
-    -- Pass 1: fill remaining slots honoring continent filter & multi-zone stay-value gate
     for i = 1, #sorted do
         if #plan >= 4 then break end
         local e = sorted[i]
-        if not used[e.mapID] and e.totalRem > 0 and e.verdict ~= "skip" and IsContinentAllowed(e.continent, contFilter) then
+        if not used[e.mapID] and IsActionableZone(e) and e.verdict ~= "skip" and IsContinentAllowed(e.continent, contFilter) then
             local isCross = (e.travelTier == "cross")
             local otherBlock = (isCross and e.continent and blocks) and blocks[e.continent] or nil
-            local crossAllowed = (not isCross) or (not homeHasWork) or (otherBlock and otherBlock.blockReady)
-            if crossAllowed then
+            if (not isCross) or (not homeHasWork) or (otherBlock and otherBlock.blockReady) then
                 plan[#plan + 1] = e
                 used[e.mapID] = true
             end
         end
     end
-
-    -- Pass 2 fallback: fill remaining slots with any allowed non-empty zone
     if #plan < 4 then
         for i = 1, #sorted do
             if #plan >= 4 then break end
             local e = sorted[i]
-            if not used[e.mapID] and e.totalRem > 0 and IsContinentAllowed(e.continent, contFilter) then
+            if not used[e.mapID] and IsActionableZone(e) and IsContinentAllowed(e.continent, contFilter) then
                 plan[#plan + 1] = e
                 used[e.mapID] = true
             end
         end
     end
-
     return plan
 end
 
 local function FormatJumpReason(cur, target)
     if (not cur) or (cur.totalRem or 0) <= 0 then
         return string.format(
-            WF.L("No quests left here. Next stop: %s (%d total, %s).",
-                 "No quedan misiones aquí. Siguiente parada: %s (%d total, %s)."),
-            target.name, target.avail + target.active, target.travelLabel
+            WF.L("No quests left here. Next stop: %s (%d open, %s).",
+                 "No quedan misiones aquí. Siguiente: %s (%d abiertas, %s)."),
+            target.name, target.availNow or target.avail or 0, target.travelLabel
         )
     end
-    local rem = cur.totalRem or 0
+    if (cur.availNow or 0) == 0 and (cur.activeLocal or cur.active or 0) == 0 and (cur.ready or 0) == 0 then
+        return string.format(
+            WF.L("No startable quests left here. Moving to %s (%d open, %s).",
+                 "No quedan misiones empezables aquí. Pasamos a %s (%d abiertas, %s)."),
+            target.name, target.availNow or target.avail or 0, target.travelLabel
+        )
+    end
     local isMostlyGrey = ((cur.yellow or 0) + (cur.orange or 0) + (cur.active or 0)) == 0 and (cur.grey or 0) > 0
     if isMostlyGrey then
         return string.format(
-            WF.L("Only %d low-level grey quests left here. Moving to %s (%s).",
-                 "Solo quedan %d grises aquí. Pasamos a %s (%s)."),
-            rem, target.name, target.travelLabel
+            WF.L("Only grey quests left here. Moving to %s (%s).",
+                 "Solo quedan grises aquí. Pasamos a %s (%s)."),
+            target.name, target.travelLabel
         )
     end
     if (cur.comfyAvail ~= nil) and cur.comfyAvail == 0 and ((cur.toughAvail or 0) > 0 or (cur.activeTough or 0) > 0) then
         return string.format(
             WF.L("Only +2/+3 tough quests left here. Moving to %s (%d comfortable, %s).",
-                 "Solo quedan misiones +2/+3 aquí. Pasamos a %s (%d cómodas, %s)."),
+                 "Solo quedan +2/+3 aquí. Pasamos a %s (%d cómodas, %s)."),
             target.name, target.comfyAvail or target.avail or 0, target.travelLabel
         )
     end
-    local spreadWord = (cur.avgSpread >= 750)
-        and WF.L("scattered", "dispersas")
-        or  WF.L("leftover", "sueltas")
     return string.format(
-        WF.L("Only %d %s quests left here. Next stop: %s (%d total, %s).",
-             "Solo quedan %d %s aquí. Siguiente: %s (%d total, %s)."),
-        rem, spreadWord, target.name, target.avail + target.active, target.travelLabel
+        WF.L("Next hub: %s (%d open now, %s).",
+             "Siguiente zona: %s (%d abiertas ya, %s)."),
+        target.name, target.availNow or target.avail or 0, target.travelLabel
     )
+end
+
+local function IsRouterUnplayable(activeZoneMap)
+    local R = WF.Router
+    if not (R and R.activeMapID == activeZoneMap and R.steps and #R.steps > 0) then
+        return false
+    end
+    local s1 = R.steps[1]
+    if s1.kind == "done" then return true end
+    -- Every step has NO coordinates (e.g. passive fetch/escort with missing DB spawns) -> no chevrons possible!
+    for i = 1, #R.steps do
+        local st = R.steps[i]
+        if st and st.kind ~= "done" and st.x and st.y then
+            return false
+        end
+    end
+    return true
 end
 
 local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
@@ -651,14 +665,12 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
     local activeZoneMap = (WF.Router and WF.Router.activeMapID) or curMapID
     if not activeZoneMap then return nil end
 
-    -- Respect player's explicit "Stay here" pin until the zone is finished
     if WF.char and WF.char.orchPinnedMap == activeZoneMap then
         local pe = Orch.byMap[activeZoneMap]
-        if pe and pe.totalRem > 0 then
+        if pe and IsActionableZone(pe) then
             return nil
-        else
-            WF.char.orchPinnedMap = nil
         end
+        WF.char.orchPinnedMap = nil
     end
 
     local cur = Orch.byMap[activeZoneMap]
@@ -666,39 +678,34 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
     local homeBlock = (homeCont and blocks) and blocks[homeCont] or nil
     local homeHasWork = (homeBlock and (homeBlock.goodZones or 0) >= 1) or false
 
-    local bestAlt = nil
-    local crossBlockInfo = nil
+    local bestAlt, crossBlockInfo = nil, nil
     for i = 1, #sorted do
         local e = sorted[i]
-        if e.mapID ~= activeZoneMap and e.totalRem > 0 and e.verdict ~= "skip" then
-            if IsContinentAllowed(e.continent, contFilter) then
-                local isCross = (e.travelTier == "cross")
-                local otherBlock = (isCross and e.continent and blocks) and blocks[e.continent] or nil
-                local crossAllowed = (not isCross) or (not homeHasWork) or (otherBlock and otherBlock.blockReady)
-                if crossAllowed then
-                    bestAlt = e
-                    if isCross and otherBlock then crossBlockInfo = otherBlock end
-                    break
-                end
+        if e.mapID ~= activeZoneMap and IsActionableZone(e) and e.verdict ~= "skip" and IsContinentAllowed(e.continent, contFilter) then
+            local isCross = (e.travelTier == "cross")
+            local otherBlock = (isCross and e.continent and blocks) and blocks[e.continent] or nil
+            if (not isCross) or (not homeHasWork) or (otherBlock and otherBlock.blockReady) then
+                bestAlt = e
+                if isCross and otherBlock then crossBlockInfo = otherBlock end
+                break
             end
         end
     end
     if not bestAlt then
         for i = 1, #sorted do
             local e = sorted[i]
-            if e.mapID ~= activeZoneMap and e.totalRem > 0 and IsContinentAllowed(e.continent, contFilter) then
+            if e.mapID ~= activeZoneMap and IsActionableZone(e) and IsContinentAllowed(e.continent, contFilter) then
                 bestAlt = e
-                if e.travelTier == "cross" and e.continent and blocks then
-                    crossBlockInfo = blocks[e.continent]
-                end
+                if e.travelTier == "cross" and e.continent and blocks then crossBlockInfo = blocks[e.continent] end
                 break
             end
         end
     end
     if not bestAlt then return nil end
 
+    local unplayable = IsRouterUnplayable(activeZoneMap)
     local shouldJump = false
-    if (not cur) or cur.totalRem <= 0 then
+    if (not cur) or (not IsActionableZone(cur)) or unplayable then
         shouldJump = true
     elseif contFilter ~= "both" and cur.continent and not IsContinentAllowed(cur.continent, contFilter) then
         shouldJump = true
@@ -713,13 +720,13 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
         shouldJump = true
     elseif (cur.ready or 0) == 0 and (cur.activeLocal or cur.active or 0) <= 2 then
         local rem = (cur.avail or 0) + (cur.activeLocal or cur.active or 0)
-        local isDepleted = (rem <= PACE.hardLeftover)
-            or (rem <= PACE.maxLeftover and cur.avgSpread >= PACE.spreadYd)
-            or (rem <= PACE.maxLeftover and cur.score < 220)
+        local isDepleted = (rem <= HARD_LEFTOVER)
+            or (rem <= MAX_LEFTOVER and (cur.avgSpread or 0) >= SPREAD_YD)
+            or (rem <= MAX_LEFTOVER and (cur.availNow or 0) <= 2)
             or ((cur.comfyAvail ~= nil) and cur.comfyAvail <= 2 and (bestAlt.comfyAvail or 0) >= 8 and (bestAlt.availNow or 0) >= 4)
         if isDepleted then
             local curScore = math.max(1, cur.score or 1)
-            if bestAlt.score >= (curScore * PACE.ratio) and (bestAlt.score - curScore) >= PACE.minDiff then
+            if (bestAlt.score or 0) >= (curScore * HOLD_RATIO) then
                 shouldJump = true
             end
         end
@@ -758,16 +765,12 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
     }
 end
 
--- Cross-continent advisor: ONLY when the player restricted Orchestrator to one continent,
--- their current zone is dry OR stuck on +2/+3 quests, the current continent has NO zone
--- with >= 5 comfortable quests, AND the other continent holds a real profitable block.
--- Clicking "No" persists { cont, level } in RunepathCharDB so it never nags until level-up!
 local function EvaluateCrossContAdvice(sorted, curMapID, blocks, contFilter, playerLvl)
     if not Orch.IsEnabled() then return nil end
     if contFilter ~= "ek" and contFilter ~= "kal" then return nil end
     if WF.db and WF.db.routePaused then return nil end
     if WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive() then return nil end
-    if (InCombatLockdown and InCombatLockdown()) then return nil end
+    if InCombatLockdown and InCombatLockdown() then return nil end
     if (UnitOnTaxi and UnitOnTaxi("player")) or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then
         return nil
     end
@@ -776,42 +779,39 @@ local function EvaluateCrossContAdvice(sorted, curMapID, blocks, contFilter, pla
 
     local cur = Orch.byMap[curMapID]
     local isDryOrTough = false
-    if (not cur) or (cur.totalRem or 0) <= 0 then
+    if (not cur) or (not IsActionableZone(cur)) or IsRouterUnplayable(curMapID) then
         isDryOrTough = true
     elseif (cur.ready or 0) == 0 then
         local isMostlyGrey = ((cur.yellow or 0) + (cur.orange or 0) + (cur.active or 0)) == 0 and (cur.grey or 0) > 0
         local isStuckTough = (cur.comfyAvail ~= nil) and cur.comfyAvail == 0
             and ((cur.toughAvail or 0) > 0 or (cur.activeTough or 0) > 0)
         local locAct = cur.activeLocal or cur.active or 0
-        local isDepleted = locAct <= 2 and ((cur.avail or 0) + locAct) <= PACE.maxLeftover
+        local isDepleted = locAct <= 2 and ((cur.availNow or cur.avail or 0) + locAct) <= MAX_LEFTOVER
         if isMostlyGrey or isStuckTough or isDepleted then
             isDryOrTough = true
         end
     end
     if not isDryOrTough then return nil end
 
-    -- If ANY other zone in the allowed continent still has >= 5 comfortable quests, stay silent!
     for i = 1, #sorted do
         local e = sorted[i]
         if e.mapID ~= curMapID and IsContinentAllowed(e.continent, contFilter)
-            and e.verdict ~= "skip" and (e.comfyAvail or 0) >= 5 then
+            and IsActionableZone(e) and e.verdict ~= "skip" and (e.comfyAvail or 0) >= 5 then
             return nil
         end
     end
 
-    -- Find the best comfortable zone on the OTHER continent
     local target = nil
     for i = 1, #sorted do
         local e = sorted[i]
         if e.continent and not IsContinentAllowed(e.continent, contFilter)
-            and e.totalRem > 0 and e.verdict ~= "skip" and (e.comfyAvail or 0) >= 5 then
+            and IsActionableZone(e) and e.verdict ~= "skip" and (e.comfyAvail or 0) >= 5 then
             target = e
             break
         end
     end
     if not target then return nil end
 
-    -- Respect persistent per-character decline for this continent + player level
     local declined = WF.char and WF.char.orchCrossContDeclined
     if declined and declined.cont == target.continent and declined.level == playerLvl then
         return nil
@@ -819,10 +819,6 @@ local function EvaluateCrossContAdvice(sorted, curMapID, blocks, contFilter, pla
 
     local block = blocks and blocks[target.continent]
     if not block or ((block.goodZones or 0) < 2 and (target.comfyAvail or 0) < 12) then
-        return nil
-    end
-    local curScore = (cur and cur.score) or 0
-    if (target.score or 0) <= (curScore + 60) then
         return nil
     end
 
@@ -890,8 +886,7 @@ function Orch.Recalculate(force)
     end
 
     local activePtsByMap = CollectActivePointsByMap()
-    local scored = {}
-    local byMap = {}
+    local scored, byMap = {}, {}
 
     for _, zone in ipairs(WF.ZoneIndex.zoneList) do
         local ev = WF.Engine.EvaluateZone(zone, playerLvl, mode, elites, escorts)
@@ -905,9 +900,10 @@ function Orch.Recalculate(force)
     end
 
     table.sort(scored, function(a, b)
+        if a.tier ~= b.tier then return a.tier < b.tier end
         if a.score ~= b.score then return a.score > b.score end
         if a.ready ~= b.ready then return a.ready > b.ready end
-        if a.avail ~= b.avail then return a.avail > b.avail end
+        if (a.availNow or 0) ~= (b.availNow or 0) then return (a.availNow or 0) > (b.availNow or 0) end
         return (a.name or "") < (b.name or "")
     end)
 
@@ -918,58 +914,40 @@ function Orch.Recalculate(force)
     local blocks = ComputeContinentBlocks(scored, playerLvl)
     Orch.blocks = blocks
 
-    local filtered = {}
     if contFilter == "both" then
-        filtered = scored
+        Orch.allScored = scored
     else
+        local filtered = {}
         for i = 1, #scored do
-            local e = scored[i]
-            if IsContinentAllowed(e.continent, contFilter) then
-                filtered[#filtered + 1] = e
+            if IsContinentAllowed(scored[i].continent, contFilter) then
+                filtered[#filtered + 1] = scored[i]
             end
         end
+        Orch.allScored = filtered
     end
-    Orch.allScored = filtered
 
     Orch.roadmap = BuildTimeline(scored, activeMapID, blocks, pCont, contFilter)
 
-    -- Turn-in grace period (2.8 s) so completing a hub quest never jumps zones before follow-up chains appear
-    local inTurnInGrace = (lastTurnInAt > 0 and (now - lastTurnInAt) < 2.8)
-    if inTurnInGrace then
+    if lastTurnInAt > 0 and (now - lastTurnInAt) < 2.8 then
         WF.Emit("ORCH_UPDATED", Orch.lastTransition)
         return Orch.roadmap
     end
 
-    -- Check cross-continent advisor FIRST when player restricted Orchestrator to one continent
     local advice = EvaluateCrossContAdvice(scored, activeMapID, blocks, contFilter, playerLvl)
     if WF.Log then
         local cur = Orch.byMap[activeMapID]
-        local bEK = blocks and blocks["EK"]
-        local bKAL = blocks and blocks["KAL"]
-        local topEK, topKAL = nil, nil
-        for i = 1, #scored do
-            local e = scored[i]
-            if e.mapID ~= activeMapID then
-                if not topEK and e.continent == "EK" then topEK = e end
-                if not topKAL and e.continent == "KAL" then topKAL = e end
-                if topEK and topKAL then break end
-            end
-        end
-        local dec = WF.char and WF.char.orchCrossContDeclined
         Orch._lastDiag = string.format(
-            "cont=%s map=%s(c=%s t=%s r=%s a=%s g=%s s=%s) topEK=%s(c=%s s=%s) topKAL=%s(c=%s s=%s gZ=%s) adv=%s dec=%s",
+            "v2 cont=%s map=%s(on=%s c=%s t=%s r=%s a=%s s=%s tier=%s) adv=%s",
             tostring(contFilter), tostring(activeMapID),
-            tostring(cur and cur.comfyAvail), tostring(cur and cur.toughAvail),
-            tostring(cur and cur.ready), tostring(cur and cur.active),
-            tostring(cur and cur.grey), tostring(cur and cur.score),
-            tostring(topEK and topEK.name or "-"), tostring(topEK and topEK.comfyAvail), tostring(topEK and topEK.score),
-            tostring(topKAL and topKAL.name or "-"), tostring(topKAL and topKAL.comfyAvail), tostring(topKAL and topKAL.score),
-            tostring(bKAL and bKAL.goodZones or (bEK and bEK.goodZones)),
-            tostring(advice and advice.target and advice.target.name or "nil"),
-            dec and (tostring(dec.cont) .. "@" .. tostring(dec.level)) or "nil"
+            tostring(cur and cur.availNow), tostring(cur and cur.comfyAvail),
+            tostring(cur and cur.toughAvail), tostring(cur and cur.ready),
+            tostring(cur and cur.active), tostring(cur and cur.score),
+            tostring(cur and cur.tier),
+            tostring(advice and advice.target and advice.target.name or "nil")
         )
         WF.Log("ORCH", Orch._lastDiag)
     end
+
     if advice then
         local prevAdv = Orch.pendingAdvice
         Orch.pendingAdvice = advice
@@ -988,8 +966,6 @@ function Orch.Recalculate(force)
 
     local tr = EvaluateTransition(scored, activeMapID, blocks, pCont, contFilter)
     Orch.suggestion = tr
-
-    -- Pure autopilot: transition immediately (never blocks with a modal popup!)
     if tr and tr.target and tr.target.mapID and tr.target.mapID ~= activeMapID
         and not (InCombatLockdown and InCombatLockdown()) then
         Orch.lastTransition = {
@@ -1005,7 +981,6 @@ function Orch.Recalculate(force)
             WF.L("Orchestrator -> |cFFFFE04A%s|r (%s)", "Orchestrator -> |cFFFFE04A%s|r (%s)"),
             tr.target.name or "?", tr.target.travelLabel or ""
         ))
-        -- Rebuild timeline so slot #1 immediately shows the new active stop
         Orch.roadmap = BuildTimeline(scored, tr.target.mapID, blocks, pCont, contFilter)
         Orch.suggestion = nil
         WF.Emit("ORCH_TRANSITION", Orch.lastTransition)
@@ -1015,35 +990,30 @@ function Orch.Recalculate(force)
     return Orch.roadmap
 end
 
-function Orch.GetRoadmap()
-    return Orch.roadmap
-end
-
-function Orch.GetZoneEvalMap()
-    return Orch.byMap
-end
-
-function Orch.GetContinentBlock(cKey)
-    return (cKey and Orch.blocks and Orch.blocks[cKey]) or nil
-end
-
-function Orch.GetLastTransition()
-    return Orch.lastTransition
-end
+function Orch.GetRoadmap() return Orch.roadmap end
+function Orch.GetZoneEvalMap() return Orch.byMap end
+function Orch.GetContinentBlock(cKey) return (cKey and Orch.blocks and Orch.blocks[cKey]) or nil end
+function Orch.GetLastTransition() return Orch.lastTransition end
 
 function Orch.GetDiagString()
     Orch.Recalculate(true)
     return Orch._lastDiag or "no data"
 end
 
--- 1-click Undo from the transition toast: go back to previous zone & pin it until finished
+function Orch.JumpToZone(mapID)
+    if not mapID then return false end
+    if WF.char then WF.char.orchPinnedMap = mapID end
+    Orch.suggestion = nil
+    ApplyZoneSwitch(mapID, false)
+    Orch.Recalculate(true)
+    return true
+end
+
 function Orch.UndoLastTransition()
     local tr = Orch.lastTransition
     local prevMap = tr and tr.fromMap
     if not prevMap then return false end
-    if WF.char then
-        WF.char.orchPinnedMap = prevMap
-    end
+    if WF.char then WF.char.orchPinnedMap = prevMap end
     Orch.lastTransition = nil
     Orch.suggestion = nil
     ApplyZoneSwitch(prevMap, true)
@@ -1061,12 +1031,8 @@ function Orch.AcceptCrossAdvice()
     if not (adv and adv.target and adv.target.mapID) then return false end
     Orch.pendingAdvice = nil
     Orch.suggestion = nil
-    if WF.db then
-        WF.db.orchestratorContinents = "both"
-    end
-    if WF.char then
-        WF.char.orchCrossContDeclined = nil
-    end
+    if WF.db then WF.db.orchestratorContinents = "both" end
+    if WF.char then WF.char.orchCrossContDeclined = nil end
     Orch.lastTransition = {
         fromMap      = adv.fromMap,
         fromName     = adv.fromName,
@@ -1107,28 +1073,19 @@ function Orch.DeclineCrossAdvice()
 end
 
 function Orch.UnpinCurrentZone()
-    if WF.char then
-        WF.char.orchPinnedMap = nil
-    end
+    if WF.char then WF.char.orchPinnedMap = nil end
     Orch.Recalculate(true)
 end
 
--- Enabling Orchestrator forces AUTO mode (never Manual!)
 function Orch.SetEnabled(on)
     if not WF.db then return end
     local enable = on and true or false
     WF.db.orchestrator = enable
     if enable then
         WF.db.guideMode = "auto"
-        if WF.char then
-            WF.char.orchPinnedMap = nil
-        end
-        if WF.Router and WF.Router.ResetDecisionState then
-            WF.Router.ResetDecisionState()
-        end
-        if WF.Router and WF.Router.Rebuild then
-            WF.Router.Rebuild()
-        end
+        if WF.char then WF.char.orchPinnedMap = nil end
+        if WF.Router and WF.Router.ResetDecisionState then WF.Router.ResetDecisionState() end
+        if WF.Router and WF.Router.Rebuild then WF.Router.Rebuild() end
         Orch.Recalculate(true)
     else
         Orch.suggestion = nil
@@ -1149,9 +1106,9 @@ function Orch.SetContinents(contId)
     Orch.Recalculate(true)
 end
 
--- Pure helpers exposed for automated LuaJIT verification
 Orch._test = {
-    AnalyzeZoneGeometry     = AnalyzeZoneGeometry,
+    AnalyzeZoneGeometry     = AnalyzeZoneHub,
+    AnalyzeZoneHub          = AnalyzeZoneHub,
     EvaluateSingleZone      = EvaluateSingleZone,
     ClassifyVerdict         = ClassifyVerdict,
     EvaluateTransition      = EvaluateTransition,
@@ -1160,27 +1117,20 @@ Orch._test = {
     ComputeContinentBlocks  = ComputeContinentBlocks,
 }
 
--- Macro-event listeners ONLY (zero per-frame overhead, zero movement recalculation!)
 WF.On("INDEX_READY", function()
     if Orch.IsEnabled() then Orch.Recalculate(true) end
 end)
 
 WF.On("OPTIONS_CHANGED", function()
-    if WF.ZoneIndex and WF.ZoneIndex.ready then
-        Orch.Recalculate(true)
-    end
+    if WF.ZoneIndex and WF.ZoneIndex.ready then Orch.Recalculate(true) end
 end)
 
 WF.On("ROUTE_UPDATED", function()
-    if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then
-        Orch.Recalculate(false)
-    end
+    if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then Orch.Recalculate(false) end
 end)
 
 WF.On("ZONE_CHANGED", function()
-    if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then
-        Orch.Recalculate(false)
-    end
+    if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then Orch.Recalculate(false) end
 end)
 
 local macroEv = CreateFrame and CreateFrame("Frame") or nil

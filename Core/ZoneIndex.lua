@@ -111,19 +111,48 @@ function Index.BuildAsync()
                         end
                     end
 
-                    local startPt = (not isItemOnlyStart) and DB.ResolveEntityPoint(q.start) or nil
+                    local questZoneMap = (q.zone and q.zone > 0 and DB.GetZoneMapID) and DB.GetZoneMapID(q.zone) or nil
+                    local startPt = (not isItemOnlyStart) and DB.ResolveEntityPoint(q.start, questZoneMap) or nil
                     local homeMap = startPt and startPt.mapID or nil
+                    local borderRehomed = false
+                    -- Global border-bleed correction: when LibForeverData tags an NPC spawn in an adjacent
+                    -- overlapping zone edge (x/y <= 15 or >= 85) on the same continent, file the quest
+                    -- under its real Blizzard q.zone (e.g. Nesingwary 87.7,95.5 -> STV 1434, NOT Westfall 1436!).
+                    -- Keep the physical startPt intact so MapToWorld still guides to the exact world spot.
+                    if startPt and startPt.x and startPt.y and questZoneMap
+                        and homeMap and homeMap ~= questZoneMap
+                        and (not DB.CITY_MAPS[questZoneMap]) and (not DB.EXCLUDED_MAPS[questZoneMap]) then
+                        local isEdge = (startPt.x <= 15 or startPt.x >= 85 or startPt.y <= 15 or startPt.y >= 85)
+                        if isEdge and DB.GetContinentKey(homeMap) == DB.GetContinentKey(questZoneMap) then
+                            homeMap = questZoneMap
+                            borderRehomed = true
+                        end
+                    end
                     -- If quest has no known giver (e.g. item-start or missing start), resolve homeMap from finish ONLY
                     -- for zone tracking — NEVER turn the turn-in NPC into a fake "Talk to NPC to accept" startPt!
                     if (not homeMap or DB.CITY_MAPS[homeMap]) and q.finish then
-                        local finPt = DB.ResolveEntityPoint(q.finish)
+                        local finPt = DB.ResolveEntityPoint(q.finish, questZoneMap)
                         if finPt and finPt.mapID and not DB.CITY_MAPS[finPt.mapID] and not DB.EXCLUDED_MAPS[finPt.mapID] then
                             homeMap = finPt.mapID
+                            if finPt.x and finPt.y and questZoneMap and homeMap ~= questZoneMap
+                                and (not DB.CITY_MAPS[questZoneMap]) and (not DB.EXCLUDED_MAPS[questZoneMap]) then
+                                local isEdge = (finPt.x <= 15 or finPt.x >= 85 or finPt.y <= 15 or finPt.y >= 85)
+                                if isEdge and DB.GetContinentKey(homeMap) == DB.GetContinentKey(questZoneMap) then
+                                    homeMap = questZoneMap
+                                end
+                            end
                         end
                     end
 
                     if homeMap and not DB.CITY_MAPS[homeMap] and not DB.EXCLUDED_MAPS[homeMap] then
                         local finPt = DB.ResolveEntityPoint(q.finish, homeMap)
+                        local finishBorderRehomed = false
+                        if finPt and finPt.mapID and finPt.mapID ~= homeMap and finPt.x and finPt.y then
+                            local isEdge = (finPt.x <= 15 or finPt.x >= 85 or finPt.y <= 15 or finPt.y >= 85)
+                            if isEdge and DB.GetContinentKey(finPt.mapID) == DB.GetContinentKey(homeMap) then
+                                finishBorderRehomed = true
+                            end
+                        end
                         -- Keep In-Site cohesion: if quest turns in on another continent, still allow work here
                         local qlvl = tonumber(q.level) or tonumber(q.minLevel) or 1
                         local minReq = tonumber(q.minLevel) or math.max(1, qlvl - 5)
@@ -131,16 +160,18 @@ function Index.BuildAsync()
                         local isEscort = WF.Engine and WF.Engine.IsEscortQuest and WF.Engine.IsEscortQuest(q) or false
 
                         local entry = {
-                            id         = qId,
-                            level      = qlvl,
-                            minLevel   = minReq,
-                            xp         = tonumber(q.xp) or 0,
-                            isGroup    = isGroup,
-                            isEscort   = isEscort,
-                            prereqs    = q.prereqs,
-                            startPt    = startPt,
-                            finishPt   = finPt,
-                            homeMap    = homeMap,
+                            id                  = qId,
+                            level               = qlvl,
+                            minLevel            = minReq,
+                            xp                  = tonumber(q.xp) or 0,
+                            isGroup             = isGroup,
+                            isEscort            = isEscort,
+                            prereqs             = q.prereqs,
+                            startPt             = startPt,
+                            finishPt            = finPt,
+                            homeMap             = homeMap,
+                            borderRehomed       = borderRehomed,
+                            finishBorderRehomed = finishBorderRehomed,
                         }
 
                         local z = GetOrCreateZone(homeMap)
