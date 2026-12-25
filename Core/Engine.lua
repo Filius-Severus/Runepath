@@ -277,15 +277,17 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
         if Engine.IsCompleted(qId) or Engine.IsBreadcrumbObsolete(qId) then
             doneCount = doneCount + 1
         elseif Engine.IsOnQuest(qId) then
-            activeCount = activeCount + 1
+            local skipped = WF.char and WF.char.skippedQuests and WF.char.skippedQuests[qId]
             if Engine.IsQuestReadyToTurnIn(qId) then
                 -- Only count ready turn-ins that actually finish on THIS map!
                 -- (Prevents e.g. Dalaran/Theramore turn-ins from trapping Orchestrator inside STV.)
                 local fp = entry.finishPt
                 if (not fp) or (not fp.mapID) or fp.mapID == zone.mapID then
+                    activeCount = activeCount + 1
                     readyCount = readyCount + 1
                 end
-            else
+            elseif not skipped then
+                activeCount = activeCount + 1
                 activeLocal = activeLocal + 1
                 local ql = tonumber(entry.level)
                 if ql and ql >= (playerLvl + 2) then
@@ -334,6 +336,8 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
 
     local orange, yellow, green, grey = 0, 0, 0, 0
     local comfyAvail, toughAvail = 0, 0
+    local localAvail, extAvail = 0, 0
+    local availLevels = {}
     local availNow = 0
     for _, entry in ipairs(candidates) do
         if reachable[entry.id] then
@@ -352,10 +356,26 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
                 else
                     comfyAvail = comfyAvail + 1
                 end
+                if qlvl and qlvl > 0 then
+                    availLevels[#availLevels + 1] = qlvl
+                end
+                local fp = entry.finishPt
+                if fp and fp.mapID and fp.mapID ~= zone.mapID then
+                    extAvail = extAvail + 1
+                else
+                    localAvail = localAvail + 1
+                end
             end
         else
             hiddenPre = hiddenPre + 1
         end
+    end
+
+    local medianLevel = nil
+    if #availLevels > 0 then
+        table.sort(availLevels)
+        local mid = math.floor((#availLevels + 1) * 0.5)
+        medianLevel = availLevels[mid]
     end
 
     local avail = orange + yellow + green + grey
@@ -364,6 +384,9 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
         avail       = avail,
         availNow    = availNow,
         availChain  = math.max(0, avail - availNow),
+        localAvail  = localAvail,
+        extAvail    = extAvail,
+        medianLevel = medianLevel,
         active      = activeCount,
         activeLocal = activeLocal,
         activeTough = activeTough,

@@ -464,6 +464,7 @@ local function MakeStep(kind, questID, level, mapID, pt, extra)
         crossMapTurnIn   = extra and extra.crossMapTurnIn or false,
         turnInMapID      = extra and extra.turnInMapID or nil,
         unlocksLocal     = extra and extra.unlocksLocal or false,
+        isLowXpTurnIn    = extra and extra.isLowXpTurnIn or false,
         overlapsField    = extra and extra.overlapsField or false,
         finishPt         = extra and extra.finishPt or nil,
         isPassiveGather  = extra and extra.isPassiveGather or false,
@@ -659,11 +660,14 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
 
     -- 1. Active quests on this map (DB + Live WoW API fallback)
     local activeList = WF.Engine.GetActiveQuestsForMap(mapID)
+    local skippedMap = WF.char and WF.char.skippedQuests
     for _, aq in ipairs(activeList) do
         local qId = aq.id
-        local hdr = questHeader[qId]
-        local sameSub = (curSubZone ~= "" and hdr ~= nil and hdr == curSubZone)
-        if aq.ready then
+        local isSkippedActive = (not aq.ready) and skippedMap and skippedMap[qId]
+        if not isSkippedActive then
+            local hdr = questHeader[qId]
+            local sameSub = (curSubZone ~= "" and hdr ~= nil and hdr == curSubZone)
+            if aq.ready then
             local finPt = aq.entry and aq.entry.finishPt or nil
             -- Prefer Blizzard's exact map POI coordinates (GetQuestsOnMap -> GetNextWaypoint) so '?' matches Blizzard pixel-for-pixel
             local live = WF.Data.GetLiveQuestMapPoint(qId, mapID) or WF.Data.GetLiveWaypoint(qId)
@@ -680,10 +684,13 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             end
             -- Only include turn-in if it is on this map (strict In-Site!)
             if finPt and finPt.mapID == mapID then
+                local qData = WF.Data and WF.Data.GetQuest and WF.Data.GetQuest(qId)
+                local qXp = qData and tonumber(qData.xp) or nil
                 turnIns[#turnIns + 1] = MakeStep("turnin", qId, aq.level, mapID, finPt, {
                     isGroup          = aq.entry and aq.entry.isGroup,
                     inCurrentSubZone = sameSub,
                     unlocksLocal     = (unlocksLocalMap[qId] or 0) > 0,
+                    isLowXpTurnIn    = (qXp ~= nil and qXp > 0 and qXp <= 600),
                 })
             end
         else
@@ -721,7 +728,9 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             local isOverSafe = (mode == "normal") and (overByQuest or overByMob or (objPt and objPt.isOverLevel == true))
             local fp = aq.entry and aq.entry.finishPt or nil
             local isCrossTurnIn = (fp and fp.mapID and fp.mapID ~= mapID) and true or false
-            local isHigh = (not recentlyActive) and (isOverSafe or ((not isHereNow) and qlvl and (qlvl > (playerLvl + 2)) and not WF.Engine.IsQuestInMode(qlvl, playerLvl, mode)))
+            -- Never let a 60s kill/loot timer temporarily pull an over-level (+2/+3) quest into fieldWork
+            -- (caused flip-flopping between #1 and highField every 60 seconds and on /reload!).
+            local isHigh = isOverSafe or ((not isHereNow) and qlvl and (qlvl > (playerLvl + 2)) and not WF.Engine.IsQuestInMode(qlvl, playerLvl, mode))
             local bucket = (isHigh or isPassiveGather) and highField or fieldWork
             bucket[#bucket + 1] = MakeStep("objective", qId, aq.level, mapID, objPt, {
                 isGroup          = aq.entry and aq.entry.isGroup,
@@ -733,6 +742,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                 crossMapTurnIn   = isCrossTurnIn,
                 turnInMapID      = isCrossTurnIn and fp.mapID or nil,
             })
+        end
         end
     end
 
@@ -901,8 +911,12 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             local bias = 0
 
             if s.kind == "turnin" then
+                -- Never send the player trekking >450 yd across the map for a tiny-XP breadcrumb turn-in
+                -- (e.g. 360 XP) that unlocks no active local follow-up!
+                if s.isLowXpTurnIn and (not s.unlocksLocal) and d > 450 then
+                    bias = bias + 1200
                 -- Pillar 2: prioritize turn-ins that unlock a local follow-up chain
-                if s.unlocksLocal then
+                elseif s.unlocksLocal then
                     mult = 0.62
                     bias = bias - 110
                 else
@@ -990,16 +1004,17 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     end
                 end
                 if s.crossMapTurnIn then
-                    bias = bias + (localRemaining and 900 or 600)
+                    bias = bias + 1500
                 end
             end
 
-            -- Strong mini-zone / hub cohesion: finish current subzone cluster before trekking to another hub
+            -- Smooth mini-zone / hub cohesion: keep current cluster sticky without a harsh +650 cliff at 551 yd!
             if localRemaining then
                 if s.isLocalHub and not s.isBreadcrumb then
                     mult = mult * 0.58
                 elseif not s.isBreadcrumb then
-                    bias = bias + 650
+                    local ramp = math.max(0, math.min(650, math.floor((d - localHubRadius) * 1.10)))
+                    bias = bias + ramp
                 end
             end
 
@@ -1139,7 +1154,6 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             end
             if #targets >= 2 then
                 walkCostInFlightKey = curWalkKey
-                local startWX, startWY = pwx, pwy
                 local startModeKey = modeKey
                 local fromZ = WF.Nav.GetTrackedZ and WF.Nav.GetTrackedZ() or nil
                 WF.PathEngine.FindManyAsync(pInst, pwx, pwy, targets, function(costs)
@@ -1162,13 +1176,9 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                         end
                     end
                     if anyMeasured then
-                        -- If the player hasn't moved far (<12 yd) since the initial 2D decision, allow the
-                        -- exact 3D cost to pick the true winner cleanly; otherwise apply hysteresis so we
-                        -- never flip targets mid-stride!
-                        local cInst, cwx, cwy = WF.Nav.GetPlayerWorldPos()
-                        local movedSq = (cInst == pInst and cwx and cwy and startWX and startWY)
-                            and ((cwx - startWX) ^ 2 + (cwy - startWY) ^ 2) or 99999
-                        Router.Rebuild(true, movedSq <= 144)
+                        -- Keep hysteresis lock intact once a #1 step is chosen so FindManyAsync never
+                        -- flip-flops opinions while standing still or right after /reload!
+                        Router.Rebuild(true, false)
                     end
                 end, fromZ)
             end
@@ -1253,13 +1263,14 @@ function Router.BuildRankedZones()
     local playerLvl = UnitLevel("player") or 1
     local mode      = cfg.mode or "normal"
     local elites    = cfg.elites == true
+    local escorts   = (cfg.escorts ~= false)
     local sameCont  = cfg.sameContFirst ~= false
 
     local curMap = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     local curCont = WF.Data.GetContinentKey(curMap)
 
     for _, z in ipairs(WF.ZoneIndex.zoneList) do
-        local ev = WF.Engine.EvaluateZone(z, playerLvl, mode, elites)
+        local ev = WF.Engine.EvaluateZone(z, playerLvl, mode, elites, escorts)
         if ev.avail > 0 or ev.active > 0 or z.mapID == curMap or z.mapID == Router.activeMapID then
             ev.isCurrentMap  = (z.mapID == curMap)
             ev.isSelected    = (z.mapID == Router.activeMapID)

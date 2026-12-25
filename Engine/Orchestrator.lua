@@ -24,6 +24,7 @@ Orch.blocks         = {}  -- [continentKey] = { goodZones, effectiveTotal, topNa
 Orch.suggestion     = nil -- latest transition candidate (nil when optimal)
 Orch.lastTransition = nil -- last automatic jump info (for toast + 1-click undo)
 Orch.lastCalcAt     = 0
+local lastTurnInAt  = -100 -- grace window so handing in a quest never jumps away before follow-up chains unlock
 
 -- Single tuned Balanced profile (always used — zero pace toggles to confuse users)
 local PACE = {
@@ -33,8 +34,8 @@ local PACE = {
     maxLeftover  = 4,     -- zone counts as depleted at <= 4 scattered leftover quests
     hardLeftover = 2,     -- always depleted even if clustered at <= 2
     spreadYd     = 800,   -- avg centroid spread above which leftovers feel scattered
-    ratio        = 1.48,  -- target must score >= 1.48x current zone
-    minDiff      = 175,   -- and at least +175 absolute points higher
+    ratio        = 1.50,  -- target must score >= 1.50x current zone (avoids nervous hopping)
+    minDiff      = 155,   -- balanced gap: leaves dead/dry zones cleanly, stays in rich ones
     travelMult   = 1.00,
 }
 Orch.PACE = PACE
@@ -172,6 +173,33 @@ local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy)
         if d < 1200 then
             eta = WF.L("Nearby", "Cerca")
             cost = 12 * tMult
+        elseif pInst and WF.Services and WF.Services.HasSeenContinentFlights
+            and WF.Services.HasSeenContinentFlights(pInst) and WF.Services.byKind and WF.Services.byKind["flight"]
+            and WF.Nav and WF.Nav.MapToWorld then
+            local zInst, zwx, zwy = WF.Nav.MapToWorld(zone.mapID, cx or 50, cy or 50)
+            if zInst == pInst and zwx and zwy then
+                local hasNearKnownFP = false
+                local flights = WF.Services.byKind["flight"]
+                for fi = 1, #flights do
+                    local f = flights[fi]
+                    if f.id and WF.Services.IsFlightKnown and WF.Services.IsFlightKnown(f.id, pInst) then
+                        if not f.instID then
+                            f.instID, f.wx, f.wy = WF.Nav.MapToWorld(f.mapID, f.x, f.y)
+                        end
+                        if f.instID == pInst and f.wx and f.wy then
+                            local fdSq = (f.wx - zwx) ^ 2 + (f.wy - zwy) ^ 2
+                            if fdSq <= (1400 * 1400) then
+                                hasNearKnownFP = true
+                                break
+                            end
+                        end
+                    end
+                end
+                if not hasNearKnownFP then
+                    cost = cost + 25 * tMult
+                    eta = string.format(WF.L("~%dm (no FP)", "~%dm (sin vuelo)"), math.floor(mins + 1.0))
+                end
+            end
         end
         return cost, math.floor(mins * 60 + 0.5), "same", eta
     else
@@ -205,7 +233,11 @@ local function ComputeContinentBlocks(scored, playerLvl)
                 blocks[ck] = b
             end
             local inBand = (e.minLevel <= maxBand) and (e.maxLevel >= minBand)
+            -- Judge a zone's block value by its INTRINSIC score inside that continent (you only pay the boat ONCE
+            -- per continent, NOT once per zone — subtracting 245 from every Kalimdor zone falsely hid Desolace/Feralas!).
+            local intrinsicScore = (e.score or 0) + ((e.travelTier == "cross") and (e.travelCost or 0) or 0)
             local isGood = (e.verdict == "prime" or e.verdict == "good" or e.verdict == "ready")
+                or (e.travelTier == "cross" and (e.effective or 0) >= 6 and intrinsicScore >= 220)
             if inBand and isGood and (e.totalRem or 0) > 0 then
                 b.goodZones = b.goodZones + 1
                 b.effectiveTotal = b.effectiveTotal + (e.effective or 0)
@@ -310,13 +342,35 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
     else
         weightedAvail = (yellow * 1.15) + (orange * 1.05) + (green * 0.72) + (grey * 0.15)
     end
+    -- Gently favor immediately open quests (availNow) over chained ones without crushing rich chain zones,
+    -- and gently discount quests whose turn-in is on another map (extAvail).
+    if avail > 0 then
+        local openNow = ev.availNow or avail
+        local openRatio = math.max(0, math.min(1, openNow / avail))
+        local chainFactor = 0.78 + 0.22 * openRatio
+        weightedAvail = weightedAvail * chainFactor
+    end
+    if ev.extAvail and ev.extAvail > 0 then
+        weightedAvail = math.max(0, weightedAvail - ev.extAvail * 0.20)
+    end
     local activeNotReady = math.max(0, active - ready)
     local effective = weightedAvail + (activeNotReady * 0.90) + (ready * 1.35)
 
     local minL = zone.minLevel or 1
     local maxL = zone.maxLevel or 60
     local levelFit = 0
-    if playerLvl >= (minL - 1) and playerLvl <= (maxL + 1) then
+    if ev.medianLevel and ev.medianLevel > 0 then
+        -- Use real median level of available non-grey quests (immune to stray Lv 1 / Lv 60 zone outliers!)
+        -- Comfortably accepts green quests down to -4 below player level before decaying.
+        local delta = playerLvl - ev.medianLevel
+        if delta >= -1 and delta <= 4 then
+            levelFit = math.max(0, 42 - math.abs(delta - 1.0) * 7)
+        elseif delta > 4 then
+            levelFit = -math.min(90, (delta - 4) * 14)
+        else
+            levelFit = -math.min(140, (-delta - 1) * 26)
+        end
+    elseif playerLvl >= (minL - 1) and playerLvl <= (maxL + 1) then
         local mid = (minL + maxL) * 0.5
         levelFit = math.max(0, 40 - math.abs(playerLvl - mid) * 4)
     elseif playerLvl > (maxL + 1) then
@@ -330,10 +384,21 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
     end
 
     local cappedAvail = math.min(weightedAvail, 26)
+    -- Fresh-zone bonus: favor unstarted/open zones (e.g. 0/48, 4/46 with many quests open now)
+    -- over half-cleared leftover zones (e.g. 43/89) so each move gives a long, satisfying stay!
+    local totalQ = ev.total or 0
+    local doneFrac = (totalQ > 0) and ((ev.done or 0) / totalQ) or 0
+    local freshBonus = 0
+    if (ev.availNow or 0) >= 6 and doneFrac < 0.35 then
+        freshBonus = 45
+    elseif (ev.availNow or 0) >= 4 and doneFrac < 0.50 then
+        freshBonus = 20
+    end
     local rawValue = (cappedAvail * 34 * density)
         + (ready * 62)
         + (activeNotReady * 28)
-        + (math.min(chain, 8) * 10)
+        + (math.min(ev.availNow or 0, 8) * 6)
+        + freshBonus
     local score = math.max(0, math.floor((rawValue + levelFit - travelCost) + 0.5))
 
     local item = {
@@ -529,7 +594,8 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
         local rem = (cur.avail or 0) + (cur.activeLocal or cur.active or 0)
         local isDepleted = (rem <= PACE.hardLeftover)
             or (rem <= PACE.maxLeftover and cur.avgSpread >= PACE.spreadYd)
-            or (rem <= PACE.maxLeftover and cur.score < 210)
+            or (rem <= PACE.maxLeftover and cur.score < 220)
+            or ((cur.comfyAvail ~= nil) and cur.comfyAvail <= 2 and (bestAlt.comfyAvail or 0) >= 8 and (bestAlt.availNow or 0) >= 4)
         if isDepleted then
             local curScore = math.max(1, cur.score or 1)
             if bestAlt.score >= (curScore * PACE.ratio) and (bestAlt.score - curScore) >= PACE.minDiff then
@@ -746,6 +812,13 @@ function Orch.Recalculate(force)
 
     Orch.roadmap = BuildTimeline(scored, activeMapID, blocks, pCont, contFilter)
 
+    -- Turn-in grace period (2.8 s) so completing a hub quest never jumps zones before follow-up chains appear
+    local inTurnInGrace = (lastTurnInAt > 0 and (now - lastTurnInAt) < 2.8)
+    if inTurnInGrace then
+        WF.Emit("ORCH_UPDATED", Orch.lastTransition)
+        return Orch.roadmap
+    end
+
     -- Check cross-continent advisor FIRST when player restricted Orchestrator to one continent
     local advice = EvaluateCrossContAdvice(scored, activeMapID, blocks, contFilter, playerLvl)
     if WF.Log then
@@ -950,6 +1023,7 @@ function Orch.SetContinents(contId)
     Orch.pendingAdvice = nil
     if WF.char then
         WF.char.orchCrossContDeclined = nil
+        WF.char.orchPinnedMap = nil
     end
     Orch.Recalculate(true)
 end
@@ -992,9 +1066,16 @@ local macroEv = CreateFrame and CreateFrame("Frame") or nil
 if macroEv and macroEv.RegisterEvent then
     macroEv:RegisterEvent("PLAYER_LEVEL_UP")
     macroEv:RegisterEvent("QUEST_TURNED_IN")
-    macroEv:SetScript("OnEvent", function()
+    macroEv:SetScript("OnEvent", function(_, event)
         if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then
-            if C_Timer and C_Timer.After then
+            if event == "QUEST_TURNED_IN" then
+                lastTurnInAt = (GetTime and GetTime()) or 0
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(3.0, function() Orch.Recalculate(true) end)
+                else
+                    Orch.Recalculate(true)
+                end
+            elseif C_Timer and C_Timer.After then
                 C_Timer.After(0.6, function() Orch.Recalculate(true) end)
             else
                 Orch.Recalculate(true)
