@@ -32,6 +32,8 @@ local function IsQuestInActiveRoute(questID)
         return false
     end
 
+    local R = WF.Router
+    local activeMap = R and R.activeMapID or nil
     local pLvl = UnitLevel("player") or 1
     local mode = (WF.db and WF.db.mode) or "normal"
     local q = WF.Data.GetQuest(questID)
@@ -43,7 +45,7 @@ local function IsQuestInActiveRoute(questID)
         if q.minLevel and q.minLevel > pLvl then
             return false
         end
-        local isElite = WF.Engine.IsEliteOrGroupQuest and WF.Engine.IsEliteOrGroupQuest(q)
+        local isElite = WF.Engine.IsEliteOrGroupQuest and WF.Engine.IsEliteOrGroupQuest(q, activeMap)
         if isElite and not (WF.db and WF.db.elites) then
             return false
         end
@@ -53,7 +55,28 @@ local function IsQuestInActiveRoute(questID)
         end
     end
 
-    local R = WF.Router
+    -- Always accept the exact quest Runepath is actively guiding you to pick up!
+    local curTgt = WF.Nav and WF.Nav.target
+    local topStep = R and R.steps and R.steps[1]
+    if (curTgt and curTgt.kind == "accept" and curTgt.questID == questID)
+        or (topStep and topStep.kind == "accept" and topStep.questID == questID) then
+        return true
+    end
+
+    -- For extra quests on the same NPC, never auto-accept +2 tough (in normal mode)
+    -- or cross-map turn-in quests (leave open for manual choice).
+    if q then
+        local qlvl = tonumber(q.level)
+        if mode == "normal" and qlvl and qlvl >= (pLvl + 2) then
+            return false
+        end
+    end
+    local z = activeMap and WF.ZoneIndex and WF.ZoneIndex.zones and WF.ZoneIndex.zones[activeMap] or nil
+    local entry = z and z.questById and z.questById[questID] or nil
+    if entry and entry.finishPt and entry.finishPt.mapID and entry.finishPt.mapID ~= activeMap then
+        return false
+    end
+
     if R and R.steps then
         for _, s in ipairs(R.steps) do
             if s.questID == questID then return true end
@@ -62,14 +85,8 @@ local function IsQuestInActiveRoute(questID)
     if R and R.zoneEval and R.zoneEval.reachable and R.zoneEval.reachable[questID] then
         return true
     end
-    if R and R.activeMapID and WF.ZoneIndex.zones[R.activeMapID] then
-        local z = WF.ZoneIndex.zones[R.activeMapID]
-        if z.questById and z.questById[questID] then return true end
-        -- Also allow newly unlocked chain/zone quests when physically standing in the active guide zone
-        local curMap = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-        if curMap and curMap == R.activeMapID then
-            return true
-        end
+    if entry then
+        return true
     end
     return false
 end

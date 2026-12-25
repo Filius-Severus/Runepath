@@ -747,7 +747,8 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                 if pt and pt.mapID == mapID then
                     local isBC = IsBreadcrumbQuest(entry)
                     local fp = entry.finishPt
-                    local isCrossTurnIn = (not isBC) and (fp and fp.mapID and fp.mapID ~= mapID) and true or false
+                    local extTurnInMap = (fp and fp.mapID and fp.mapID ~= mapID) and fp.mapID or nil
+                    local isCrossTurnIn = (not isBC) and (extTurnInMap ~= nil)
                     local dFromPlayer = DistYards(startX, startY, pt.x, pt.y)
                     local qlvl = tonumber(entry.level)
                     local isHighAccept = qlvl and (qlvl >= (playerLvl + 2))
@@ -768,7 +769,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                         isGroup          = entry.isGroup,
                         isBreadcrumb     = isBC,
                         crossMapTurnIn   = isCrossTurnIn,
-                        turnInMapID      = isCrossTurnIn and fp.mapID or nil,
+                        turnInMapID      = extTurnInMap,
                         overlapsField    = overlaps,
                         inCurrentSubZone = (not isBC) and (not isCrossTurnIn) and (dFromPlayer <= 360),
                     })
@@ -925,10 +926,12 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                 end
             elseif s.kind == "accept" then
                 if s.isBreadcrumb then
-                    -- Defer hub-exit transition quests until local mini-zone work is done;
-                    -- soften gently only if literally standing right beside the NPC (<= 80 yd).
-                    if localRemaining then
-                        bias = bias + ((d <= 80) and 450 or 1200)
+                    -- Pass-by pickup for in-zone breadcrumbs right beside you (<= 110 yd): free XP, zero detour!
+                    if (not s.turnInMapID) and d <= 110 then
+                        mult = 0.72
+                        bias = bias - 120
+                    elseif localRemaining then
+                        bias = bias + 1200
                     else
                         mult = 0.80
                     end
@@ -1084,7 +1087,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
         local nearRadius = math.min(tonumber(cfg.hereRadius) or 220, 85)
         for i = 1, #Router.steps do
             local st = Router.steps[i]
-            if st and (st.kind == "accept" or st.kind == "turnin") and not st.isBreadcrumb and not st.crossMapTurnIn and st.x and st.y then
+            if st and (st.kind == "accept" or st.kind == "turnin") and (not st.crossMapTurnIn) and (not st.turnInMapID) and st.x and st.y then
                 local dPlayer = DistYards(px, py, st.x, st.y)
                 if dPlayer <= nearRadius then
                     st.distYards = math.floor(dPlayer + 0.5)
