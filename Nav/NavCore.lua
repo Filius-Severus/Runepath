@@ -530,8 +530,19 @@ driver:SetScript("OnUpdate", function(_, dt)
 
     local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
     if onTaxi then
-        -- Airborne on a Flight Path: draw a clean, direct aerial line from the gryphon to the destination
-        -- (never stretch a 3D ground road path backwards from the sky!). Clears corridor so landing triggers a fresh 3D path.
+        -- Airborne on a Flight Path: draw a clean, direct aerial line from the gryphon to the ACTUAL destination
+        -- (never back toward the departure Flight Master!). Clears corridor so landing triggers a fresh 3D path.
+        local airX, airY, airMap = twx, twy, t.mapID
+        local j = WF.Services and WF.Services.journey
+        if j and t.kind == "service" and t.service == "flight" then
+            local dest = (j.stage == "flight_to_port" and j.port) or j.finalStep
+            if dest and dest.mapID and dest.x and dest.y then
+                local dInst, dwx, dwy = Nav.MapToWorld(dest.mapID, dest.x, dest.y)
+                if dInst == pInst and dwx and dwy then
+                    airX, airY, airMap = dwx, dwy, dest.mapID
+                end
+            end
+        end
         fullRoute = nil
         progressSeg = 1
         progressT = 0
@@ -540,12 +551,12 @@ driver:SetScript("OnUpdate", function(_, dt)
         pathComplete = false
         if Nav.polyline and #Nav.polyline == 2 then
             Nav.polyline[1].wx, Nav.polyline[1].wy = pwx, pwy
-            Nav.polyline[2].wx, Nav.polyline[2].wy = twx, twy
+            Nav.polyline[2].wx, Nav.polyline[2].wy = airX, airY
         else
-            Nav.polyline = { { wx = pwx, wy = pwy }, { wx = twx, wy = twy } }
+            Nav.polyline = { { wx = pwx, wy = pwy }, { wx = airX, wy = airY } }
         end
-        Nav.distance = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
-        local dx, dy = twx - pwx, twy - pwy
+        Nav.distance = math.sqrt((airX - pwx) ^ 2 + (airY - pwy) ^ 2)
+        local dx, dy = airX - pwx, airY - pwy
         local facing = GetPlayerFacing and GetPlayerFacing() or 0
         if WF.IsSecret(facing) then facing = 0 end
         local rel = math.atan2(dy, dx) - facing
@@ -553,7 +564,7 @@ driver:SetScript("OnUpdate", function(_, dt)
         while rel < -math.pi do rel = rel + TWO_PI end
         Nav.angle   = rel
         Nav.arrived = false
-        Nav.sameMap = (pMap == t.mapID)
+        Nav.sameMap = (pMap == airMap)
         return
     end
 

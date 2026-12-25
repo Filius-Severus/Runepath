@@ -954,11 +954,6 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
         return
     end
     if event == "PLAYER_CONTROL_GAINED" or event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD" then
-        local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
-        if onTaxi then
-            AdvanceOnTaxiTakeoff()
-            return
-        end
         local function ReevaluateJourneyHere()
             local jNow = Svc.journey
             if not (jNow and WF.Nav and WF.Nav.manualTarget) then return end
@@ -1018,9 +1013,18 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
                 end
             end
         end
-        ReevaluateJourneyHere()
-        if (event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD") and C_Timer and C_Timer.After then
-            C_Timer.After(0.6, ReevaluateJourneyHere)
+
+        local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
+        if onTaxi then
+            AdvanceOnTaxiTakeoff()
+        else
+            ReevaluateJourneyHere()
+        end
+        -- Always schedule short post-landing retries: WoW can still report UnitOnTaxi() == true
+        -- for ~0.1-0.4s right as PLAYER_CONTROL_GAINED fires on dismount!
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.35, ReevaluateJourneyHere)
+            C_Timer.After(1.00, ReevaluateJourneyHere)
         end
     end
 end)
@@ -1173,6 +1177,19 @@ local function HighlightTaxiDestination()
                     local de = math.sqrt((f.wx - twx) ^ 2 + (f.wy - twy) ^ 2)
                     if de < bestD then bestD, destFM = de, f end
                 end
+            end
+        end
+    end
+
+    -- Already standing at the best Flight Master for this destination (or closer than the chosen FM):
+    -- never highlight an unnecessary hop to a neighboring town (e.g. Darkshire while already in Westfall)!
+    if pInst and tInst and pInst == tInst and pwx and pwy and twx and twy then
+        local curDist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
+        if destFM and destFM.wx and destFM.wy then
+            local playerToFM = math.sqrt((destFM.wx - pwx) ^ 2 + (destFM.wy - pwy) ^ 2)
+            local fmToDest   = math.sqrt((destFM.wx - twx) ^ 2 + (destFM.wy - twy) ^ 2)
+            if playerToFM <= 280 or fmToDest >= (curDist - 150) then
+                return
             end
         end
     end
