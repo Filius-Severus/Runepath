@@ -12,10 +12,10 @@
 ## Notes-zhCN: 魔兽世界：Forever 独立原地升级指南。
 ## Notes-zhTW: 魔獸世界：Forever 獨立原地升級指南。
 ## Author: Filius-Severus
-## Version: 1.6.5-beta
+## Version: 1.6.6-beta
 ## X-License: GPL-3.0-or-later
-## Dependencies: LibForeverData
-## OptionalDeps: Runepath_Nav, QuestieDB
+## Dependencies: LibForeverData, ForeverDB, QuestieDB
+## OptionalDeps: Runepath_Nav
 ## SavedVariables: RunepathDB
 ## SavedVariablesPerCharacter: RunepathCharDB
 

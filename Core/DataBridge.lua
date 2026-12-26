@@ -71,6 +71,105 @@ local function ShouldUseDelta()
     return ver == "" or ver < (d.version or "2026.12.1")
 end
 
+-- Optional live ForeverDB bridge (LoadOnDemand companion DB; fills gaps ahead of QuestieDB
+-- and provides Heights, FarSpawns and real drop chances without overwriting LibForeverData or RunepathFixes)
+local fdbRef = nil
+local fdbLoadTried = false
+local function GetForeverDB()
+    if WF.db and WF.db.useForeverDB == false then return nil end
+    if fdbRef then return fdbRef end
+    if type(_G.ForeverDBAPI) == "table" and type(_G.ForeverDBAPI.GetNPC) == "function" then
+        fdbRef = _G.ForeverDBAPI
+        return fdbRef
+    end
+    if not fdbLoadTried then
+        local loadFn = (C_AddOns and C_AddOns.LoadAddOn) or _G.LoadAddOn
+        if loadFn then
+            fdbLoadTried = true
+            local ok = pcall(loadFn, "ForeverDB")
+            if ok and type(_G.ForeverDBAPI) == "table" and type(_G.ForeverDBAPI.GetNPC) == "function" then
+                fdbRef = _G.ForeverDBAPI
+                if WF.Log then
+                    WF.Log("DATA", "Loaded ForeverDB build=" .. tostring(fdbRef.Build and fdbRef.Build() or "?"))
+                end
+                return fdbRef
+            end
+        end
+    end
+    return nil
+end
+
+local function ConvertForeverDBSpawns(spots)
+    if type(spots) ~= "table" or type(spots.map) ~= "table" then return nil end
+    local out = nil
+    for mapID, flat1000 in pairs(spots.map) do
+        if type(mapID) == "number" and type(flat1000) == "table" and #flat1000 >= 2 then
+            local flat = {}
+            for i = 1, #flat1000 - 1, 2 do
+                local x, y = flat1000[i], flat1000[i + 1]
+                if type(x) == "number" and type(y) == "number" then
+                    flat[#flat + 1] = x / 10
+                    flat[#flat + 1] = y / 10
+                end
+            end
+            if #flat >= 2 then
+                out = out or {}
+                out[mapID] = flat
+            end
+        end
+    end
+    return out
+end
+
+local function ParseForeverDBEntities(list)
+    if type(list) ~= "table" or #list == 0 then return {} end
+    local out = {}
+    for i = 1, #list do
+        local key = list[i]
+        if type(key) == "string" then
+            local kindChar, idStr = key:match("^([co])(%d+)$")
+            local id = idStr and tonumber(idStr)
+            if id then
+                out[#out + 1] = { kind = (kindChar == "c") and "npc" or "object", id = id }
+            end
+        end
+    end
+    return out
+end
+
+function DB.IsForeverDBLoaded()
+    return GetForeverDB() ~= nil
+end
+
+function DB.GetForeverDBBuild()
+    local fdb = GetForeverDB()
+    if fdb and fdb.Build then return fdb.Build() end
+    return nil
+end
+
+function DB.GetForeverDBHeights(kind, id)
+    local fdb = GetForeverDB()
+    if not (fdb and fdb.Heights and id) then return nil end
+    local prefix = (kind == "object") and "o" or "c"
+    local ok, res = pcall(fdb.Heights, prefix .. tostring(id))
+    return (ok and type(res) == "table") and res or nil
+end
+
+function DB.IsForeverDBFarSpawn(kind, id, cont, wx, wy)
+    local fdb = GetForeverDB()
+    if not (fdb and fdb.IsFarSpawn and id and cont and wx and wy) then return false end
+    local prefix = (kind == "object") and "o" or "c"
+    local ok, res = pcall(fdb.IsFarSpawn, prefix .. tostring(id), cont, wx, wy)
+    return ok and (res == true) or false
+end
+
+function DB.GetForeverDBDrops(itemID)
+    local fdb = GetForeverDB()
+    if not (fdb and fdb.GetDrops and itemID) then return nil end
+    local ok, res = pcall(fdb.GetDrops, itemID)
+    return (ok and type(res) == "table") and res or nil
+end
+
 -- Optional live QuestieDB bridge (strictly fill-gaps-only; NEVER overwrites LibForeverData/forever-db)
 local qdbChecked = false
 local qdbRef = nil
@@ -132,14 +231,16 @@ local function ConvertQuestieSpawns(qSpawns)
 end
 
 function DB.GetProviderName()
+    local fdb = GetForeverDB()
+    local fSuffix = fdb and (" + FDB " .. tostring(fdb.Build and fdb.Build() or "")) or ""
     local qSuffix = GetQuestieDB() and " + QuestieDB" or ""
     if DB.IsAvailable() then
         if ShouldUseDelta() then
-            return "ForeverDB " .. tostring(WF.ForeverDBDelta.version or "") .. qSuffix
+            return "ForeverDB " .. tostring(WF.ForeverDBDelta.version or "") .. fSuffix .. qSuffix
         end
-        return "LibForeverData " .. tostring(_G.LibForeverData.version or "") .. qSuffix
+        return "LibForeverData " .. tostring(_G.LibForeverData.version or "") .. fSuffix .. qSuffix
     end
-    return "WoW Live API" .. qSuffix
+    return "WoW Live API" .. fSuffix .. qSuffix
 end
 
 function DB.GetMapName(mapID)
@@ -288,7 +389,28 @@ function DB.GetQuest(questID)
             return q
         end
     end
-    -- Optional fill-gaps-only fallback: QuestieDB (only when quest does not exist in LibForeverData/forever-db)
+    -- Priority 2: Optional ForeverDB companion bridge (fills gaps ahead of QuestieDB)
+    local fdb = GetForeverDB()
+    if fdb and fdb.GetQuest then
+        local okF, fq = pcall(fdb.GetQuest, questID)
+        if okF and type(fq) == "table" and type(fq.title) == "string" and fq.title ~= "" then
+            local q = {
+                id = questID, name = fq.title, title = fq.title,
+                level = tonumber(fq.level) or 0, questLevel = tonumber(fq.level) or 0,
+                minLevel = tonumber(fq.minLevel) or 0, requiredLevel = tonumber(fq.minLevel) or 0,
+                start = ParseForeverDBEntities(fq.givers),
+                finish = ParseForeverDBEntities(fq.enders),
+                startedBy = ParseForeverDBEntities(fq.givers),
+                finishedBy = ParseForeverDBEntities(fq.enders),
+                objectives = {},
+                preQuestGroup = fq.preQuestGroup,
+                preQuestSingle = fq.preQuestSingle,
+            }
+            questCache[questID] = q
+            return q
+        end
+    end
+    -- Priority 3: Optional fill-gaps-only fallback: QuestieDB (only when quest does not exist in LibForeverData/ForeverDB)
     local qdb = GetQuestieDB()
     if qdb and qdb.Quest and type(qdb.Quest.Exists) == "function" then
         local okEx, exists = pcall(qdb.Quest.Exists, questID)
@@ -451,7 +573,18 @@ function DB.GetNPC(npcID)
         end
     end
     if r then
-        -- Optional fill-gaps-only fallback: QuestieDB spawns only when NPC has no spawns yet
+        -- Priority 2: ForeverDB spawns when NPC has no spawns yet
+        if not (type(r.spawns) == "table" and next(r.spawns) ~= nil) then
+            local fdb = GetForeverDB()
+            if fdb and fdb.Spots then
+                local okSp, sp = pcall(fdb.Spots, "c" .. tostring(npcID))
+                if okSp and type(sp) == "table" then
+                    local conv = ConvertForeverDBSpawns(sp)
+                    if conv then r.spawns = conv end
+                end
+            end
+        end
+        -- Priority 3: Optional fill-gaps-only fallback: QuestieDB spawns only when NPC still has no spawns
         if not (type(r.spawns) == "table" and next(r.spawns) ~= nil) then
             local qdb = GetQuestieDB()
             if qdb and qdb.Npc and type(qdb.Npc.Get) == "function" then
@@ -465,7 +598,26 @@ function DB.GetNPC(npcID)
         npcCache[npcID] = r
         return r
     end
-    -- Optional fill-gaps-only fallback: NPC missing completely from LibForeverData/forever-db
+    -- Priority 2: NPC missing from LibForeverData/delta -> check ForeverDB before QuestieDB
+    local fdb = GetForeverDB()
+    if fdb and fdb.GetNPC then
+        local okF, fn = pcall(fdb.GetNPC, npcID)
+        if okF and type(fn) == "table" and type(fn.name) == "string" and fn.name ~= "" then
+            local sp = nil
+            if fdb.Spots then
+                local okSp, rawSp = pcall(fdb.Spots, "c" .. tostring(npcID))
+                if okSp and type(rawSp) == "table" then sp = ConvertForeverDBSpawns(rawSp) end
+            end
+            local fr = {
+                id = npcID, name = fn.name, subName = type(fn.sub) == "string" and fn.sub or "",
+                minLevel = tonumber(fn.minLevel) or 0, maxLevel = tonumber(fn.maxLevel) or 0,
+                rank = tonumber(fn.rank) or 0, spawns = sp,
+            }
+            npcCache[npcID] = fr
+            return fr
+        end
+    end
+    -- Priority 3: Optional fill-gaps-only fallback: NPC missing completely from LibForeverData/ForeverDB
     local qdb = GetQuestieDB()
     if qdb and qdb.Npc and type(qdb.Npc.Exists) == "function" then
         local okEx, exists = pcall(qdb.Npc.Exists, npcID)
@@ -510,6 +662,16 @@ function DB.GetObject(objID)
     end
     if r then
         if not (type(r.spawns) == "table" and next(r.spawns) ~= nil) then
+            local fdb = GetForeverDB()
+            if fdb and fdb.Spots then
+                local okSp, sp = pcall(fdb.Spots, "o" .. tostring(objID))
+                if okSp and type(sp) == "table" then
+                    local conv = ConvertForeverDBSpawns(sp)
+                    if conv then r.spawns = conv end
+                end
+            end
+        end
+        if not (type(r.spawns) == "table" and next(r.spawns) ~= nil) then
             local qdb = GetQuestieDB()
             if qdb and qdb.Object and type(qdb.Object.Get) == "function" then
                 local okSp, qSp = pcall(qdb.Object.Get, objID, "spawns")
@@ -521,6 +683,20 @@ function DB.GetObject(objID)
         end
         objectCache[objID] = r
         return r
+    end
+    local fdb = GetForeverDB()
+    if fdb and fdb.GetObject then
+        local okF, fo = pcall(fdb.GetObject, objID)
+        if okF and type(fo) == "table" and type(fo.name) == "string" and fo.name ~= "" then
+            local sp = nil
+            if fdb.Spots then
+                local okSp, rawSp = pcall(fdb.Spots, "o" .. tostring(objID))
+                if okSp and type(rawSp) == "table" then sp = ConvertForeverDBSpawns(rawSp) end
+            end
+            local fr = { id = objID, name = fo.name, type = 0, spawns = sp }
+            objectCache[objID] = fr
+            return fr
+        end
     end
     local qdb = GetQuestieDB()
     if qdb and qdb.Object and type(qdb.Object.Exists) == "function" then
@@ -587,6 +763,38 @@ function DB.GetItem(itemID)
         end
         if type(r.sources) ~= "table" or #r.sources == 0 then
             AppendSourcesFromLists(r, mit.npcDrops, mit.objectDrops)
+        end
+    end
+    -- Priority 2.5: Optional ForeverDB companion bridge (fills missing item/vendors/drops ahead of QuestieDB)
+    local fdb = GetForeverDB()
+    if fdb and fdb.GetSources then
+        local okS, fs = pcall(fdb.GetSources, itemID)
+        if okS and type(fs) == "table" then
+            if not r and fdb.GetItem then
+                local okI, fi = pcall(fdb.GetItem, itemID)
+                if okI and type(fi) == "table" and type(fi.name) == "string" and fi.name ~= "" then
+                    r = { id = itemID, name = fi.name, sources = {} }
+                end
+            end
+            if r then
+                if (type(r.vendors) ~= "table" or #r.vendors == 0) and type(fs.vendors) == "table" and #fs.vendors > 0 then
+                    r.vendors = fs.vendors
+                end
+                if (type(r.sources) ~= "table" or #r.sources == 0) and type(fs.drops) == "table" and #fs.drops > 0 then
+                    local nd, od = {}, {}
+                    for i = 1, #fs.drops do
+                        local key = fs.drops[i] and fs.drops[i].source
+                        if type(key) == "string" then
+                            local kc, ids = key:match("^([co])(%d+)$")
+                            local sid = ids and tonumber(ids)
+                            if sid then
+                                if kc == "c" then nd[#nd + 1] = sid else od[#od + 1] = sid end
+                            end
+                        end
+                    end
+                    AppendSourcesFromLists(r, nd[1] and nd or nil, od[1] and od or nil)
+                end
+            end
         end
     end
     -- Priority 3: Optional live QuestieDB bridge (strictly fill-gaps-only)

@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "1.6.5-beta"
+WF.Version = "1.6.6-beta"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -56,6 +56,7 @@ local DEFAULTS = {
     hideBlizzTracker = false,      -- Hide Blizzard Objective Tracker cleanly
     tooltipCursor    = false,      -- Anchor default GameTooltip to mouse cursor
     useSPF           = false,      -- Optional: opt-in via /rp spf to delegate routing to Shortest Path Forever
+    useForeverDB     = true,       -- Optional companion DB (ForeverDB, LoadOnDemand): fills gaps ahead of QuestieDB
     animations       = true,       -- Smooth modern UI transitions & quest-complete shimmer
     autoQuest        = true,       -- Auto-accept / auto-turn-in (hold Shift to pause)
     hereRadius       = 220,        -- Fixed optimal nearby detection radius (220 yd)
@@ -362,6 +363,8 @@ function WF.SaveSnapshot()
         atlasLens              = WF.db.atlasLens,
         armoryLens             = WF.db.armoryLens,
         partySync              = WF.db.partySync,
+        useForeverDB           = WF.db.useForeverDB,
+        dataProvider           = WF.Data and WF.Data.GetProviderName and WF.Data.GetProviderName() or nil,
     }
     if WF.char then
         snap.char = {
