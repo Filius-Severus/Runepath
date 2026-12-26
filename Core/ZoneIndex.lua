@@ -70,6 +70,43 @@ function Index.BuildAsync()
         return z
     end
 
+    local function AddBlocker(srcId, blockerId)
+        if not (srcId and blockerId and srcId ~= blockerId) then return end
+        local list = Index.breadcrumbBlockedBy[srcId]
+        if not list then
+            list = {}
+            Index.breadcrumbBlockedBy[srcId] = list
+        end
+        for k = 1, #list do
+            if list[k] == blockerId then return end
+        end
+        list[#list + 1] = blockerId
+    end
+
+    local function IsPureBreadcrumb(qRec)
+        if not (qRec and not qRec.repeatable) then return false end
+        if type(qRec.objectives) == "table" and #qRec.objectives > 0 then return false end
+        if type(qRec.finish) ~= "table" or #qRec.finish == 0 then return false end
+        for k = 1, #qRec.finish do
+            if qRec.finish[k] and qRec.finish[k].kind == "npc" then
+                return true
+            end
+        end
+        return false
+    end
+
+    -- Apply curated exclusive quest links for known upstream DB gaps (e.g. Classic/Forever breadcrumbs)
+    if WF.RunepathFixes and type(WF.RunepathFixes.exclusiveQuests) == "table" then
+        for qA, others in pairs(WF.RunepathFixes.exclusiveQuests) do
+            if type(others) == "table" then
+                for k = 1, #others do
+                    AddBlocker(qA, others[k])
+                    AddBlocker(others[k], qA)
+                end
+            end
+        end
+    end
+
     local cursor = 1
     local BATCH_SIZE = 160
 
@@ -80,16 +117,28 @@ function Index.BuildAsync()
             local qId = allIds[i]
             local q = DB.GetQuest(qId)
             if q and not q.repeatable then
+                -- Record explicit exclusiveTo links (symmetric) if provided by the database
+                if type(q.exclusiveTo) == "table" then
+                    for k = 1, #q.exclusiveTo do
+                        local exId = q.exclusiveTo[k]
+                        if exId then
+                            AddBlocker(qId, exId)
+                            AddBlocker(exId, qId)
+                        end
+                    end
+                end
                 -- Record breadcrumb -> follow-up links across ALL quests so obsolete breadcrumbs are never offered
                 if type(q.prereqs) == "table" then
                     for _, pre in ipairs(q.prereqs) do
-                        if pre and pre.breadcrumb and pre.quest then
-                            local list = Index.breadcrumbBlockedBy[pre.quest]
-                            if not list then
-                                list = {}
-                                Index.breadcrumbBlockedBy[pre.quest] = list
+                        if pre and pre.quest then
+                            if pre.breadcrumb then
+                                AddBlocker(pre.quest, qId)
+                            elseif pre.mode == "any" then
+                                local preQ = DB.GetQuest(pre.quest)
+                                if IsPureBreadcrumb(preQ) then
+                                    AddBlocker(pre.quest, qId)
+                                end
                             end
-                            list[#list + 1] = qId
                         end
                     end
                 end

@@ -1806,12 +1806,13 @@ function GF.Refresh()
             local it = shopList[i]
             if not pillManual or (curQId and it.questID == curQId) then
                 local isVendor = (it.sourceKind == "vendor" and it.vendor)
+                local upTag = it.upcoming and (" |cFFA6B0C2(" .. WF.L("Later", "Más adelante") .. ")|r") or ""
                 local subTxt
                 if isVendor then
                     local vLoc = (it.vendor.mapName and it.vendor.mapName ~= "") and (" (" .. it.vendor.mapName .. ")") or ""
-                    subTxt = "|cFF45E6C8" .. WF.L("Vendor", "Vendedor") .. ":|r " .. (it.vendor.npcName or "") .. vLoc
+                    subTxt = "|cFF45E6C8" .. WF.L("Vendor", "Vendedor") .. ":|r " .. (it.vendor.npcName or "") .. vLoc .. upTag
                 else
-                    subTxt = "|cFFFFD050" .. WF.L("Auction House / Craft", "Subasta / Profesión") .. "|r · " .. (it.questTitle or "")
+                    subTxt = "|cFFFFD050" .. WF.L("Auction House / Craft", "Subasta / Profesión") .. "|r" .. upTag .. " · " .. (it.questTitle or "")
                 end
                 actions[#actions + 1] = {
                     kind   = "shop",

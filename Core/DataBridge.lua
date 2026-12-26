@@ -405,6 +405,7 @@ function DB.GetQuest(questID)
                 objectives = {},
                 preQuestGroup = fq.preQuestGroup,
                 preQuestSingle = fq.preQuestSingle,
+                exclusiveTo = fq.exclusiveTo,
             }
             questCache[questID] = q
             return q

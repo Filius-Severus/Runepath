@@ -141,6 +141,9 @@ local function CheckSilentMissingAccept(offeredSet)
     local uType, _, _, _, _, npcId = strsplit("-", guid)
     if (uType == "Creature" or uType == "Vehicle") and tonumber(npcId) == cur.npcId then
         if not offeredSet[cur.questID] and not WF.Engine.IsOnQuest(cur.questID) and not WF.Engine.IsCompleted(cur.questID) then
+            if WF.Log then
+                WF.Log("AUTO", string.format("missing_accept_skip q=%d npc=%s", cur.questID, tostring(cur.npcId)))
+            end
             WF.Router.SkipQuest(cur.questID)
         end
     end

@@ -9,6 +9,13 @@
 local _, WF = ...
 
 WF.RunepathFixes = {
+    -- questID -> { mutuallyExclusiveQuestID, ... }
+    -- Supplies missing exclusiveTo links absent from upstream LibForeverData / ForeverDB tables.
+    exclusiveQuests = {
+        -- [1282] They Call Him Smiling Jim (Theramore) <-> [1302] James Hyal (Wetlands)
+        [1282] = { 1302 },
+    },
+
     -- itemID -> { vendors = { npcID, ... }, npcDrops = { npcID, ... }, objectDrops = { objID, ... } }
     -- All entity IDs verified directly against spawned WoW Forever Riverglades (map 2548) records.
     itemSources = {

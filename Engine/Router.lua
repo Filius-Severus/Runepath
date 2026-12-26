@@ -95,14 +95,14 @@ function Router.ResetDecisionState()
     lastProgressAt = 0
 end
 
--- Build a live Shopping List for active incomplete passive-gather quests (AH / Craft / Vendor items)
+-- Build a live Shopping List for active AND upcoming zone passive-gather quests (AH / Craft / Vendor items)
 function Router.GetShoppingList()
     local out = {}
-    if not (Router.steps and #Router.steps > 0) then return out end
     local DB = WF.Data
     if not DB then return out end
 
-    local pMap = WF.Engine and WF.Engine.GetPlayerPosition and WF.Engine.GetPlayerPosition() or Router.activeMapID
+    local activeMap = Router.activeMapID
+    local pMap = WF.Engine and WF.Engine.GetPlayerPosition and WF.Engine.GetPlayerPosition() or activeMap
     local pCont = (pMap and DB.GetContinentKey) and DB.GetContinentKey(pMap) or nil
     local pFac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
     local pFacCode = (pFac == "Horde") and "H" or "A"
@@ -110,86 +110,32 @@ function Router.GetShoppingList()
     local GetItemNameFn = (C_Item and C_Item.GetItemNameByID) or _G.GetItemInfo
     local GetInfoInstantFn = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
     local GetItemInfoFn = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+    local isSelfFound = (C_GameRules and C_GameRules.IsSelfFound and C_GameRules.IsSelfFound()) and true or false
     local seenItem = {}
+    local seenQuest = {}
 
-    for _, st in ipairs(Router.steps) do
-        if st and st.kind == "objective" and st.isPassiveGather and st.questID then
-            local q = DB.GetQuest and DB.GetQuest(st.questID)
-            local liveObjs = st.objs or (DB.GetLiveObjectives and DB.GetLiveObjectives(st.questID))
-            if q and type(q.objectives) == "table" then
-                for idx, obj in ipairs(q.objectives) do
-                    if obj.kind == "item" and obj.target then
-                        local live = liveObjs and liveObjs[idx]
-                        local finished = live and live.finished
-                        if not finished then
-                            local itemID = obj.target
-                            local have = (live and tonumber(live.numFulfilled))
-                                or (GetItemCountFn and tonumber(GetItemCountFn(itemID))) or 0
-                            local need = (live and tonumber(live.numRequired))
-                                or tonumber(obj.count) or 1
-                            if need <= 0 then need = 1 end
-                            if have < need and not seenItem[itemID] then
-                                seenItem[itemID] = true
-                                local itRec = DB.GetItem and DB.GetItem(itemID)
-                                local itemName = (GetItemNameFn and GetItemNameFn(itemID))
-                                    or (itRec and itRec.name)
-                                    or (live and live.text and live.text:match("^(.-):"))
-                                    or ("Item #" .. tostring(itemID))
-
-                                -- Check if any friendly vendor sells this item (prefer same map, then same continent)
-                                local bestVendor = nil
-                                local bestScore = -1
-                                if itRec and type(itRec.vendors) == "table" and DB.GetNPC then
-                                    for _, vId in ipairs(itRec.vendors) do
-                                        local npc = DB.GetNPC(vId)
-                                        if npc and type(npc.spawns) == "table" then
-                                            local facOk = (not npc.faction) or npc.faction == "B" or npc.faction == pFacCode
-                                            if facOk then
-                                                for mId, coords in pairs(npc.spawns) do
-                                                    if type(coords) == "table" and #coords >= 2 then
-                                                        local cont = DB.GetContinentKey and DB.GetContinentKey(mId) or nil
-                                                        local sc = (mId == pMap and 300) or (pCont and cont == pCont and 150) or 50
-                                                        if sc > bestScore then
-                                                            bestScore = sc
-                                                            bestVendor = {
-                                                                npcId   = vId,
-                                                                npcName = (DB.GetLocalizedNPCName and DB.GetLocalizedNPCName(vId, npc.name)) or npc.name or "Vendor",
-                                                                mapID   = mId,
-                                                                mapName = DB.GetMapName and DB.GetMapName(mId) or "",
-                                                                x       = coords[1],
-                                                                y       = coords[2],
-                                                            }
-                                                        end
-                                                    end
-                                                end
-                                            end
-                                        end
-                                    end
-                                end
-
-                                -- Never suggest the Auction House for Quest items (classID 12), BoP (1), Quest-bound (4),
-                                -- or database-flagged quest/dungeon drops — only true vendors or tradeable items!
-                                local allowAuction = false
-                                if not bestVendor then
-                                    local classID = GetInfoInstantFn and select(6, GetInfoInstantFn(itemID)) or nil
-                                    local bindType = GetItemInfoFn and select(14, GetItemInfoFn(itemID)) or nil
-                                    local isDbQuestItem = (itRec and (itRec.questItem == true or itRec.bop == true or itRec.bind == 1 or itRec.bind == 4))
-                                    local isSelfFound = (C_GameRules and C_GameRules.IsSelfFound and C_GameRules.IsSelfFound()) and true or false
-                                    if (not isSelfFound) and (not isDbQuestItem) and classID ~= 12 and bindType ~= 1 and bindType ~= 4 then
-                                        allowAuction = true
-                                    end
-                                end
-
-                                if bestVendor or allowAuction then
-                                    out[#out + 1] = {
-                                        questID    = st.questID,
-                                        questTitle = st.title or (DB.GetQuestTitle and DB.GetQuestTitle(st.questID)) or "",
-                                        itemID     = itemID,
-                                        itemName   = itemName,
-                                        have       = have,
-                                        need       = need,
-                                        sourceKind = bestVendor and "vendor" or "auction",
-                                        vendor     = bestVendor,
+    local function FindBestVendor(itRec)
+        local bestVendor = nil
+        local bestScore = -1
+        if itRec and type(itRec.vendors) == "table" and DB.GetNPC then
+            for _, vId in ipairs(itRec.vendors) do
+                local npc = DB.GetNPC(vId)
+                if npc and type(npc.spawns) == "table" then
+                    local facOk = (not npc.faction) or npc.faction == "B" or npc.faction == pFacCode
+                    if facOk then
+                        for mId, coords in pairs(npc.spawns) do
+                            if type(coords) == "table" and #coords >= 2 then
+                                local cont = DB.GetContinentKey and DB.GetContinentKey(mId) or nil
+                                local sc = (mId == pMap and 300) or (pCont and cont == pCont and 150) or 50
+                                if sc > bestScore then
+                                    bestScore = sc
+                                    bestVendor = {
+                                        npcId   = vId,
+                                        npcName = (DB.GetLocalizedNPCName and DB.GetLocalizedNPCName(vId, npc.name)) or npc.name or "Vendor",
+                                        mapID   = mId,
+                                        mapName = DB.GetMapName and DB.GetMapName(mId) or "",
+                                        x       = coords[1],
+                                        y       = coords[2],
                                     }
                                 end
                             end
@@ -198,13 +144,157 @@ function Router.GetShoppingList()
                 end
             end
         end
+        return bestVendor
     end
+
+    local function HasZoneFieldDrop(itRec, mapID)
+        if not (itRec and mapID and type(itRec.sources) == "table") then return false end
+        local vendorSet = nil
+        if type(itRec.vendors) == "table" and #itRec.vendors > 0 then
+            vendorSet = {}
+            for i = 1, #itRec.vendors do vendorSet[itRec.vendors[i]] = true end
+        end
+        for i = 1, #itRec.sources do
+            local src = itRec.sources[i]
+            if src and src.id and (src.kind == "npc" or src.kind == "object") then
+                if not (src.kind == "npc" and vendorSet and vendorSet[src.id]) then
+                    local ent = (src.kind == "npc") and (DB.GetNPC and DB.GetNPC(src.id))
+                        or (DB.GetObject and DB.GetObject(src.id))
+                    if ent and type(ent.spawns) == "table" and ent.spawns[mapID] and #ent.spawns[mapID] >= 2 then
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    local function ProcessQuestItems(qId, qTitle, liveObjs, isUpcoming)
+        local q = DB.GetQuest and DB.GetQuest(qId)
+        if not (q and type(q.objectives) == "table") then return end
+        for idx, obj in ipairs(q.objectives) do
+            if obj.kind == "item" and obj.target then
+                local live = liveObjs and liveObjs[idx]
+                local finished = live and live.finished
+                if not finished then
+                    local itemID = obj.target
+                    local have = (live and tonumber(live.numFulfilled))
+                        or (GetItemCountFn and tonumber(GetItemCountFn(itemID))) or 0
+                    local need = (live and tonumber(live.numRequired))
+                        or tonumber(obj.count) or 1
+                    if need <= 0 then need = 1 end
+                    if have < need and not seenItem[itemID] then
+                        local itRec = DB.GetItem and DB.GetItem(itemID)
+                        local skipForUpcoming = isUpcoming and HasZoneFieldDrop(itRec, activeMap)
+                        if not skipForUpcoming then
+                            local bestVendor = FindBestVendor(itRec)
+                            -- Never suggest the Auction House for Quest items (classID 12), BoP (1), Quest-bound (4),
+                            -- or database-flagged quest/dungeon drops — only true vendors or tradeable items!
+                            local allowAuction = false
+                            if not bestVendor then
+                                local classID = GetInfoInstantFn and select(6, GetInfoInstantFn(itemID)) or nil
+                                local bindType = GetItemInfoFn and select(14, GetItemInfoFn(itemID)) or nil
+                                local isDbQuestItem = (itRec and (itRec.questItem == true or itRec.bop == true or itRec.bind == 1 or itRec.bind == 4))
+                                if (not isSelfFound) and (not isDbQuestItem) and classID ~= 12 and bindType ~= 1 and bindType ~= 4
+                                    and ((not isUpcoming) or (classID ~= nil)) then
+                                    allowAuction = true
+                                end
+                            end
+
+                            if bestVendor or allowAuction then
+                                seenItem[itemID] = true
+                                local itemName = (GetItemNameFn and GetItemNameFn(itemID))
+                                    or (itRec and itRec.name)
+                                    or (live and live.text and live.text:match("^(.-):"))
+                                    or ("Item #" .. tostring(itemID))
+                                out[#out + 1] = {
+                                    questID    = qId,
+                                    questTitle = qTitle or (DB.GetQuestTitle and DB.GetQuestTitle(qId)) or "",
+                                    itemID     = itemID,
+                                    itemName   = itemName,
+                                    have       = have,
+                                    need       = need,
+                                    sourceKind = bestVendor and "vendor" or "auction",
+                                    vendor     = bestVendor,
+                                    upcoming   = isUpcoming and true or false,
+                                }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 1. Active incomplete passive-gather quests in the current route (always listed first)
+    if Router.steps and #Router.steps > 0 then
+        for _, st in ipairs(Router.steps) do
+            if st and st.kind == "objective" and st.isPassiveGather and st.questID then
+                seenQuest[st.questID] = true
+                local liveObjs = st.objs or (DB.GetLiveObjectives and DB.GetLiveObjectives(st.questID))
+                ProcessQuestItems(st.questID, st.title, liveObjs, false)
+            end
+        end
+    end
+
+    -- 2. Zone-wide look-ahead for upcoming/chained quests in activeMapID (so one AH trip covers the whole map!)
+    local isManual = (WF.db and WF.db.guideMode == "manual")
+    local eval = Router.zoneEval
+    if (not isManual) and activeMap and eval and type(eval.reachable) == "table" then
+        local skipped = WF.char and WF.char.skippedQuests
+        local upcomingIds = {}
+        for qId, entry in pairs(eval.reachable) do
+            if not seenQuest[qId]
+                and not (skipped and skipped[qId])
+                and not (WF.Engine and WF.Engine.IsCompleted and WF.Engine.IsCompleted(qId))
+                and not (WF.Engine and WF.Engine.IsOnQuest and WF.Engine.IsOnQuest(qId)) then
+                local fp = entry and entry.finishPt
+                if (not fp) or (not fp.mapID) or fp.mapID == activeMap or (entry and entry.finishBorderRehomed) then
+                    upcomingIds[#upcomingIds + 1] = qId
+                end
+            end
+        end
+        table.sort(upcomingIds)
+        for i = 1, #upcomingIds do
+            ProcessQuestItems(upcomingIds[i], nil, nil, true)
+        end
+    end
+
     return out
 end
 
 local function StepCostKey(s)
     if not s then return nil end
     return tostring(s.questID or 0) .. ":" .. tostring(s.kind or "") .. ":" .. string.format("%.0f,%.0f", s.x or 0, s.y or 0)
+end
+
+-- Project the player's position onto `targetMapID` when standing just across a border on the same continent
+-- (e.g. Barrens 1413 <-> Dustwallow 1445), preventing border flip-flops back to (50, 50) and disappearing `nearby`.
+local function ProjectPlayerOntoMap(pMap, px, py, targetMapID)
+    if not (pMap and px and py and targetMapID) then return nil, nil, false end
+    if pMap == targetMapID then return px, py, true end
+    if not (WF.Nav and WF.Nav.MapToWorld and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D) then
+        return nil, nil, false
+    end
+    local pInst, pwx, pwy = WF.Nav.MapToWorld(pMap, px, py)
+    local tInst = WF.Nav.MapToWorld(targetMapID, 50, 50)
+    if not (pInst and tInst and pInst == tInst and pwx and pwy) then
+        return nil, nil, false
+    end
+    local ok, _, pos = pcall(C_Map.GetMapPosFromWorldPos, pInst, CreateVector2D(pwx, pwy), targetMapID)
+    if not (ok and pos and pos.GetXY) then
+        return nil, nil, false
+    end
+    local mx, my = pos:GetXY()
+    if type(mx) ~= "number" or type(my) ~= "number" or WF.IsSecret(mx) or WF.IsSecret(my) then
+        return nil, nil, false
+    end
+    local rx, ry = mx * 100, my * 100
+    -- Only treat as local border position when close to the target zone frame (within ~25% margin)
+    if rx < -25 or rx > 125 or ry < -25 or ry > 125 then
+        return nil, nil, false
+    end
+    return rx, ry, true
 end
 
 -- Approximate yards per 1% map coordinate (Classic zones average ~35-45 yd per 1%)
@@ -603,8 +693,9 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
     local eval = zone and WF.Engine.EvaluateZone(zone, playerLvl, mode, elites) or nil
     Router.zoneEval = eval
 
-    local startX = (pMap == mapID and px) or 50
-    local startY = (pMap == mapID and py) or 50
+    local effPx, effPy, hasPlayerPos = ProjectPlayerOntoMap(pMap, px, py, mapID)
+    local startX = hasPlayerPos and effPx or 50
+    local startY = hasPlayerPos and effPy or 50
 
     local turnIns      = {}
     local accepts      = {}
@@ -720,7 +811,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             local liveObjs = WF.Data.GetLiveObjectives(qId)
             local qlvl = tonumber(aq.level)
             local mobMax = objPt and tonumber(objPt.maxLvl) or nil
-            local objDist = (not isPassiveGather and pMap == mapID and objPt and objPt.x and objPt.y)
+            local objDist = (not isPassiveGather and hasPlayerPos and objPt and objPt.x and objPt.y)
                 and DistYards(startX, startY, objPt.x, objPt.y) or 9999
             local recentlyActive = (not isPassiveGather) and (qId == lastProgressQuestID)
                 and ((GetTime and GetTime() or 0) - lastProgressAt <= 60)
@@ -880,8 +971,8 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
     for _, s in ipairs(fieldWork) do pool[#pool + 1] = s end
 
     local modeKey = isManualMode and "M" or "A"
-    local curWalkKey = (pMap == mapID and px and py)
-        and (tostring(mapID) .. ":" .. modeKey .. ":" .. tostring(math.floor(px / 3.0)) .. ":" .. tostring(math.floor(py / 3.0)))
+    local curWalkKey = hasPlayerPos
+        and (tostring(mapID) .. ":" .. modeKey .. ":" .. tostring(math.floor(effPx / 3.0)) .. ":" .. tostring(math.floor(effPy / 3.0)))
         or nil
     local hasLiveWalkCosts = (curWalkKey ~= nil and walkCostKey == curWalkKey)
 
@@ -1109,12 +1200,12 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
     end
 
     -- Populate Router.nearby with immediate ! / ? NPCs within 85 yd (informational / zero mid-walk hijack)
-    if pMap == mapID and px and py then
+    if hasPlayerPos then
         local nearRadius = math.min(tonumber(cfg.hereRadius) or 220, 85)
         for i = 1, #Router.steps do
             local st = Router.steps[i]
             if st and (st.kind == "accept" or st.kind == "turnin") and (not st.crossMapTurnIn) and (not st.turnInMapID) and st.x and st.y then
-                local dPlayer = DistYards(px, py, st.x, st.y)
+                local dPlayer = DistYards(effPx, effPy, st.x, st.y)
                 if dPlayer <= nearRadius then
                     st.distYards = math.floor(dPlayer + 0.5)
                     Router.nearby[#Router.nearby + 1] = st
@@ -1127,13 +1218,13 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
     end
 
     -- Detect co-located active objective quests right here in the player's current area (multi-quest overlap!)
-    if pMap == mapID and px and py and #Router.steps >= 2 then
+    if hasPlayerPos and #Router.steps >= 2 then
         local primary = Router.steps[1]
         for i = 2, #Router.steps do
             local st = Router.steps[i]
             if st.kind == "objective" and not st.isPassiveGather and st.questID and st.questID ~= (primary and primary.questID)
                 and st.x and st.y then
-                local dPlayer = DistYards(px, py, st.x, st.y)
+                local dPlayer = DistYards(effPx, effPy, st.x, st.y)
                 if dPlayer <= 135 then
                     st.distYards = math.floor(dPlayer + 0.5)
                     Router.coLocated[#Router.coLocated + 1] = st
