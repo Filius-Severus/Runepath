@@ -1414,7 +1414,8 @@ local function SnapshotPartyQuests(announceChanges)
     if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then return end
     local num = C_QuestLog.GetNumQuestLogEntries() or 0
     local activeNow = {}
-    local canAnnounce = announceChanges and partyBaselineReady
+    local syncEnabled = (not WF.db) or (WF.db.partySync ~= false)
+    local canAnnounce = announceChanges and partyBaselineReady and syncEnabled
         and (IsInGroup and IsInGroup()) and not (IsInRaid and IsInRaid())
     local now = GetTime and GetTime() or 0
 
@@ -1457,14 +1458,36 @@ local function SnapshotPartyQuests(announceChanges)
     end
 end
 
+local lastRosterSig = nil
 local partyFrame = CreateFrame("Frame")
 partyFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 partyFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 partyFrame:RegisterEvent("QUEST_ACCEPTED")
 partyFrame:RegisterEvent("QUEST_LOG_UPDATE")
+pcall(partyFrame.RegisterEvent, partyFrame, "GROUP_ROSTER_UPDATE")
 local partyPending = false
 partyFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
-    if event == "PLAYER_REGEN_ENABLED" then
+    if event == "GROUP_ROSTER_UPDATE" then
+        local inGroup = (IsInGroup and IsInGroup()) and true or false
+        local isRaid = (IsInRaid and IsInRaid()) and true or false
+        local count = (GetNumGroupMembers and GetNumGroupMembers()) or 0
+        local sig = string.format("%s:%s:%d", tostring(inGroup), tostring(isRaid), count)
+        if sig ~= lastRosterSig then
+            local prevSig = lastRosterSig
+            lastRosterSig = sig
+            if WF.Log then
+                WF.Log("PARTY", string.format("roster inGroup=%s isRaid=%s count=%d", tostring(inGroup), tostring(isRaid), count))
+            end
+            if not inGroup then
+                pendingPartyMsgs = {}
+                lastAnnounceAt = {}
+            elseif prevSig and prevSig:sub(1, 5) == "false" then
+                pendingPartyMsgs = {}
+                lastAnnounceAt = {}
+            end
+            SnapshotPartyQuests(false)
+        end
+    elseif event == "PLAYER_REGEN_ENABLED" then
         if #pendingPartyMsgs > 0 then
             local queue = pendingPartyMsgs
             pendingPartyMsgs = {}
@@ -1476,6 +1499,10 @@ partyFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
             end)
         end
     elseif event == "PLAYER_ENTERING_WORLD" then
+        local inGroup = (IsInGroup and IsInGroup()) and true or false
+        local isRaid = (IsInRaid and IsInRaid()) and true or false
+        local count = (GetNumGroupMembers and GetNumGroupMembers()) or 0
+        lastRosterSig = string.format("%s:%s:%d", tostring(inGroup), tostring(isRaid), count)
         if not partyBaselineReady then
             C_Timer.After(1.5, function()
                 SnapshotPartyQuests(false)
@@ -1484,25 +1511,38 @@ partyFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         end
     elseif event == "QUEST_ACCEPTED" then
         local qId = (type(arg2) == "number" and arg2) or (type(arg1) == "number" and arg1) or nil
-        if qId and not WF.IsSecret(qId)
+        local syncEnabled = (not WF.db) or (WF.db.partySync ~= false)
+        if syncEnabled and qId and not WF.IsSecret(qId)
             and (IsInGroup and IsInGroup()) and not (IsInRaid and IsInRaid()) then
             C_Timer.After(0.45, function()
-                if (InCombatLockdown and InCombatLockdown()) or not (IsInGroup and IsInGroup()) or (IsInRaid and IsInRaid()) then return end
-                local pushable = false
-                if C_QuestLog and C_QuestLog.IsPushableQuest then
-                    local okP, res = pcall(C_QuestLog.IsPushableQuest, qId)
-                    pushable = okP and (res == true)
-                end
-                if pushable and QuestLogPushQuest then
-                    if C_QuestLog and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.SetSelectedQuest then
-                        pcall(C_QuestLog.SetSelectedQuest, qId)
+                if (not WF.db or WF.db.partySync ~= false)
+                    and not (InCombatLockdown and InCombatLockdown())
+                    and (IsInGroup and IsInGroup()) and not (IsInRaid and IsInRaid()) then
+                    local pushable = false
+                    if C_QuestLog and C_QuestLog.IsPushableQuest then
+                        local okP, res = pcall(C_QuestLog.IsPushableQuest, qId)
+                        pushable = okP and (res == true)
                     end
-                    local okPush = pcall(QuestLogPushQuest)
-                    if okPush then
-                        WF.Print(string.format(
-                            WF.L("Shared with party: |cFFFFFFFF%s|r", "Compartida con el grupo: |cFFFFFFFF%s|r"),
-                            WF.Data.GetQuestTitle(qId) or ("Quest #" .. qId)
-                        ))
+                    if pushable and QuestLogPushQuest then
+                        local prevSelected = nil
+                        if C_QuestLog and C_QuestLog.GetSelectedQuest then
+                            local okS, curS = pcall(C_QuestLog.GetSelectedQuest)
+                            if okS and curS and not WF.IsSecret(curS) then prevSelected = curS end
+                        end
+                        if C_QuestLog and C_QuestLog.SetSelectedQuest then
+                            pcall(C_QuestLog.SetSelectedQuest, qId)
+                        end
+                        local okPush = pcall(QuestLogPushQuest)
+                        if prevSelected and prevSelected ~= qId and C_QuestLog and C_QuestLog.SetSelectedQuest then
+                            pcall(C_QuestLog.SetSelectedQuest, prevSelected)
+                        end
+                        if okPush then
+                            if WF.Log then WF.Log("PARTY", "auto_share q=" .. tostring(qId)) end
+                            WF.Print(string.format(
+                                WF.L("Shared with party: |cFFFFFFFF%s|r", "Compartida con el grupo: |cFFFFFFFF%s|r"),
+                                WF.Data.GetQuestTitle(qId) or ("Quest #" .. qId)
+                            ))
+                        end
                     end
                 end
             end)

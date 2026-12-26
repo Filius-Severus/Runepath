@@ -152,13 +152,28 @@ function Nav.ResolveTarget()
 
     -- 1. If user manually focused a quest/service and it's still active/relevant, keep it
     if not chosen and Nav.manualTarget then
-        local qId = Nav.manualTarget.questID
-        local isStaleFlight = (Nav.manualTarget.kind == "service" and Nav.manualTarget.service == "flight"
+        local mt = Nav.manualTarget
+        local qId = mt.questID
+        local inGroupNow = (IsInGroup and IsInGroup()) or (IsInRaid and IsInRaid())
+        local isStaleFlight = (mt.kind == "service" and mt.service == "flight"
             and (UnitOnTaxi and UnitOnTaxi("player")) and not (WF.Services and WF.Services.journey))
-        if isStaleFlight or (qId and (WF.Engine.IsCompleted(qId) or (Nav.manualTarget.kind == "accept" and WF.Engine.IsOnQuest(qId)))) then
+        local isStaleAlly = (mt.kind == "service" and mt.service == "ally"
+            and ((not inGroupNow) or (WF.Places and not WF.Places.allyUnit)))
+        local isSkipped = (qId and WF.char and WF.char.skippedQuests and WF.char.skippedQuests[qId]) and true or false
+        local isCompleted = (qId and WF.Engine.IsCompleted(qId)) and true or false
+        local isAcceptAlreadyOn = (qId and mt.kind == "accept" and WF.Engine.IsOnQuest(qId)) and true or false
+        local isLostQuest = (qId and (mt.kind == "objective" or mt.kind == "turnin")
+            and (C_QuestLog and C_QuestLog.IsOnQuest) and not WF.Engine.IsOnQuest(qId)) and true or false
+        if isStaleFlight or isStaleAlly or isSkipped or isCompleted or isAcceptAlreadyOn or isLostQuest then
+            if WF.Log then
+                WF.Log("NAV", string.format("clear_stale_manual kind=%s svc=%s q=%s reason=%s",
+                    tostring(mt.kind), tostring(mt.service), tostring(qId),
+                    isStaleFlight and "flight" or isStaleAlly and "ally" or isSkipped and "skipped"
+                        or isCompleted and "done" or isAcceptAlreadyOn and "onQuest" or "lostQuest"))
+            end
             Nav.manualTarget = nil
         else
-            chosen = Nav.manualTarget
+            chosen = mt
         end
     end
 

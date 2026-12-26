@@ -859,6 +859,7 @@ watcher:RegisterEvent("QUEST_TURNED_IN")
 watcher:RegisterEvent("PLAYER_LEVEL_UP")
 watcher:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 watcher:RegisterEvent("BAG_UPDATE_DELAYED")
+pcall(watcher.RegisterEvent, watcher, "GROUP_ROSTER_UPDATE")
 watcher:RegisterEvent("PLAYER_TARGET_CHANGED")
 watcher:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
 

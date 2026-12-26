@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "1.6.4-beta"
+WF.Version = "1.6.5-beta"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -450,6 +450,15 @@ function WF.SaveSnapshot()
         }
     end
 
+    snap.group = {
+        inGroup    = (IsInGroup and IsInGroup()) and true or false,
+        isRaid     = (IsInRaid and IsInRaid()) and true or false,
+        members    = (GetNumGroupMembers and GetNumGroupMembers()) or 0,
+        allyUnit   = WF.Places and WF.Places.allyUnit or nil,
+        allyName   = WF.Places and WF.Places.allyName or nil,
+        tempTravel = WF.Places and WF.Places.tempTravel or false,
+    }
+
     if WF.Nav then
         local t = WF.Nav.target
         local mt = WF.Nav.manualTarget
@@ -459,7 +468,7 @@ function WF.SaveSnapshot()
             arrived      = WF.Nav.arrived,
             sameMap      = WF.Nav.sameMap,
             target       = t and { kind = t.kind, questID = t.questID, title = t.title, mapID = t.mapID, x = t.x, y = t.y } or nil,
-            manualTarget = mt and { kind = mt.kind, service = mt.service, title = mt.title, mapID = mt.mapID } or nil,
+            manualTarget = mt and { kind = mt.kind, service = mt.service, questID = mt.questID, npcName = mt.npcName, title = mt.title, mapID = mt.mapID } or nil,
             journey      = j and { stage = j.stage, isAuto = j.isAuto, destFM = j.destFM and { id = j.destFM.id, name = j.destFM.name, mapID = j.destFM.mapID } or nil } or nil,
             tempTravel   = WF.Places and WF.Places.tempTravel or false,
         }

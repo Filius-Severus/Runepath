@@ -16,6 +16,7 @@ WF.Places = Places
 Places.tempTravel = false
 Places.autoPaused = false
 Places.allyUnit = nil
+Places.allyGUID = nil
 Places.allyName = nil
 Places.allyLastWX = nil
 Places.allyLastWY = nil
@@ -177,6 +178,7 @@ function Places.ClearState()
     Places.tempTravel = false
     Places.autoPaused = false
     Places.allyUnit = nil
+    Places.allyGUID = nil
     Places.allyName = nil
     Places.allyLastWX = nil
     Places.allyLastWY = nil
@@ -244,6 +246,7 @@ end
 function Places.GoToPlace(entry)
     if not (entry and entry.mapID and entry.x and entry.y) then return end
     Places.allyUnit = nil
+    Places.allyGUID = nil
     Places.allyName = nil
     Places.allyLastWX = nil
     Places.allyLastWY = nil
@@ -351,10 +354,15 @@ function Places.FollowAlly(unit, displayName)
     end
 
     Places.allyUnit = unit
+    local okG, guid = pcall(UnitGUID, unit)
+    Places.allyGUID = (okG and guid and not WF.IsSecret(guid)) and guid or nil
     Places.allyName = displayName or (UnitName and UnitName(unit)) or unit
     Places.allyLastMap = mapID
     Places.allyArrived = false
     Places.BeginTempTravel()
+    if WF.Log then
+        WF.Log("PARTY", string.format("follow_ally unit=%s name=%s map=%s", tostring(unit), tostring(Places.allyName), tostring(mapID)))
+    end
 
     local uwx, uwy = nil, nil
     if WF.Nav and WF.Nav.MapToWorld then
@@ -382,17 +390,49 @@ function Places.FollowAlly(unit, displayName)
     return true
 end
 
-local allyAcc = 0
-local allyDriver = CreateFrame("Frame")
-allyDriver:SetScript("OnUpdate", function(_, dt)
-    if not Places.allyUnit then return end
-    allyAcc = allyAcc + dt
-    if allyAcc < 1.6 then return end
-    allyAcc = 0
+local function ResolveAllyUnit()
+    local u = Places.allyUnit
+    if not u then return nil end
+    local wantGuid = Places.allyGUID
+    if not wantGuid or not UnitGUID then
+        return (UnitExists and UnitExists(u)) and u or nil
+    end
+    if UnitExists and UnitExists(u) then
+        local okG, g = pcall(UnitGUID, u)
+        if okG and g and not WF.IsSecret(g) and g == wantGuid then
+            return u
+        end
+    end
+    local isRaid = (IsInRaid and IsInRaid()) and true or false
+    local count = (GetNumGroupMembers and GetNumGroupMembers()) or 0
+    local prefix = isRaid and "raid" or "party"
+    local maxIdx = isRaid and count or math.min(count, 4)
+    for i = 1, maxIdx do
+        local cand = prefix .. i
+        if UnitExists and UnitExists(cand) and not (UnitIsUnit and UnitIsUnit(cand, "player")) then
+            local okG, g = pcall(UnitGUID, cand)
+            if okG and g and not WF.IsSecret(g) and g == wantGuid then
+                Places.allyUnit = cand
+                return cand
+            end
+        end
+    end
+    return nil
+end
 
-    local mapID, x, y, err = ReadUnitPos(Places.allyUnit)
+local function CheckAllyState()
+    if not Places.allyUnit then return end
+    local unit = ResolveAllyUnit()
+    if not unit then
+        if WF.Log then WF.Log("PARTY", "ally_gone name=" .. tostring(Places.allyName)) end
+        WF.Print(WF.L("Stopped following ally (left group or offline).", "Dejaste de seguir al aliado (salió o desconectó)."))
+        Places.CancelTempTravel(true)
+        return
+    end
+    local mapID, x, y, err = ReadUnitPos(unit)
     if err or not (mapID and x and y) then
         if err == "gone" or err == "offline" then
+            if WF.Log then WF.Log("PARTY", "ally_" .. tostring(err) .. " name=" .. tostring(Places.allyName)) end
             WF.Print(WF.L("Stopped following ally (left group or offline).", "Dejaste de seguir al aliado (salió o desconectó)."))
             Places.CancelTempTravel(true)
         end
@@ -438,4 +478,20 @@ allyDriver:SetScript("OnUpdate", function(_, dt)
             end
         end
     end
+end
+
+local allyAcc = 0
+local allyDriver = CreateFrame("Frame")
+pcall(allyDriver.RegisterEvent, allyDriver, "GROUP_ROSTER_UPDATE")
+allyDriver:SetScript("OnEvent", function()
+    if Places.allyUnit then
+        CheckAllyState()
+    end
+end)
+allyDriver:SetScript("OnUpdate", function(_, dt)
+    if not Places.allyUnit then return end
+    allyAcc = allyAcc + dt
+    if allyAcc < 1.6 then return end
+    allyAcc = 0
+    CheckAllyState()
 end)
