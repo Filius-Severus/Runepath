@@ -453,6 +453,17 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
         -- Scale cleanly into readable integer range (~0..600+, where 100 = 0.05 quests-of-XP/min)
         local xpPerMin = totalValXP / denomMin
         score = math.max(1, math.floor((xpPerMin / math.max(1, baseXP * 0.0005)) + 0.5))
+        -- Stay-depth factor: a tiny 1-2 open-quest stop (e.g. 1 open + 4 chained behind it) must not
+        -- beat a rich prime hub just because the flight is shorter. Never penalizes active/ready work!
+        if ready == 0 and activeNotReady < 2 then
+            if availNow == 1 then
+                score = math.floor(score * 0.62 + 0.5)
+            elseif availNow == 2 then
+                score = math.floor(score * 0.80 + 0.5)
+            elseif availNow == 3 then
+                score = math.floor(score * 0.92 + 0.5)
+            end
+        end
         -- Keep fresh rich hubs slightly preferred over dying 1-2 leftover stops when XP/min is close
         local totalQ = ev.total or 0
         local doneFrac = (totalQ > 0) and ((ev.done or 0) / totalQ) or 0

@@ -12,7 +12,7 @@ local GF = {}
 WF.GuideFrame = GF
 
 local frame = CreateFrame("Frame", "RunepathGuideFrame", UIParent, "BackdropTemplate")
-frame:SetSize(348, 80)
+frame:SetSize(348, 100)
 frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -36, -210)
 frame:SetFrameStrata("MEDIUM")
 frame:SetClampedToScreen(true)
@@ -335,11 +335,225 @@ btnWowhead:SetScript("OnClick", function()
 end)
 btnWowhead:ApplyTheme()
 
--- Sleek Pause/Play micro-pill centered directly beneath the 2x3 icon grid (44x16)
--- Pauses ONLY the custom arrow and shows "Route paused" / "Ruta pausada" in the HUD box.
+-- Sleek Help ("?") micro-button + Pause/Play micro-pill side-by-side under the 2x3 icon grid (20+4+20 = 44x16)
+local function FindGeneralChannelID()
+    if GetChannelName then
+        local id, name = GetChannelName(1)
+        if id and id > 0 and type(name) == "string" and name ~= "" then
+            return id, name
+        end
+    end
+    if GetChannelList then
+        local list = { GetChannelList() }
+        for i = 1, #list, 3 do
+            local id, name = list[i], list[i + 1]
+            if type(id) == "number" and id > 0 and type(name) == "string" then
+                local low = name:lower()
+                if low:find("general", 1, true) then
+                    return id, name
+                end
+            end
+        end
+    end
+    return nil, nil
+end
+
+local HELP_LANGS = {
+    { code = "ES", label = "Español",   normal = "¿Alguien para echar una mano con %s? ¡Gracias!", group = "¿Alguien para %s (grupo/élite)? ¡Gracias!" },
+    { code = "EN", label = "English",   normal = "Anyone up for helping with %s? Thanks!",          group = "Anyone up for %s (group/elite)? Thanks!" },
+    { code = "DE", label = "Deutsch",   normal = "Jemand Lust, bei %s zu helfen? Danke!",           group = "Jemand für %s (Gruppe/Elite)? Danke!" },
+    { code = "FR", label = "Français",  normal = "Quelqu'un pour aider sur %s ? Merci !",           group = "Quelqu'un pour %s (groupe/élite) ? Merci !" },
+    { code = "PT", label = "Português", normal = "Alguém para ajudar em %s? Obrigado!",             group = "Alguém para %s (grupo/elite)? Obrigado!" },
+    { code = "RU", label = "Russian",   normal = "Кто-нибудь поможет с %s? Спасибо!",               group = "Кто-нибудь на %s (группа/элита)? Спасибо!" },
+}
+
+local function DetectClientHelpLang()
+    local loc = (GetLocale and GetLocale()) or "enUS"
+    local prefix = type(loc) == "string" and loc:sub(1, 2):upper() or "EN"
+    if prefix == "ES" or prefix == "DE" or prefix == "FR" or prefix == "PT" or prefix == "RU" then
+        return prefix
+    end
+    return "EN"
+end
+
+local function SendHelpInGeneral(langDef)
+    local cur = (WF.Nav and WF.Nav.target and WF.Nav.target.questID and WF.Nav.target)
+        or (WF.Router and WF.Router.steps and WF.Router.steps[1])
+    local qId = cur and cur.questID
+    if not qId then
+        WF.Print(WF.L("No active quest to ask help for right now.", "No hay ninguna misión activa para pedir ayuda ahora."))
+        return
+    end
+
+    local link = (GetQuestLink and GetQuestLink(qId)) or nil
+    if not link or link == "" then
+        local title = (cur and cur.title) or (WF.Data and WF.Data.GetQuestTitle and WF.Data.GetQuestTitle(qId)) or ("Quest #" .. tostring(qId))
+        link = "[" .. tostring(title) .. "]"
+    end
+
+    local fmt = (cur and cur.isGroup) and langDef.group or langDef.normal
+    local msg = string.format(fmt, link)
+
+    local chId = FindGeneralChannelID()
+    local prefix = chId and ("/" .. tostring(chId) .. " ") or "/1 "
+
+    -- In WoW Forever 1.60.1 (modern client engine), SendChatMessage to CHANNEL is protected
+    -- (causes ADDON_ACTION_BLOCKED). Open the chat edit box pre-filled so the player just presses Enter!
+    local editBox = (ChatEdit_ChooseBoxForSend and ChatEdit_ChooseBoxForSend())
+        or (DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox)
+    if editBox and ChatEdit_ActivateChat then
+        ChatEdit_ActivateChat(editBox)
+        editBox:SetText(prefix)
+        if ChatEdit_ParseText then
+            pcall(ChatEdit_ParseText, editBox, 0)
+        end
+        if editBox.Insert then
+            editBox:Insert(msg)
+        else
+            editBox:SetText(prefix .. msg)
+        end
+    elseif ChatFrame_OpenChat then
+        pcall(ChatFrame_OpenChat, prefix .. msg)
+    else
+        WF.Print(prefix .. msg)
+    end
+end
+
+local helpPopup = CreateFrame("Frame", "RunepathHelpLangPopup", UIParent, "BackdropTemplate")
+helpPopup:SetSize(296, 106)
+helpPopup:SetFrameStrata("DIALOG")
+helpPopup:SetFrameLevel(95)
+helpPopup:SetClampedToScreen(true)
+helpPopup:EnableMouse(true)
+helpPopup:Hide()
+if UISpecialFrames then
+    table.insert(UISpecialFrames, "RunepathHelpLangPopup")
+end
+
+local hpTitle = helpPopup:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(hpTitle, 11, "OUTLINE")
+hpTitle:SetPoint("TOPLEFT", helpPopup, "TOPLEFT", 10, -8)
+hpTitle:SetText(WF.L("Ask for help in /1", "Pedir ayuda en /1"))
+
+local hpSub = helpPopup:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(hpSub, 9.5)
+hpSub:SetPoint("TOPLEFT", hpTitle, "BOTTOMLEFT", 0, -2)
+hpSub:SetPoint("RIGHT", helpPopup, "RIGHT", -28, 0)
+hpSub:SetJustifyH("LEFT")
+hpSub:SetWordWrap(false)
+
+local hpClose = CreateFrame("Button", nil, helpPopup, "BackdropTemplate")
+hpClose:SetSize(18, 18)
+hpClose:SetPoint("TOPRIGHT", helpPopup, "TOPRIGHT", -7, -6)
+local hpCloseLbl = hpClose:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(hpCloseLbl, 10, "OUTLINE")
+hpCloseLbl:SetPoint("CENTER", 0, 0)
+hpCloseLbl:SetText("X")
+hpClose:SetScript("OnClick", function() helpPopup:Hide() end)
+
+local helpLangBtns = {}
+for i, def in ipairs(HELP_LANGS) do
+    local col = (i - 1) % 3
+    local row = math.floor((i - 1) / 3)
+    local b = CreateFrame("Button", nil, helpPopup, "BackdropTemplate")
+    b:SetSize(88, 24)
+    b:SetPoint("TOPLEFT", helpPopup, "TOPLEFT", 10 + col * 94, -44 - row * 29)
+    local lbl = b:CreateFontString(nil, "OVERLAY")
+    WF.Theme.SetFont(lbl, 9.5, "OUTLINE")
+    lbl:SetPoint("LEFT", b, "LEFT", 4, 0)
+    lbl:SetPoint("RIGHT", b, "RIGHT", -4, 0)
+    lbl:SetJustifyH("CENTER")
+    lbl:SetWordWrap(false)
+    lbl:SetText(def.code .. " · " .. def.label)
+    b.lbl = lbl
+    b.def = def
+    b:SetScript("OnEnter", function(self)
+        local p = WF.Theme.Get()
+        WF.Theme.StyleBox(self, p.cardHover, p.ok, 0.96)
+        self.lbl:SetTextColor(p.ok[1], p.ok[2], p.ok[3])
+    end)
+    b:SetScript("OnLeave", function(self)
+        local p = WF.Theme.Get()
+        local isDef = (self.def.code == DetectClientHelpLang())
+        WF.Theme.StyleBox(self, p.card, isDef and p.accent or p.border, 0.94)
+        self.lbl:SetTextColor(isDef and p.accent[1] or p.text[1], isDef and p.accent[2] or p.text[2], isDef and p.accent[3] or p.text[3])
+    end)
+    b:SetScript("OnClick", function(self)
+        helpPopup:Hide()
+        SendHelpInGeneral(self.def)
+    end)
+    helpLangBtns[#helpLangBtns + 1] = b
+end
+
+local function ApplyHelpPopupTheme()
+    local p = WF.Theme.Get()
+    local op = math.max(0.88, WF.Theme.GetOpacity())
+    WF.Theme.StyleBox(helpPopup, p.bg, p.border, op)
+    hpTitle:SetTextColor(p.text[1], p.text[2], p.text[3])
+    hpSub:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    WF.Theme.StyleBox(hpClose, p.card, p.border, 0.92)
+    hpCloseLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    local cliLang = DetectClientHelpLang()
+    for _, b in ipairs(helpLangBtns) do
+        local isDef = (b.def.code == cliLang)
+        WF.Theme.StyleBox(b, p.card, isDef and p.accent or p.border, 0.94)
+        b.lbl:SetTextColor(isDef and p.accent[1] or p.text[1], isDef and p.accent[2] or p.text[2], isDef and p.accent[3] or p.text[3])
+    end
+end
+
+local btnHelp = CreateFrame("Button", "RunepathHelpButton", frame, "BackdropTemplate")
+btnHelp:SetSize(20, 16)
+btnHelp:SetPoint("TOP", btnWowhead, "BOTTOM", 0, -4)
+btnHelp:SetFrameLevel((frame:GetFrameLevel() or 5) + 4)
+local helpBtnLbl = btnHelp:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(helpBtnLbl, 11, "OUTLINE")
+helpBtnLbl:SetPoint("CENTER", 0, 0)
+helpBtnLbl:SetText("?")
+btnHelp.lbl = helpBtnLbl
+btnHelp.ApplyTheme = function(self)
+    local p = WF.Theme.Get()
+    local op = math.max(0.65, WF.Theme.GetOpacity())
+    WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
+    self.lbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    if helpPopup:IsShown() then ApplyHelpPopupTheme() end
+end
+btnHelp:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    WF.Theme.StyleBox(self, p.cardHover, p.ok, 0.96)
+    self.lbl:SetTextColor(p.ok[1], p.ok[2], p.ok[3])
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Ask for Help in /1", "Pedir ayuda en /1"), p.ok[1], p.ok[2], p.ok[3])
+    GameTooltip:AddLine(WF.L("Pick a language to prepare a friendly /1 message with the quest link (press Enter to send).",
+                             "Elige un idioma para preparar un mensaje amable en /1 con el enlace de la misión (pulsa Enter para enviar)."), 0.90, 0.91, 0.94, true)
+    GameTooltip:Show()
+end)
+btnHelp:SetScript("OnLeave", function(self)
+    self:ApplyTheme()
+    GameTooltip:Hide()
+end)
+btnHelp:SetScript("OnClick", function(self)
+    if helpPopup:IsShown() then
+        helpPopup:Hide()
+        return
+    end
+    local cur = (WF.Nav and WF.Nav.target and WF.Nav.target.questID and WF.Nav.target)
+        or (WF.Router and WF.Router.steps and WF.Router.steps[1])
+    if not (cur and cur.questID) then
+        WF.Print(WF.L("No active quest to ask help for right now.", "No hay ninguna misión activa para pedir ayuda ahora."))
+        return
+    end
+    hpSub:SetText(tostring(cur.title or (WF.Data and WF.Data.GetQuestTitle and WF.Data.GetQuestTitle(cur.questID)) or ("Quest #" .. tostring(cur.questID))))
+    ApplyHelpPopupTheme()
+    helpPopup:ClearAllPoints()
+    helpPopup:SetPoint("TOPRIGHT", self, "TOPLEFT", -8, 10)
+    helpPopup:Show()
+end)
+btnHelp:ApplyTheme()
+
 local btnPause = CreateFrame("Button", "RunepathPauseButton", frame, "BackdropTemplate")
-btnPause:SetSize(44, 16)
+btnPause:SetSize(20, 16)
 btnPause:SetPoint("TOPRIGHT", btnParty, "BOTTOMRIGHT", 0, -4)
+btnPause:SetFrameLevel((frame:GetFrameLevel() or 5) + 4)
 
 local pauseBarL = btnPause:CreateTexture(nil, "OVERLAY")
 pauseBarL:SetSize(2.5, 8)
@@ -1130,6 +1344,7 @@ function GF.ApplyTheme()
     btnSkip:ApplyTheme()
     btnParty:ApplyTheme()
     btnWowhead:ApplyTheme()
+    btnHelp:ApplyTheme()
     btnPause:ApplyTheme()
 
     for i = 1, MAX_QUEUE do
@@ -1173,6 +1388,8 @@ function GF.Refresh()
         btnExpand:Hide()
         btnParty:Hide()
         btnWowhead:Hide()
+        btnHelp:Hide()
+        helpPopup:Hide()
         nearPill:Hide()
         if GF.HideShoppingPopup then GF.HideShoppingPopup() end
         drawer:Hide()
@@ -1237,7 +1454,7 @@ function GF.Refresh()
         offGuideBtn:Hide()
         local titleH = math.max(15, missionTitle:GetStringHeight() or 15)
         local detH = math.max(13, missionDetail:GetStringHeight() or 13)
-        frame:SetHeight(math.max(72, math.ceil(46 + titleH + detH)))
+        frame:SetHeight(math.max(100, math.ceil(46 + titleH + detH)))
         return
     end
 
@@ -1268,9 +1485,11 @@ function GF.Refresh()
         btnExpand:Show()
         btnParty:Show()
         btnWowhead:Show()
+        btnHelp:Show()
+        btnHelp:ApplyTheme()
         if GF.HidePausedPlacesDock then GF.HidePausedPlacesDock() end
         btnPause:ClearAllPoints()
-        btnPause:SetSize(44, 16)
+        btnPause:SetSize(20, 16)
         btnPause:SetPoint("TOPRIGHT", btnParty, "BOTTOMRIGHT", 0, -4)
         btnPause:ApplyTheme()
         frame:SetWidth(348)
@@ -1482,7 +1701,7 @@ function GF.Refresh()
     local dH = math.max(14, missionDetail:GetStringHeight() or 14)
     local sH = missionSummary:IsShown() and (math.max(13, missionSummary:GetStringHeight() or 13) + 12) or 0
     local cH = frame._coExtraH or 0
-    frame:SetHeight(math.max(98, math.ceil(46 + tH + dH + sH + cH)))
+    frame:SetHeight(math.max(100, math.ceil(46 + tH + dH + sH + cH)))
 
     -- Top floating pill: Manual Focus > Cross-Continent/Long Travel > Repair/Bags Alert > "While you're here"
     nearPill._alert = nil
