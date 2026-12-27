@@ -30,7 +30,7 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
 - **Built-In `Runepath_Data` Engine (Zero External Dependencies):** One unified, Load-on-Demand database (**6,308 quests**, **15,369 NPCs**, **12,522 objects**, **27,176 items**, **101 taxi nodes**, **1,181 flight times**, **2,255 recipes**, real Forever kill drop rates, Z-heights, and limited-stock vendor metadata). **2.9x smaller on disk (7.33 MB), 21x faster to load, and 8x less RAM** than stacking separate databases.
 - **Exact EK &amp; Kalimdor Flight Map Calibration:** Live WoW Forever `TaxiFrame` calibration for both Eastern Kingdoms and Kalimdor so flight recommendations pick the exact closest discovered flight master.
 - **New WoW Forever Boats &amp; Smart Total-Trip Port Selection:** Supports **Powderfuse Port &lt;-&gt; Steamwheedle Port** (neutral) and **Stormwind Harbor &lt;-&gt; Auberdine** (Alliance), picking the route that minimizes total travel time from player to pier to destination.
-- **Strict Zone Parity (`MAPA = TRABAJO`):** Orchestrator, Zone Radar, and Router agree on the exact number of playable in-zone quests, cleanly splitting **available now** vs **chain** quests (`+N`), warning before you accept cross-zone turn-ins, holding you in a zone until local turn-ins are finished, and boosting zones before quests turn grey.
+- **Strict Zone Parity (Exact Quest Counts):** Orchestrator, Zone Radar, and Router agree on the exact number of playable in-zone quests, cleanly splitting **available now** vs **chain** quests (`+N`), warning before you accept cross-zone turn-ins, holding you in a zone until local turn-ins are finished, and boosting zones before quests turn grey.
 
 ---
 
