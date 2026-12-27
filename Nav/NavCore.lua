@@ -164,12 +164,15 @@ function Nav.ResolveTarget()
         local isAcceptAlreadyOn = (qId and mt.kind == "accept" and WF.Engine.IsOnQuest(qId)) and true or false
         local isLostQuest = (qId and (mt.kind == "objective" or mt.kind == "turnin")
             and (C_QuestLog and C_QuestLog.IsOnQuest) and not WF.Engine.IsOnQuest(qId)) and true or false
-        if isStaleFlight or isStaleAlly or isSkipped or isCompleted or isAcceptAlreadyOn or isLostQuest then
+        local isObjNowReady = (qId and mt.kind == "objective"
+            and WF.Engine.IsQuestReadyToTurnIn and WF.Engine.IsQuestReadyToTurnIn(qId)) and true or false
+        if isStaleFlight or isStaleAlly or isSkipped or isCompleted or isAcceptAlreadyOn or isLostQuest or isObjNowReady then
             if WF.Log then
                 WF.Log("NAV", string.format("clear_stale_manual kind=%s svc=%s q=%s reason=%s",
                     tostring(mt.kind), tostring(mt.service), tostring(qId),
                     isStaleFlight and "flight" or isStaleAlly and "ally" or isSkipped and "skipped"
-                        or isCompleted and "done" or isAcceptAlreadyOn and "onQuest" or "lostQuest"))
+                        or isCompleted and "done" or isAcceptAlreadyOn and "onQuest"
+                        or isObjNowReady and "readyToTurnIn" or "lostQuest"))
             end
             Nav.manualTarget = nil
         else

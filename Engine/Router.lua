@@ -1009,6 +1009,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
     local hasLiveWalkCosts = (curWalkKey ~= nil and walkCostKey == curWalkKey)
 
     local cx, cy = startX, startY
+    local prevNpcId, prevKind = nil, nil
     local isFirstPick = true
     while #pool > 0 do
         -- Check if any non-breadcrumb local hub steps remain, and find closest remaining field stop
@@ -1098,15 +1099,31 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     else
                         mult = (d <= 120) and 0.78 or 0.90
                     end
-                    -- Pass-by efficiency: prioritize ! NPCs right beside you (<= 65 yd),
-                    -- kept well below hysteresis lock (-320..-480) so walking to an objective NEVER flips mid-stride!
-                    if d <= 65 then
-                        bias = bias - 140
+                    -- Hub / Building Accept Sweep: finish ALL '!' on the same NPC/object or building
+                    -- before moving to another building, with a smooth ramp instead of a flat 65 yd cliff.
+                    local sameGiver = (not isFirstPick) and prevNpcId ~= nil and s.npcId ~= nil
+                        and s.npcId == prevNpcId and (prevKind == "accept" or prevKind == "turnin")
+                    local sameSpot = (d <= 22)
+                    local nearHub  = (d <= 140)
+                    if sameGiver then
+                        bias = bias - 260
+                    elseif sameSpot then
+                        bias = bias - 220
+                    elseif d <= 65 then
+                        bias = bias - math.floor(140 + (65 - d) * 1.2)
+                    elseif d <= 120 then
+                        bias = bias - math.floor((120 - d) * 0.8)
                     end
+                    -- Don't trek across the zone for high-level pickups, but DO grab +2/+3 quests
+                    -- cleanly while already standing at the same NPC, building, or town hub (<= 140 yd).
                     local qlvl = tonumber(s.level)
-                    if mode == "normal" and qlvl and qlvl >= (playerLvl + 2) then
+                    local isSlightlyHigh = qlvl and qlvl >= (playerLvl + 2) and qlvl <= (playerLvl + 3)
+                    local isTooHigh      = qlvl and qlvl >= (playerLvl + 4)
+                    if isSlightlyHigh and (sameGiver or sameSpot or nearHub) then
+                        bias = bias + 25
+                    elseif mode == "normal" and qlvl and qlvl >= (playerLvl + 2) then
                         bias = bias + 900
-                    elseif qlvl and qlvl >= (playerLvl + 2) and minLocalLvl <= playerLvl and localRemaining then
+                    elseif qlvl and (isSlightlyHigh or isTooHigh) and minLocalLvl <= playerLvl and localRemaining then
                         bias = bias + 280
                     end
                 end
@@ -1178,6 +1195,13 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
         isFirstPick = false
         if pick.x and pick.y then
             cx, cy = pick.x, pick.y
+        end
+        if (pick.kind == "accept" or pick.kind == "turnin") and not pick.crossMapTurnIn then
+            prevNpcId = pick.npcId
+            prevKind  = pick.kind
+        else
+            prevNpcId = nil
+            prevKind  = nil
         end
     end
     AppendList(highField)
