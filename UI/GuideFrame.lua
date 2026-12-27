@@ -1551,10 +1551,15 @@ function GF.Refresh()
 
         local lines = {}
         local subLines = {}
+        local curObjs = cur.objs
+        if cur.kind == "objective" and (type(curObjs) ~= "table" or #curObjs == 0)
+            and cur.questID and WF.Data and WF.Data.GetLiveObjectives then
+            curObjs = WF.Data.GetLiveObjectives(cur.questID)
+        end
         if cur.kind == "done" then
             lines[1] = cur.note or ""
-        elseif cur.kind == "objective" and type(cur.objs) == "table" and #cur.objs > 0 then
-            for _, o in ipairs(cur.objs) do
+        elseif cur.kind == "objective" and type(curObjs) == "table" and #curObjs > 0 then
+            for _, o in ipairs(curObjs) do
                 if o.text and o.text ~= "" then
                     local cHex = o.finished and "55D882" or "E4E8F2"
                     lines[#lines + 1] = "|cFF" .. cHex .. "• " .. o.text .. "|r"
@@ -1584,7 +1589,9 @@ function GF.Refresh()
             end
         elseif cur.npcName then
             local locNpc = (WF.Data and WF.Data.GetLocalizedNPCName) and WF.Data.GetLocalizedNPCName(cur.npcId, cur.npcName) or cur.npcName
-            local verb = (cur.kind == "turnin") and WF.L("Return to ", "Entregar a ") or WF.L("Talk to ", "Hablar con ")
+            local verb = (cur.kind == "turnin") and WF.L("Return to ", "Entregar a ")
+                or (cur.kind == "objective") and WF.L("Target: ", "Objetivo: ")
+                or WF.L("Talk to ", "Hablar con ")
             lines[1] = verb .. "|cFFFFFFFF" .. locNpc .. "|r"
         end
         if cur.crossMapTurnIn and cur.turnInMapID then

@@ -180,6 +180,13 @@ local function HandlePinClick(step, mouseBtn)
             local target = {}
             for k, v in pairs(step) do target[k] = v end
             target.isSpotOverride = isSpot and true or false
+            if target.kind == "objective" and (type(target.objs) ~= "table" or #target.objs == 0) then
+                if isSpot and firstStep and type(firstStep.objs) == "table" and #firstStep.objs > 0 then
+                    target.objs = firstStep.objs
+                elseif target.questID and WF.Data and WF.Data.GetLiveObjectives then
+                    target.objs = WF.Data.GetLiveObjectives(target.questID)
+                end
+            end
             WF.Nav.SetManualTarget(target)
             if WF.GuideFrame then WF.GuideFrame.Refresh() end
             WF.Print(WF.L("Guiding to: |cFFFFFFFF", "Llevándote a: |cFFFFFFFF") .. tostring(step.title) .. "|r")
