@@ -133,18 +133,56 @@ qFrame:RegisterEvent("QUEST_FINISHED")
 qFrame:RegisterEvent("QUEST_PROGRESS")
 qFrame:RegisterEvent("QUEST_COMPLETE")
 
+local recentAcceptAt = {} -- [questID] = GetTime(), protects against GOSSIP_SHOW/QUEST_DETAIL race!
+local lastAnyAcceptAt = -100
+
+function Auto.IsQuestAccepting(windowSec)
+    local now = (GetTime and GetTime()) or 0
+    return (now - lastAnyAcceptAt) < (windowSec or 4.0)
+end
+
+local function MarkRecentAccept(qId)
+    if not qId then return end
+    local now = (GetTime and GetTime()) or 0
+    recentAcceptAt[qId] = now
+    lastAnyAcceptAt = now
+end
+
 local function CheckSilentMissingAccept(offeredSet)
     local cur = WF.Nav and WF.Nav.target
     if not (cur and cur.kind == "accept" and cur.questID and cur.npcId) then return end
+    local targetQId = cur.questID
+    local targetNpcId = cur.npcId
+    local now = (GetTime and GetTime()) or 0
+    -- Never skip a quest that was just opened in QUEST_DETAIL or auto-accepted (WoW 16001 race window!)
+    if recentAcceptAt[targetQId] and (now - recentAcceptAt[targetQId]) < 6.0 then
+        return
+    end
     local okG, guid = pcall(UnitGUID, "npc")
     if not okG or not guid or WF.IsSecret(guid) or type(guid) ~= "string" then return end
     local uType, _, _, _, _, npcId = strsplit("-", guid)
-    if (uType == "Creature" or uType == "Vehicle") and tonumber(npcId) == cur.npcId then
-        if not offeredSet[cur.questID] and not WF.Engine.IsOnQuest(cur.questID) and not WF.Engine.IsCompleted(cur.questID) then
-            if WF.Log then
-                WF.Log("AUTO", string.format("missing_accept_skip q=%d npc=%s", cur.questID, tostring(cur.npcId)))
-            end
-            WF.Router.SkipQuest(cur.questID)
+    if (uType == "Creature" or uType == "Vehicle") and tonumber(npcId) == targetNpcId then
+        if not offeredSet[targetQId] and not WF.Engine.IsOnQuest(targetQId) and not WF.Engine.IsCompleted(targetQId) then
+            local checkAt = now
+            C_Timer.After(0.65, function()
+                local tNow = (GetTime and GetTime()) or 0
+                if recentAcceptAt[targetQId] and (tNow - recentAcceptAt[targetQId]) < 6.0 then return end
+                local cur2 = WF.Nav and WF.Nav.target
+                if not (cur2 and cur2.kind == "accept" and cur2.questID == targetQId) then return end
+                if WF.Engine.IsOnQuest(targetQId) or WF.Engine.IsCompleted(targetQId) then return end
+                if WF.Log then
+                    WF.Log("AUTO", string.format("missing_accept_skip q=%d npc=%s dt=%.2f",
+                        targetQId, tostring(targetNpcId), tNow - checkAt))
+                end
+                local qTitle = (WF.Data and WF.Data.GetQuestTitle and WF.Data.GetQuestTitle(targetQId))
+                    or ("Quest #" .. tostring(targetQId))
+                WF.Print(string.format(
+                    WF.L("Skipped unavailable quest: |cFFFFFFFF%s|r (not offered by NPC).",
+                         "Misión omitida automáticamente: |cFFFFFFFF%s|r (el NPC no la ofrece)."),
+                    qTitle
+                ))
+                WF.Router.SkipQuest(targetQId)
+            end)
         end
     end
 end
@@ -215,6 +253,7 @@ qFrame:SetScript("OnEvent", function(_, event)
         end
         local qId = GetQuestID and GetQuestID()
         if qId and not WF.IsSecret(qId) then
+            MarkRecentAccept(qId)
             -- Difficulty guard for quests outside the player's selected Runepath mode (e.g. starter items / high-level quests)
             local q = WF.Data.GetQuest(qId)
             local qlvl = q and tonumber(q.level) or nil
@@ -246,6 +285,7 @@ qFrame:SetScript("OnEvent", function(_, event)
                 return -- Never auto-accept an over-level quest; ask first!
             end
             if (not IsManualGuideMode()) and ShouldAutomate() and IsQuestInActiveRoute(qId) then
+                MarkRecentAccept(qId)
                 WF.Log("AUTO", string.format("AUTO_ACCEPT q=%d", qId))
                 -- Slight 0.08s delay + 0.24s safety retry prevents WoW 16001 from ignoring instant same-frame AcceptQuest()
                 C_Timer.After(0.08, function() TryAcceptQuestSafe(qId) end)

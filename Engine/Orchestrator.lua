@@ -703,6 +703,9 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
     if (UnitOnTaxi and UnitOnTaxi("player")) or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then
         return nil
     end
+    if WF.Auto and WF.Auto.IsQuestAccepting and WF.Auto.IsQuestAccepting(4.0) then
+        return nil
+    end
 
     local activeZoneMap = (WF.Router and WF.Router.activeMapID) or curMapID
     if not activeZoneMap then return nil end
@@ -886,6 +889,9 @@ local function EvaluateCrossContAdvice(sorted, curMapID, blocks, contFilter, pla
     if WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive() then return nil end
     if InCombatLockdown and InCombatLockdown() then return nil end
     if (UnitOnTaxi and UnitOnTaxi("player")) or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then
+        return nil
+    end
+    if WF.Auto and WF.Auto.IsQuestAccepting and WF.Auto.IsQuestAccepting(4.0) then
         return nil
     end
     if IsInInstance and select(1, IsInInstance()) then return nil end
