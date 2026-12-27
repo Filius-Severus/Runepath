@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "1.6.11-beta"
+WF.Version = "2.0"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -56,7 +56,6 @@ local DEFAULTS = {
     hideBlizzTracker = false,      -- Hide Blizzard Objective Tracker cleanly
     tooltipCursor    = false,      -- Anchor default GameTooltip to mouse cursor
     useSPF           = false,      -- Optional: opt-in via /rp spf to delegate routing to Shortest Path Forever
-    useForeverDB     = true,       -- Optional companion DB (ForeverDB, LoadOnDemand): fills gaps ahead of QuestieDB
     animations       = true,       -- Smooth modern UI transitions & quest-complete shimmer
     autoQuest        = true,       -- Auto-accept / auto-turn-in (hold Shift to pause)
     hereRadius       = 220,        -- Fixed optimal nearby detection radius (220 yd)
@@ -168,6 +167,18 @@ SlashCmdList["RUNEPATH"] = function(msg)
             WF.Print(WF.db.hideMinimap
                 and WF.L("Minimap button hidden (/rp minimap to show).", "Botón de minimapa oculto (/rp minimap para mostrar).")
                 or  WF.L("Minimap button shown.", "Botón de minimapa visible."))
+        end
+    elseif cmd == "db" or cmd:sub(1, 3) == "db " then
+        local prov = WF.Data and WF.Data.GetProviderName and WF.Data.GetProviderName() or "Runepath_Data"
+        local st = WF.Data and WF.Data.GetRunepathDataStats and WF.Data.GetRunepathDataStats() or nil
+        WF.Print("DB: " .. prov)
+        if st then
+            WF.Print(string.format(
+                "Runepath_Data -> loaded=%s | hits Q:%d N:%d O:%d I:%d | misses Q:%d N:%d O:%d I:%d",
+                tostring(st.loaded),
+                st.hits.quest, st.hits.npc, st.hits.object, st.hits.item,
+                st.misses.quest, st.misses.npc, st.misses.object, st.misses.item
+            ))
         end
     elseif cmd == "spf" then
         if WF.db then
@@ -363,7 +374,7 @@ function WF.SaveSnapshot()
         atlasLens              = WF.db.atlasLens,
         armoryLens             = WF.db.armoryLens,
         partySync              = WF.db.partySync,
-        useForeverDB           = WF.db.useForeverDB,
+        rpDataStats            = WF.Data and WF.Data.GetRunepathDataStats and WF.Data.GetRunepathDataStats() or nil,
         dataProvider           = WF.Data and WF.Data.GetProviderName and WF.Data.GetProviderName() or nil,
     }
     if WF.char then
@@ -530,11 +541,11 @@ if snapEv and snapEv.RegisterEvent then
     end)
 end
 
--- Friendly startup warning if LibForeverData is missing or disabled in the AddOns list
-StaticPopupDialogs["RUNEPATH_MISSING_LFD"] = {
+-- Friendly startup warning if Runepath_Data is missing or disabled in the AddOns list
+StaticPopupDialogs["RUNEPATH_MISSING_DATA"] = {
     text = WF.L(
-        "|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFLibForeverData|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Nav, LibForeverData) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu.",
-        "|cFFE0B450Runepath — Falta la base de datos|r\n\nSe necesita |cFFFFFFFFLibForeverData|r para cargar las misiones, NPCs y mapas.\n\nAsegúrate de descomprimir las 3 carpetas (Runepath, Runepath_Nav, LibForeverData) en Interface\\AddOns\\ y activarlas en la lista de AddOns."
+        "|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Data, Runepath_Nav) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu.",
+        "|cFFE0B450Runepath — Falta la base de datos|r\n\nSe necesita |cFFFFFFFFRunepath_Data|r para cargar las misiones, NPCs y mapas.\n\nAsegúrate de descomprimir las 3 carpetas (Runepath, Runepath_Data, Runepath_Nav) en Interface\\AddOns\\ y activarlas en la lista de AddOns."
     ),
     button1 = OKAY or "OK",
     timeout = 0,
@@ -548,11 +559,11 @@ WF.On("PLAYER_READY", function()
         C_Timer.After(2.0, function()
             if WF.Data and WF.Data.IsAvailable and not WF.Data.IsAvailable() then
                 WF.Print(WF.L(
-                    "LibForeverData is not loaded! Enable LibForeverData in your AddOns list.",
-                    "¡LibForeverData no está cargada! Activa LibForeverData en tu lista de AddOns."
+                    "Runepath_Data is not loaded! Enable Runepath_Data in your AddOns list.",
+                    "¡Runepath_Data no está cargada! Activa Runepath_Data en tu lista de AddOns."
                 ))
                 if StaticPopup_Show then
-                    StaticPopup_Show("RUNEPATH_MISSING_LFD")
+                    StaticPopup_Show("RUNEPATH_MISSING_DATA")
                 end
             end
         end)

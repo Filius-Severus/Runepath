@@ -946,10 +946,15 @@ local function GetRow(idx)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:AddLine(string.format("%s  [%d-%d]", o.name or "?", o.minLevel or 1, o.maxLevel or 60), p.accent[1], p.accent[2], p.accent[3])
             GameTooltip:AddLine(tostring(o.verdictLabel or ""), vc[1], vc[2], vc[3])
+            local oNow = o.availNow or 0
+            local oChain = o.availChain or math.max(0, (o.avail or 0) - oNow)
+            local oAvailTxt = (oChain > 0)
+                and string.format(WF.L("%d now (+%d chain)", "%d ya (+%d cad.)"), oNow, oChain)
+                or string.format(WF.L("%d now", "%d ya"), oNow)
             GameTooltip:AddLine(string.format(
-                WF.L("Ready: |cFF44EE88%d|r  |  Active: |cFF46DCC8%d|r  |  Avail: |cFFFFDF6B%d|r",
-                     "Listas: |cFF44EE88%d|r  |  Activas: |cFF46DCC8%d|r  |  Disp.: |cFFFFDF6B%d|r"),
-                o.ready or 0, o.active or 0, o.avail or 0
+                WF.L("Ready: |cFF44EE88%d|r  |  Active: |cFF46DCC8%d|r  |  Open: |cFFFFDF6B%s|r",
+                     "Listas: |cFF44EE88%d|r  |  Activas: |cFF46DCC8%d|r  |  Abiertas: |cFFFFDF6B%s|r"),
+                o.ready or 0, o.active or 0, oAvailTxt
             ), 0.92, 0.92, 0.94)
             GameTooltip:AddLine(string.format(
                 WF.L("Travel: %s  |  Spread: %dy  |  Score: %d",
@@ -1434,7 +1439,18 @@ function RF.Refresh()
                 local parts = {}
                 if (e.ready or 0) > 0 then parts[#parts + 1] = string.format("|cFF44EE88%d %s|r", e.ready, WF.L("ready", "listas")) end
                 if (e.active or 0) > 0 then parts[#parts + 1] = string.format("|cFF46DCC8%d %s|r", e.active, WF.L("act", "act")) end
-                parts[#parts + 1] = string.format("|cFFFFDF6B%d %s|r", e.avail or 0, WF.L("avail", "disp."))
+                local cNow = (e.availNow ~= nil) and e.availNow or (e.avail or 0)
+                local cChain = e.availChain or math.max(0, (e.avail or 0) - cNow)
+                if cChain > 0 then
+                    parts[#parts + 1] = string.format(
+                        WF.L("|cFFFFDF6B%d now|r |cFF9AA0AA(+%d)|r", "|cFFFFDF6B%d ya|r |cFF9AA0AA(+%d)|r"),
+                        cNow, cChain
+                    )
+                else
+                    parts[#parts + 1] = string.format(
+                        "|cFFFFDF6B%d %s|r", cNow, WF.L("now", "ya")
+                    )
+                end
                 if e.avgSpread and e.avgSpread > 0 then
                     parts[#parts + 1] = string.format("%dy", e.avgSpread)
                 end

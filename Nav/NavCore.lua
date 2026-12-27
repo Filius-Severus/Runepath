@@ -435,7 +435,7 @@ driver:SetScript("OnUpdate", function(_, dt)
             isMultiFloor = (multiFlag == true)
         end
     end
-    -- Fallback to real NPC spawn Z (LibForeverData) when SampleFloor is ambiguous & grounded
+    -- Fallback to real NPC spawn Z (Runepath_Data) when SampleFloor is ambiguous & grounded
     if liveFloorZ == nil and (not falling) and pInst and pwx and pwy and WF.NpcFloor and WF.NpcFloor.GetHint then
         local isCity = (pMap and WF.Data and WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[pMap]) and true or false
         local hintZ = WF.NpcFloor.GetHint(pInst, pwx, pwy, isCity)

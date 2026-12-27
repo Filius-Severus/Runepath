@@ -2,7 +2,7 @@
 -- Runepath // NpcFloor (Zero-Stutter Spawn-Z Floor Anchor)
 -- WoW Forever exposes no player Z coordinate. When the 3D floor sampler is
 -- ambiguous (e.g. after login/reload/hearthstone inside a multi-floor city),
--- use the real spawn Z from LibForeverData.Spawns("npc", id) of the NPC the
+-- use the real spawn Z from Runepath_Data heights of the NPC the
 -- player just interacted with (< 10 yd), targeted, or saw via nameplate /
 -- mouseover (< 30 yd) within the last 15 s.
 -- Refuses any NPC whose nearby spawns sit on multiple levels (> 10 yd apart).
@@ -69,24 +69,26 @@ end
 local function GetNpcSpawns(id)
     local cached = spawnCache[id]
     if cached ~= nil then return cached end
-    local LFD = _G.LibForeverData
-    if not (LFD and LFD.Spawns) then return nil end
-    local ok, list = pcall(LFD.Spawns, "npc", id)
     local out = false
-    if ok and type(list) == "table" and #list > 0 then
-        local flat, n = {}, 0
-        for i = 1, #list do
-            local s = list[i]
-            if type(s) == "table" and type(s.map) == "number" and type(s.x) == "number"
-                and type(s.y) == "number" and type(s.z) == "number" then
-                flat[n + 1] = s.map
-                flat[n + 2] = s.x
-                flat[n + 3] = s.y
-                flat[n + 4] = s.z
-                n = n + 4
+    if WF.Data and WF.Data.GetHeights then
+        local hs = WF.Data.GetHeights("npc", id)
+        if type(hs) == "table" and #hs > 0 then
+            local flat, n = {}, 0
+            for i = 1, #hs do
+                local h = hs[i]
+                if type(h) == "table" and type(h.i) == "number" and type(h.x) == "number"
+                    and type(h.y) == "number" and type(h.z) == "number" then
+                    flat[n + 1] = h.i
+                    flat[n + 2] = h.x
+                    flat[n + 3] = h.y
+                    flat[n + 4] = h.z
+                    n = n + 4
+                end
             end
+            if n > 0 then out = flat end
         end
-        if n > 0 then out = flat end
+    else
+        return nil
     end
     if spawnCacheN >= WORLD_CACHE_LIMIT then
         wipe(spawnCache)

@@ -757,6 +757,24 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
         end
     end
 
+    local function IsReallyOnBorder(finPt, targetMapID, flag)
+        if not flag then return false end
+        if not (finPt and finPt.mapID and finPt.mapID ~= targetMapID) then return false end
+        if WF.Nav and WF.Nav.MapToWorld and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D then
+            local fInst, fwx, fwy = WF.Nav.MapToWorld(finPt.mapID, finPt.x, finPt.y)
+            if fInst and fwx and fwy then
+                local okP, _, mPos = pcall(C_Map.GetMapPosFromWorldPos, fInst, CreateVector2D(fwx, fwy), targetMapID)
+                if okP and mPos and mPos.GetXY then
+                    local rx, ry = mPos:GetXY()
+                    if rx and ry and (rx < -0.15 or rx > 1.15 or ry < -0.15 or ry > 1.15) then
+                        return false
+                    end
+                end
+            end
+        end
+        return true
+    end
+
     -- 1. Active quests on this map (DB + Live WoW API fallback)
     local activeList = WF.Engine.GetActiveQuestsForMap(mapID)
     local skippedMap = WF.char and WF.char.skippedQuests
@@ -781,8 +799,8 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     live  = true,
                 }
             end
-            -- Only include turn-in if it is on this map (or border-rehomed into this map)
-            local finBorderOk = aq.entry and aq.entry.finishBorderRehomed
+            -- Only include turn-in if it is on this map (or genuinely on the border of this map, NOT across the continent!)
+            local finBorderOk = IsReallyOnBorder(finPt, mapID, aq.entry and aq.entry.finishBorderRehomed)
             if finPt and (finPt.mapID == mapID or finBorderOk) then
                 local qData = WF.Data and WF.Data.GetQuest and WF.Data.GetQuest(qId)
                 local qXp = qData and tonumber(qData.xp) or nil
@@ -791,6 +809,8 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     inCurrentSubZone = sameSub,
                     unlocksLocal     = (unlocksLocalMap[qId] or 0) > 0,
                     isLowXpTurnIn    = (qXp ~= nil and qXp > 0 and qXp <= 600),
+                    crossMapTurnIn   = (finPt.mapID ~= mapID and not finBorderOk) and true or false,
+                    turnInMapID      = (finPt.mapID ~= mapID) and finPt.mapID or nil,
                     forceInZone      = finBorderOk and true or false,
                 })
             end
@@ -859,40 +879,44 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                 if pt and (pt.mapID == mapID or entry.borderRehomed) then
                     local isBC = IsBreadcrumbQuest(entry)
                     local fp = entry.finishPt
-                    local extTurnInMap = (fp and fp.mapID and fp.mapID ~= mapID and not entry.finishBorderRehomed) and fp.mapID or nil
-                    local isCrossTurnIn = (not isBC) and (extTurnInMap ~= nil)
-                    local dFromPlayer = DistYards(startX, startY, pt.x, pt.y)
-                    if pt.mapID ~= mapID and WF.Nav and WF.Nav.MapToWorld then
-                        local pI, pxw, pyw = WF.Nav.MapToWorld(mapID, startX, startY)
-                        local sI, sxw, syw = WF.Nav.MapToWorld(pt.mapID, pt.x, pt.y)
-                        if pI and sI and pI == sI and pxw and pyw and sxw and syw then
-                            dFromPlayer = math.sqrt((sxw - pxw) ^ 2 + (syw - pyw) ^ 2)
+                    local finBorderOk = IsReallyOnBorder(fp, mapID, entry.finishBorderRehomed)
+                    local extTurnInMap = (fp and fp.mapID and fp.mapID ~= mapID and not finBorderOk) and fp.mapID or nil
+                    -- Strictly In-Site: never ask the player to accept quests whose turn-in lives on another zone!
+                    -- Keeps quest log clean, avoids stray cross-zone flights, and matches Orchestrator's availNow.
+                    if not extTurnInMap then
+                        local dFromPlayer = DistYards(startX, startY, pt.x, pt.y)
+                        if pt.mapID ~= mapID and WF.Nav and WF.Nav.MapToWorld then
+                            local pI, pxw, pyw = WF.Nav.MapToWorld(mapID, startX, startY)
+                            local sI, sxw, syw = WF.Nav.MapToWorld(pt.mapID, pt.x, pt.y)
+                            if pI and sI and pI == sI and pxw and pyw and sxw and syw then
+                                dFromPlayer = math.sqrt((sxw - pxw) ^ 2 + (syw - pyw) ^ 2)
+                            end
                         end
-                    end
-                    local qlvl = tonumber(entry.level)
-                    local isHighAccept = qlvl and (qlvl >= (playerLvl + 2))
-                    local overlaps = false
-                    if not isBC and not isCrossTurnIn and not isHighAccept and #fieldWork > 0 and dFromPlayer <= 160 then
-                        local candObj = WF.Engine.ResolveObjectivePoint(entry.id, mapID, playerLvl, mode, safeMobs)
-                        if candObj and candObj.mapID == mapID and candObj.x and candObj.y then
-                            for _, fw in ipairs(fieldWork) do
-                                if (candObj.id and fw.npcId and candObj.id == fw.npcId)
-                                    or (fw.x and fw.y and DistYards(candObj.x, candObj.y, fw.x, fw.y) <= 140) then
-                                    overlaps = true
-                                    break
+                        local qlvl = tonumber(entry.level)
+                        local isHighAccept = qlvl and (qlvl >= (playerLvl + 2))
+                        local overlaps = false
+                        if not isBC and not isHighAccept and #fieldWork > 0 and dFromPlayer <= 160 then
+                            local candObj = WF.Engine.ResolveObjectivePoint(entry.id, mapID, playerLvl, mode, safeMobs)
+                            if candObj and candObj.mapID == mapID and candObj.x and candObj.y then
+                                for _, fw in ipairs(fieldWork) do
+                                    if (candObj.id and fw.npcId and candObj.id == fw.npcId)
+                                        or (fw.x and fw.y and DistYards(candObj.x, candObj.y, fw.x, fw.y) <= 140) then
+                                        overlaps = true
+                                        break
+                                    end
                                 end
                             end
                         end
+                        accepts[#accepts + 1] = MakeStep("accept", entry.id, entry.level, mapID, pt, {
+                            isGroup          = entry.isGroup,
+                            isBreadcrumb     = isBC,
+                            crossMapTurnIn   = false,
+                            turnInMapID      = nil,
+                            overlapsField    = overlaps,
+                            inCurrentSubZone = (not isBC) and (dFromPlayer <= 360),
+                            forceInZone      = entry.borderRehomed and true or false,
+                        })
                     end
-                    accepts[#accepts + 1] = MakeStep("accept", entry.id, entry.level, mapID, pt, {
-                        isGroup          = entry.isGroup,
-                        isBreadcrumb     = isBC,
-                        crossMapTurnIn   = isCrossTurnIn,
-                        turnInMapID      = extTurnInMap,
-                        overlapsField    = overlaps,
-                        inCurrentSubZone = (not isBC) and (not isCrossTurnIn) and (dFromPlayer <= 360),
-                        forceInZone      = entry.borderRehomed and true or false,
-                    })
                 end
             end
         end
@@ -1021,9 +1045,12 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             local bias = 0
 
             if s.kind == "turnin" then
+                -- Never let a cross-zone turn-in hijack #1 ahead of real in-zone work (fixes q78823 Badlands->STV hijack)
+                if s.crossMapTurnIn or (s.mapID and s.mapID ~= mapID and not s.forceInZone) then
+                    bias = bias + 5000
                 -- Never send the player trekking >450 yd across the map for a tiny-XP breadcrumb turn-in
                 -- (e.g. 360 XP) that unlocks no active local follow-up!
-                if s.isLowXpTurnIn and (not s.unlocksLocal) and d > 450 then
+                elseif s.isLowXpTurnIn and (not s.unlocksLocal) and d > 450 then
                     bias = bias + 1200
                 -- Pillar 2: prioritize turn-ins that unlock a local follow-up chain
                 elseif s.unlocksLocal then

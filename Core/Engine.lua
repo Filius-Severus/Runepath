@@ -276,6 +276,26 @@ function Engine.IsBreadcrumbObsolete(questID)
     return false
 end
 
+-- True only when a border-rehomed point actually projects near targetMapID ([-15% .. 115%]),
+-- rejecting distant false positives like STV Hemet Nesingwary tagged under Badlands (q78823).
+function Engine.IsBorderReallyOnMap(pt, targetMapID, flag)
+    if not flag then return false end
+    if not (pt and pt.mapID and pt.mapID ~= targetMapID) then return false end
+    if pt.x and pt.y and WF.Nav and WF.Nav.MapToWorld and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D then
+        local fInst, fwx, fwy = WF.Nav.MapToWorld(pt.mapID, pt.x, pt.y)
+        if fInst and fwx and fwy then
+            local okP, _, mPos = pcall(C_Map.GetMapPosFromWorldPos, fInst, CreateVector2D(fwx, fwy), targetMapID)
+            if okP and mPos and mPos.GetXY then
+                local rx, ry = mPos:GetXY()
+                if rx and ry and (rx < -0.15 or rx > 1.15 or ry < -0.15 or ry > 1.15) then
+                    return false
+                end
+            end
+        end
+    end
+    return true
+end
+
 -- Evaluate a zone's live quest counts (for Map Radar)
 function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscorts)
     if includeEscorts == nil then
@@ -302,7 +322,8 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
                     -- Only count ready turn-ins that actually finish on THIS map!
                     -- (Prevents e.g. Dalaran/Theramore turn-ins from trapping Orchestrator inside STV.)
                     local fp = entry.finishPt
-                    if (not fp) or (not fp.mapID) or fp.mapID == zone.mapID or entry.finishBorderRehomed then
+                    local finBorderOk = Engine.IsBorderReallyOnMap(fp, zone.mapID, entry.finishBorderRehomed)
+                    if (not fp) or (not fp.mapID) or fp.mapID == zone.mapID or finBorderOk then
                         activeCount = activeCount + 1
                         readyCount = readyCount + 1
                     end
@@ -317,7 +338,9 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
             end
         else
             local skipped = WF.char and WF.char.skippedQuests and WF.char.skippedQuests[qId]
-            if not skipped and entry.startPt then
+            local sp = entry.startPt
+            local startOk = sp and (sp.mapID == zone.mapID or Engine.IsBorderReallyOnMap(sp, zone.mapID, entry.borderRehomed))
+            if not skipped and startOk then
                 local ql = entry.level
                 local isHiddenElite = entry.isGroup
                 if (not isHiddenElite) and (not includeElites) and WF.Data and WF.Data.GetQuest then
@@ -367,46 +390,51 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
     local xpNonGreyW = 0
     for _, entry in ipairs(candidates) do
         if reachable[entry.id] then
-            if Engine.ArePrereqsMet(entry.prereqs, nil) then
-                availNow = availNow + 1
-            end
+            local fp = entry.finishPt
+            local finBorderOk = Engine.IsBorderReallyOnMap(fp, zone.mapID, entry.finishBorderRehomed)
+            local isExtTurnIn = (fp and fp.mapID and fp.mapID ~= zone.mapID and (not finBorderOk)) and true or false
             local col = Engine.GetDifficultyColor(entry.level, playerLvl)
             local qlvl = tonumber(entry.level)
-            if col == "orange" then orange = orange + 1
-            elseif col == "yellow" then yellow = yellow + 1
-            elseif col == "green" then green = green + 1
-            else grey = grey + 1 end
-            if col ~= "grey" then
-                if qlvl and qlvl >= (playerLvl + 2) then
-                    toughAvail = toughAvail + 1
-                else
-                    comfyAvail = comfyAvail + 1
-                end
-                if qlvl and qlvl > 0 then
-                    availLevels[#availLevels + 1] = qlvl
-                end
-                local fp = entry.finishPt
-                if fp and fp.mapID and fp.mapID ~= zone.mapID and (not entry.finishBorderRehomed) then
+            if isExtTurnIn then
+                -- Keep cross-zone turn-ins out of in-zone counts/scoring (matches Router.lua strictly In-Site!)
+                if col ~= "grey" then
                     extAvail = extAvail + 1
-                else
+                end
+            else
+                if Engine.ArePrereqsMet(entry.prereqs, nil) then
+                    availNow = availNow + 1
+                end
+                if col == "orange" then orange = orange + 1
+                elseif col == "yellow" then yellow = yellow + 1
+                elseif col == "green" then green = green + 1
+                else grey = grey + 1 end
+                if col ~= "grey" then
                     localAvail = localAvail + 1
+                    if qlvl and qlvl >= (playerLvl + 2) then
+                        toughAvail = toughAvail + 1
+                    else
+                        comfyAvail = comfyAvail + 1
+                    end
+                    if qlvl and qlvl > 0 then
+                        availLevels[#availLevels + 1] = qlvl
+                    end
+                    local rawXp = tonumber(entry.xp)
+                    if rawXp == nil and WF.Data and WF.Data.GetQuest then
+                        local qd = WF.Data.GetQuest(entry.id)
+                        rawXp = qd and tonumber(qd.xp) or 0
+                    end
+                    local baseW = (qlvl and qlvl >= (playerLvl + 2)) and 0.35 or ((col == "green") and 0.78 or 1.15)
+                    local mult = 1.0
+                    if rawXp and rawXp > 0 then
+                        xpKnownCount = xpKnownCount + 1
+                        estXpTotal = estXpTotal + Engine.ScaleQuestXP(rawXp, qlvl, playerLvl)
+                        mult = math.max(0.30, math.min(1.35, rawXp / expectedXp))
+                    else
+                        estXpTotal = estXpTotal + Engine.ScaleQuestXP(expectedXp, qlvl, playerLvl)
+                    end
+                    rawNonGreyW = rawNonGreyW + baseW
+                    xpNonGreyW = xpNonGreyW + (baseW * mult)
                 end
-                local rawXp = tonumber(entry.xp)
-                if rawXp == nil and WF.Data and WF.Data.GetQuest then
-                    local qd = WF.Data.GetQuest(entry.id)
-                    rawXp = qd and tonumber(qd.xp) or 0
-                end
-                local baseW = (qlvl and qlvl >= (playerLvl + 2)) and 0.35 or ((col == "green") and 0.78 or 1.15)
-                local mult = 1.0
-                if rawXp and rawXp > 0 then
-                    xpKnownCount = xpKnownCount + 1
-                    estXpTotal = estXpTotal + Engine.ScaleQuestXP(rawXp, qlvl, playerLvl)
-                    mult = math.max(0.30, math.min(1.35, rawXp / expectedXp))
-                else
-                    estXpTotal = estXpTotal + Engine.ScaleQuestXP(expectedXp, qlvl, playerLvl)
-                end
-                rawNonGreyW = rawNonGreyW + baseW
-                xpNonGreyW = xpNonGreyW + (baseW * mult)
             end
         else
             hiddenPre = hiddenPre + 1

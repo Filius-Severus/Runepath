@@ -3193,8 +3193,8 @@ local V11_ALL_LOCALES = {
         ["No Wowhead Forever link for this step."] = "No hay enlace de Wowhead Forever para este paso.",
         ["Shift + Right-click: Guide back to Quest Giver NPC"] = "Shift + Clic der: Guiar de vuelta al NPC que da la misión",
         ["You can change any option anytime by clicking the RP minimap button or typing /rp"] = "Puedes cambiar cualquier ajuste pulsando el icono de Runepath en el minimapa o con /rp",
-        ["LibForeverData is not loaded! Enable LibForeverData in your AddOns list."] = "¡LibForeverData no está cargada! Activa LibForeverData en tu lista de AddOns.",
-        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFLibForeverData|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Nav, LibForeverData) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — Falta la base de datos|r\n\nSe necesita |cFFFFFFFFLibForeverData|r para los datos de misiones, NPCs y zonas.\n\nAsegúrate de tener las 3 carpetas (Runepath, Runepath_Nav, LibForeverData) en Interface\\AddOns\\ y activadas.",
+        ["Runepath_Data is not loaded! Enable Runepath_Data in your AddOns list."] = "¡Runepath_Data no está cargada! Activa Runepath_Data en tu lista de AddOns.",
+        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Data, Runepath_Nav) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — Falta la base de datos|r\n\nSe necesita |cFFFFFFFFRunepath_Data|r para los datos de misiones, NPCs y zonas.\n\nAsegúrate de tener las 3 carpetas (Runepath, Runepath_Data, Runepath_Nav) en Interface\\AddOns\\ y activadas.",
     },
     deDE = {
         ["Action Needed"] = "Aktion nötig",
@@ -3248,8 +3248,8 @@ local V11_ALL_LOCALES = {
         ["No Wowhead Forever link for this step."] = "Kein Wowhead-Forever-Link für diesen Schritt.",
         ["Shift + Right-click: Guide back to Quest Giver NPC"] = "Umschalt + Rechtsklick: Zurück zum Questgeber",
         ["You can change any option anytime by clicking the RP minimap button or typing /rp"] = "Alle Optionen jederzeit über das Minikarten-Symbol oder /rp änderbar.",
-        ["LibForeverData is not loaded! Enable LibForeverData in your AddOns list."] = "LibForeverData ist nicht geladen! Bitte in der AddOn-Liste aktivieren.",
-        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFLibForeverData|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Nav, LibForeverData) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — Datenbank fehlt|r\n\n|cFFFFFFFFLibForeverData|r wird für Quest-, NPC- und Zonendaten benötigt.\n\nBitte alle 3 Ordner (Runepath, Runepath_Nav, LibForeverData) in Interface\\AddOns\\ aktivieren.",
+        ["Runepath_Data is not loaded! Enable Runepath_Data in your AddOns list."] = "Runepath_Data ist nicht geladen! Bitte in der AddOn-Liste aktivieren.",
+        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Data, Runepath_Nav) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — Datenbank fehlt|r\n\n|cFFFFFFFFRunepath_Data|r wird für Quest-, NPC- und Zonendaten benötigt.\n\nBitte alle 3 Ordner (Runepath, Runepath_Data, Runepath_Nav) in Interface\\AddOns\\ aktivieren.",
     },
     frFR = {
         ["Action Needed"] = "Action requise",
@@ -3303,8 +3303,8 @@ local V11_ALL_LOCALES = {
         ["No Wowhead Forever link for this step."] = "Aucun lien Wowhead Forever pour cette étape.",
         ["Shift + Right-click: Guide back to Quest Giver NPC"] = "Maj + Clic droit : Retour vers le donneur de quête",
         ["You can change any option anytime by clicking the RP minimap button or typing /rp"] = "Modifiez vos options à tout moment via l'icône minicarte ou /rp.",
-        ["LibForeverData is not loaded! Enable LibForeverData in your AddOns list."] = "LibForeverData n'est pas chargé ! Activez-le dans vos AddOns.",
-        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFLibForeverData|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Nav, LibForeverData) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — Base manquante|r\n\n|cFFFFFFFFLibForeverData|r est requis.\n\nVérifiez que les 3 dossiers (Runepath, Runepath_Nav, LibForeverData) sont dans Interface\\AddOns\\ et activés.",
+        ["Runepath_Data is not loaded! Enable Runepath_Data in your AddOns list."] = "Runepath_Data n'est pas chargé ! Activez-le dans vos AddOns.",
+        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Data, Runepath_Nav) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — Base manquante|r\n\n|cFFFFFFFFRunepath_Data|r est requis.\n\nVérifiez que les 3 dossiers (Runepath, Runepath_Data, Runepath_Nav) sont dans Interface\\AddOns\\ et activés.",
     },
     ptBR = {
         ["Action Needed"] = "Ação necessária",
@@ -3358,8 +3358,8 @@ local V11_ALL_LOCALES = {
         ["No Wowhead Forever link for this step."] = "Sem link do Wowhead Forever para este passo.",
         ["Shift + Right-click: Guide back to Quest Giver NPC"] = "Shift + Clique dir: Voltar ao NPC da missão",
         ["You can change any option anytime by clicking the RP minimap button or typing /rp"] = "Altere qualquer opção no ícone do minimapa ou digitando /rp.",
-        ["LibForeverData is not loaded! Enable LibForeverData in your AddOns list."] = "LibForeverData não está carregada! Ative na lista de AddOns.",
-        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFLibForeverData|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Nav, LibForeverData) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — Banco de dados ausente|r\n\n|cFFFFFFFFLibForeverData|r é obrigatório.\n\nCertifique-se de ativar as 3 pastas (Runepath, Runepath_Nav, LibForeverData) em Interface\\AddOns\\.",
+        ["Runepath_Data is not loaded! Enable Runepath_Data in your AddOns list."] = "Runepath_Data não está carregada! Ative na lista de AddOns.",
+        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Data, Runepath_Nav) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — Banco de dados ausente|r\n\n|cFFFFFFFFRunepath_Data|r é obrigatório.\n\nCertifique-se de ativar as 3 pastas (Runepath, Runepath_Data, Runepath_Nav) em Interface\\AddOns\\.",
     },
     ruRU = {
         ["Action Needed"] = "Требуется действие",
@@ -3413,8 +3413,8 @@ local V11_ALL_LOCALES = {
         ["No Wowhead Forever link for this step."] = "Нет ссылки Wowhead Forever для этого шага.",
         ["Shift + Right-click: Guide back to Quest Giver NPC"] = "Shift + ПКМ: Вернуться к НИП задания",
         ["You can change any option anytime by clicking the RP minimap button or typing /rp"] = "Настройки доступны по кнопке у миникарты или команде /rp.",
-        ["LibForeverData is not loaded! Enable LibForeverData in your AddOns list."] = "LibForeverData не загружен! Включите его в списке модификаций.",
-        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFLibForeverData|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Nav, LibForeverData) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — Нет базы данных|r\n\nТребуется |cFFFFFFFFLibForeverData|r.\n\nУбедитесь, что все 3 папки (Runepath, Runepath_Nav, LibForeverData) включены в Interface\\AddOns\\.",
+        ["Runepath_Data is not loaded! Enable Runepath_Data in your AddOns list."] = "Runepath_Data не загружен! Включите его в списке модификаций.",
+        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Data, Runepath_Nav) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — Нет базы данных|r\n\nТребуется |cFFFFFFFFRunepath_Data|r.\n\nУбедитесь, что все 3 папки (Runepath, Runepath_Data, Runepath_Nav) включены в Interface\\AddOns\\.",
     },
     koKR = {
         ["Action Needed"] = "작업 필요",
@@ -3468,8 +3468,8 @@ local V11_ALL_LOCALES = {
         ["No Wowhead Forever link for this step."] = "이 단계의 Wowhead Forever 링크가 없습니다.",
         ["Shift + Right-click: Guide back to Quest Giver NPC"] = "Shift + 우클릭: 퀘스트 시작 NPC로 안내",
         ["You can change any option anytime by clicking the RP minimap button or typing /rp"] = "미니맵 아이콘 클릭 또는 /rp 입력으로 언제든 설정 변경 가능",
-        ["LibForeverData is not loaded! Enable LibForeverData in your AddOns list."] = "LibForeverData가 로드되지 않았습니다! 애드온 목록에서 활성화하세요.",
-        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFLibForeverData|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Nav, LibForeverData) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — 데이터베이스 없음|r\n\n|cFFFFFFFFLibForeverData|r가 필요합니다.\n\n3개 폴더(Runepath, Runepath_Nav, LibForeverData)를 모두 활성화하세요.",
+        ["Runepath_Data is not loaded! Enable Runepath_Data in your AddOns list."] = "Runepath_Data가 로드되지 않았습니다! 애드온 목록에서 활성화하세요.",
+        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Data, Runepath_Nav) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — 데이터베이스 없음|r\n\n|cFFFFFFFFRunepath_Data|r가 필요합니다.\n\n3개 폴더(Runepath, Runepath_Data, Runepath_Nav)를 모두 활성화하세요.",
     },
     zhCN = {
         ["Action Needed"] = "需要操作",
@@ -3523,8 +3523,8 @@ local V11_ALL_LOCALES = {
         ["No Wowhead Forever link for this step."] = "此步骤没有 Wowhead Forever 链接。",
         ["Shift + Right-click: Guide back to Quest Giver NPC"] = "Shift + 右键：导航返回任务发布者",
         ["You can change any option anytime by clicking the RP minimap button or typing /rp"] = "随时点击小地图图标或输入 /rp 更改设置。",
-        ["LibForeverData is not loaded! Enable LibForeverData in your AddOns list."] = "未加载 LibForeverData！请在插件列表中启用。",
-        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFLibForeverData|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Nav, LibForeverData) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — 缺少数据库|r\n\n需要 |cFFFFFFFFLibForeverData|r 插件。\n\n请确保 3 个文件夹（Runepath、Runepath_Nav、LibForeverData）均已启用。",
+        ["Runepath_Data is not loaded! Enable Runepath_Data in your AddOns list."] = "未加载 Runepath_Data！请在插件列表中启用。",
+        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Data, Runepath_Nav) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — 缺少数据库|r\n\n需要 |cFFFFFFFFRunepath_Data|r 插件。\n\n请确保 3 个文件夹（Runepath、Runepath_Data、Runepath_Nav）均已启用。",
     },
     zhTW = {
         ["Action Needed"] = "需要操作",
@@ -3578,8 +3578,8 @@ local V11_ALL_LOCALES = {
         ["No Wowhead Forever link for this step."] = "此步驟沒有 Wowhead Forever 連結。",
         ["Shift + Right-click: Guide back to Quest Giver NPC"] = "Shift + 右鍵：導航返回任務發布者",
         ["You can change any option anytime by clicking the RP minimap button or typing /rp"] = "隨時點擊小地圖圖示或輸入 /rp 變更設定。",
-        ["LibForeverData is not loaded! Enable LibForeverData in your AddOns list."] = "未載入 LibForeverData！請在插件列表中啟用。",
-        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFLibForeverData|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Nav, LibForeverData) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — 缺少資料庫|r\n\n需要 |cFFFFFFFFLibForeverData|r 插件。\n\n請確保 3 個資料夾（Runepath、Runepath_Nav、LibForeverData）均已啟用。",
+        ["Runepath_Data is not loaded! Enable Runepath_Data in your AddOns list."] = "未載入 Runepath_Data！請在插件列表中啟用。",
+        ["|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Data, Runepath_Nav) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu."] = "|cFFE0B450Runepath — 缺少資料庫|r\n\n需要 |cFFFFFFFFRunepath_Data|r 插件。\n\n請確保 3 個資料夾（Runepath、Runepath_Data、Runepath_Nav）均已啟用。",
     },
 }
 V11_ALL_LOCALES.esMX = V11_ALL_LOCALES.esES

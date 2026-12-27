@@ -2,7 +2,7 @@
 -- Runepath // Curated Quest & Item Gap-Filler (Data/RunepathFixes.lua)
 -- Strictly fill-gaps-only: supplies missing vendor/drop/object links, exact
 -- summon/use-item coordinates, and concise context notes for custom WoW Forever
--- quests whose item_source rows are not yet present in LibForeverData/forever-db.
+-- quests whose item_source rows are not yet present in upstream open datasets.
 -- Never overwrites official DB entries once upstream databases add them.
 -- =============================================================================
 
@@ -10,7 +10,7 @@ local _, WF = ...
 
 WF.RunepathFixes = {
     -- questID -> { mutuallyExclusiveQuestID, ... }
-    -- Supplies missing exclusiveTo links absent from upstream LibForeverData / ForeverDB tables.
+    -- Supplies missing exclusiveTo links absent from upstream open tables.
     exclusiveQuests = {
         -- [1282] They Call Him Smiling Jim (Theramore) <-> [1302] James Hyal (Wetlands)
         [1282] = { 1302 },

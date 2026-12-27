@@ -164,7 +164,7 @@ function Index.BuildAsync()
                     local startPt = (not isItemOnlyStart) and DB.ResolveEntityPoint(q.start, questZoneMap) or nil
                     local homeMap = startPt and startPt.mapID or nil
                     local borderRehomed = false
-                    -- Global border-bleed correction: when LibForeverData tags an NPC spawn in an adjacent
+                    -- Global border-bleed correction: when an NPC spawn is tagged in an adjacent
                     -- overlapping zone edge (x/y <= 15 or >= 85) on the same continent, file the quest
                     -- under its real Blizzard q.zone (e.g. Nesingwary 87.7,95.5 -> STV 1434, NOT Westfall 1436!).
                     -- Keep the physical startPt intact so MapToWorld still guides to the exact world spot.

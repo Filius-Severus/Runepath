@@ -1,6 +1,6 @@
 -- =============================================================================
 -- AtlasLens.lua — Clustered World Map objective & spawn overlay engine
--- 100% original Runepath data pipeline built on LibForeverData via DataBridge.
+-- 100% original Runepath data pipeline built on Runepath_Data via DataBridge.
 -- =============================================================================
 
 local _, WF = ...

@@ -31,7 +31,7 @@ local buckets = {}
 local hazardCount = 0
 local zoneDangerBoxes = {} -- dangerous zone world-yard AABBs on cachedInstID (excludes start & goal zones)
 local safeZoneBoxes = {}   -- start/goal & lower-level zone AABBs so overlapping borders never false-spike
-local questNpcSkip = {} -- updated cheaply in O(objectives) without re-scanning QuestieDB!
+local questNpcSkip = {} -- updated cheaply in O(objectives) without re-scanning Runepath_Data!
 local blockedBuckets = {}
 local lastBlockedVer = -1
 local lastBlockedRef = nil
@@ -141,7 +141,7 @@ local function UpdateQuestNpcSkip(activeQuestID)
 end
 
 -- Build compact spatial hazard index of high-level/elite hostile NPCs on mapID and zone danger bounds.
--- Cached strictly by (mapID, goalMapID, instID, pLvl, safeMobs) so changing quests on the same map NEVER rescans QuestieDB!
+-- Cached strictly by (mapID, goalMapID, instID, pLvl, safeMobs) so changing quests on the same map NEVER rescans Runepath_Data!
 function Hazards.Rebuild(mapID, instID, activeQuestID, goalMapID)
     if not (mapID and instID and WF.Data and WF.Nav and WF.Nav.MapToWorld) then return end
     UpdateQuestNpcSkip(activeQuestID)
@@ -183,29 +183,25 @@ function Hazards.Rebuild(mapID, instID, activeQuestID, goalMapID)
     local listFn = WF.Data.GetMapHostiles
     local npcs = listFn and listFn(mapID) or nil
     if type(npcs) ~= "table" then
-        local qdb = _G.QuestieLoader and _G.QuestieLoader.ImportModule
-        if not qdb then return end
-        local okD, QuestieDB = pcall(qdb, "QuestieDB")
-        if not (okD and QuestieDB and QuestieDB.NpcPointers and QuestieDB.QueryNPCSingle) then return end
-        local maxScan = 1800
-        local scanned = 0
-        for npcID in pairs(QuestieDB.NpcPointers) do
-            scanned = scanned + 1
-            if scanned > maxScan then break end
-            local spawns = QuestieDB.QueryNPCSingle(npcID, "spawns")
-            local coords = spawns and spawns[mapID]
-            if coords and #coords > 0 then
-                local rank = QuestieDB.QueryNPCSingle(npcID, "rank") or 0
-                local minL = QuestieDB.QueryNPCSingle(npcID, "minLevel") or 0
-                local fac  = QuestieDB.QueryNPCSingle(npcID, "friendlyToFaction")
-                local hostile = (fac ~= friendlyCode and fac ~= "AH")
-                local dangerous = hostile and ((rank >= 1 and minL >= pLvl - 1) or (minL >= pLvl + 3))
+        local ids = WF.Data.GetAllNpcIDs and WF.Data.GetAllNpcIDs() or nil
+        if type(ids) ~= "table" then return end
+        for i = 1, #ids do
+            local npcID = ids[i]
+            local npc = WF.Data.GetNPC and WF.Data.GetNPC(npcID) or nil
+            local coords = npc and type(npc.spawns) == "table" and npc.spawns[mapID] or nil
+            if coords and #coords >= 2 then
+                local rank = npc.rank or 0
+                local minL = npc.minLevel or 0
+                local fac  = npc.friendTo
+                local friendly = (type(fac) == "string" and fac:find(friendlyCode, 1, true) ~= nil)
+                local dangerous = (not friendly) and ((rank >= 1 and minL >= pLvl - 1) or (minL >= pLvl + 3))
                 if dangerous then
                     local pen = (rank >= 1) and 1.8 or ((minL >= pLvl + 5) and 1.6 or 0.9)
-                    for s = 1, math.min(#coords, 6) do
-                        local pt = coords[s]
-                        if pt and pt[1] and pt[2] then
-                            local cInst, wx, wy = WF.Nav.MapToWorld(mapID, pt[1], pt[2])
+                    local maxPts = math.min(#coords, 12)
+                    for s = 1, maxPts - 1, 2 do
+                        local x, y = coords[s], coords[s + 1]
+                        if x and y then
+                            local cInst, wx, wy = WF.Nav.MapToWorld(mapID, x, y)
                             if cInst == instID and wx and wy then
                                 local bk = BucketKey(floor(wx / BUCKET), floor(wy / BUCKET))
                                 local list = buckets[bk]

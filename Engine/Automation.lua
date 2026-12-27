@@ -125,6 +125,52 @@ StaticPopupDialogs["RUNEPATH_HIGH_LEVEL_CONFIRM"] = {
     preferredIndex = 3,
 }
 
+StaticPopupDialogs["RUNEPATH_CROSS_ZONE_CONFIRM"] = {
+    text = "%s",
+    button1 = WF.L("Accept anyway", "Aceptar igual"),
+    button2 = WF.L("Decline", "No, rechazar"),
+    OnAccept = function(self, data)
+        if not (data and data.questID) then return end
+        if QuestFrame and QuestFrame:IsShown() then
+            local curId = GetQuestID and GetQuestID()
+            if (not curId) or WF.IsSecret(curId) or curId == data.questID then
+                if AcceptQuest then pcall(AcceptQuest) end
+            end
+        end
+    end,
+    OnCancel = function()
+        if QuestFrame and QuestFrame:IsShown() then
+            if DeclineQuest then pcall(DeclineQuest) end
+        end
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+local function IsTurnInOutsideCurrentZone(q, curMap)
+    if not (q and q.finish and curMap and WF.Data and WF.Data.ResolveEntityPoint) then return nil end
+    if WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[curMap] then return nil end
+    if WF.Data.EXCLUDED_MAPS and WF.Data.EXCLUDED_MAPS[curMap] then return nil end
+    local finPt = WF.Data.ResolveEntityPoint(q.finish, curMap)
+    if not (finPt and finPt.mapID and finPt.mapID ~= curMap) then return nil end
+    -- Never false-alarm on genuine border-overlap NPCs (e.g. Duskwood/Deadwind edge)
+    if finPt.x and finPt.y and WF.Nav and WF.Nav.MapToWorld and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D then
+        local fInst, fwx, fwy = WF.Nav.MapToWorld(finPt.mapID, finPt.x, finPt.y)
+        if fInst and fwx and fwy then
+            local okP, _, mPos = pcall(C_Map.GetMapPosFromWorldPos, fInst, CreateVector2D(fwx, fwy), curMap)
+            if okP and mPos and mPos.GetXY then
+                local rx, ry = mPos:GetXY()
+                if rx and ry and rx >= -0.15 and rx <= 1.15 and ry >= -0.15 and ry <= 1.15 then
+                    return nil
+                end
+            end
+        end
+    end
+    return finPt.mapID
+end
+
 local qFrame = CreateFrame("Frame")
 qFrame:RegisterEvent("GOSSIP_SHOW")
 qFrame:RegisterEvent("QUEST_GREETING")
@@ -283,6 +329,38 @@ qFrame:SetScript("OnEvent", function(_, event)
                     end
                 end
                 return -- Never auto-accept an over-level quest; ask first!
+            end
+            -- Cross-zone turn-in guard: warn before accepting quests that turn in on another zone!
+            local curMap = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player"))
+                or (WF.Router and WF.Router.activeMapID)
+            if curMap and WF.IsSecret(curMap) then curMap = nil end
+            local destMap = IsTurnInOutsideCurrentZone(q, curMap)
+            if destMap then
+                local qTitle = WF.Data.GetQuestTitle(qId) or (GetTitleText and GetTitleText()) or ("Quest #" .. qId)
+                local destName = WF.Data.GetMapName and WF.Data.GetMapName(destMap) or ("Zone #" .. destMap)
+                local curName = WF.Data.GetMapName and WF.Data.GetMapName(curMap) or ("Zone #" .. curMap)
+                local warnMsg = string.format(
+                    WF.L("Warning: '%s' turns in at %s (not here in %s)!",
+                         "¡Ojo! '%s' se entrega en %s (no aquí en %s)."),
+                    qTitle, destName, curName
+                )
+                WF.Log("AUTO", string.format("BLOCK_CROSS_ZONE q=%d '%s' cur=%d dest=%d",
+                    qId, tostring(qTitle), curMap, destMap))
+                WF.Print("|cFFFFCC44" .. warnMsg .. "|r")
+                local popMsg = string.format(
+                    WF.L(
+                        "Careful! This quest turns in in another zone.\n\n|cFFFFD040%s|r\nTurn-in: |cFFFF9040%s|r\nCurrent zone: |cFFFFFFFF%s|r\n\nDo you still want to accept it?",
+                        "¡Ojo! Esta misión se entrega en otra zona.\n\n|cFFFFD040%s|r\nSe entrega en: |cFFFF9040%s|r\nTu zona actual: |cFFFFFFFF%s|r\n\n¿Seguro que quieres aceptarla?"
+                    ),
+                    qTitle, destName, curName
+                )
+                if StaticPopup_Show then
+                    local dlg = StaticPopup_Show("RUNEPATH_CROSS_ZONE_CONFIRM", popMsg)
+                    if dlg then
+                        dlg.data = { questID = qId }
+                    end
+                end
+                return -- Never auto-accept a cross-zone turn-in quest; ask first!
             end
             if (not IsManualGuideMode()) and ShouldAutomate() and IsQuestInActiveRoute(qId) then
                 MarkRecentAccept(qId)

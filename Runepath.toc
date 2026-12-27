@@ -12,17 +12,15 @@
 ## Notes-zhCN: 魔兽世界：Forever 独立原地升级指南。
 ## Notes-zhTW: 魔獸世界：Forever 獨立原地升級指南。
 ## Author: Filius-Severus
-## Version: 1.6.11-beta
+## Version: 2.0
 ## X-License: GPL-3.0-or-later
-## Dependencies: LibForeverData, ForeverDB, QuestieDB
+## Dependencies: Runepath_Data
 ## OptionalDeps: Runepath_Nav
 ## SavedVariables: RunepathDB
 ## SavedVariablesPerCharacter: RunepathCharDB
 
 Core\Init.lua
 Core\Locale.lua
-Data\ForeverDB_Delta.lua
-Data\QuestVendors_MIT.lua
 Data\RunepathFixes.lua
 Core\DataBridge.lua
 Core\LocationNotes.lua

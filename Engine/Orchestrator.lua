@@ -402,9 +402,6 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
     else
         weightedAvail = (yellow * 1.10) + (orange * 1.00) + (green * 0.78) + (grey * 0.15)
     end
-    if ev.extAvail and ev.extAvail > 0 then
-        weightedAvail = math.max(0, weightedAvail - ev.extAvail * 0.25)
-    end
     local activeNotReady = math.max(0, activeLocal)
     local effective = weightedAvail + (activeNotReady * 0.90) + (ready * 1.35)
 
@@ -425,25 +422,26 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
         local hubMult = 1.0 + math.min(0.45, math.max(0, hubCount - 1) * 0.08)
         local densityMult = math.max(0.70, math.min(1.25, density))
 
-        -- Gentle expiration cadence factor when comfortable quests are close to turning grey
+        -- Expiration cadence factor: prioritize zones turning green->grey (delta 5..7) before XP expires!
         local expireMult = 1.0
         if ev.medianLevel and ev.medianLevel > 0 then
             local delta = playerLvl - ev.medianLevel
-            if (comfyAvail == nil or comfyAvail >= 5) and delta >= 2 and delta <= 4 then
-                expireMult = (delta == 2) and 1.06 or ((delta == 3) and 1.12 or 1.16)
-                expiringSoon = (delta >= 3)
+            if (comfyAvail == nil or comfyAvail >= 4) and delta >= 2 and delta <= 7 then
+                if delta == 2 then expireMult = 1.06
+                elseif delta == 3 then expireMult = 1.10
+                elseif delta == 4 then expireMult = 1.14
+                elseif delta == 5 then expireMult = 1.20
+                elseif delta == 6 then expireMult = 1.26
+                else expireMult = 1.32 end
+                expiringSoon = (delta >= 4)
             elseif delta < -1 then
                 expireMult = math.max(0.60, 1.0 - ((-delta - 1) * 0.14))
             end
         end
 
-        -- Cross-map turn-in quests add extra trip overhead without reducing local quest work
-        local extCount = ev.extAvail or 0
-        local extFactor = (usableAvail > 0 and extCount > 0)
-            and math.max(0.72, 1.0 - (math.min(extCount, usableAvail) / usableAvail) * 0.25)
-            or 1.0
+        -- extAvail is already excluded from Engine.EvaluateZone's in-zone counts (avail/availNow/orange/yellow/green)
 
-        local totalValXP = ((usableAvail * baseXP * xpRatio * hubMult * densityMult * expireMult * extFactor)
+        local totalValXP = ((usableAvail * baseXP * xpRatio * hubMult * densityMult * expireMult)
             + (ready * baseXP * 1.15)
             + (activeNotReady * baseXP * xpRatio * 0.72))
 
@@ -750,7 +748,7 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
 
     local unplayable = IsRouterUnplayable(activeZoneMap)
     local shouldJump = false
-    if (not cur) or (not IsActionableZone(cur)) or unplayable then
+    if (not cur) or (not IsActionableZone(cur)) or (unplayable and (cur.ready or 0) == 0) then
         shouldJump = true
     elseif contFilter ~= "both" and cur.continent and not IsContinentAllowed(cur.continent, contFilter) then
         shouldJump = true

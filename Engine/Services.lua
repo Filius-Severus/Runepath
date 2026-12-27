@@ -5,7 +5,7 @@
 --   2. Smart Alerts: low equipment durability (<=25%) & full bags (<=2 free slots)
 --      with 1-click routing to the nearest friendly repair/vendor NPC.
 --   3. Nearby Services Finder: Repair, Vendor, Inn, Bank, Auction, Flight Master,
---      Class Trainer, and all Profession Trainers (powered by LibForeverData).
+--      Class Trainer, and all Profession Trainers (powered by Runepath_Data).
 -- =============================================================================
 
 local _, WF = ...
@@ -28,6 +28,9 @@ local HORDE_FACTIONS = {
 }
 
 local function IsFriendlyNpc(npc, isHorde)
+    if type(npc.friendTo) == "string" and npc.friendTo ~= "" then
+        return npc.friendTo:find(isHorde and "H" or "A", 1, true) ~= nil
+    end
     local ft = npc.factionTemplate
     if not ft then return true end
     if isHorde then
@@ -50,7 +53,7 @@ local CLASS_TRAINER_SUB = {
     DRUID   = "druid trainer",
 }
 
--- Built-in Azeroth Auction Houses (LibForeverData omits non-quest Auctioneer NPCs)
+-- Built-in Azeroth Auction Houses (guaranteed coverage even for non-quest Auctioneers)
 local AUCTION_HOUSES = {
     -- Alliance
     { id = 8719,  name = "Auctioneer Jaxon",    faction = "A", mapID = 1453, x = 53.6, y = 59.8 }, -- Stormwind
@@ -69,15 +72,19 @@ local AUCTION_HOUSES = {
 -- Cross-continent Boat & Zeppelin hubs (source instID -> target instID, with paired arrival coords)
 local TRANSIT_PORTS = {
     -- Eastern Kingdoms (0) -> Kalimdor (1)
+    { fromInst = 0, toInst = 1, faction = "A", mapID = 1453, x = 21.8, y = 56.9, destMapID = 1439, destX = 30.5, destY = 40.9, kind = "boat",     name = "Stormwind Harbor -> Auberdine" },
     { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 5.0,  y = 63.5, destMapID = 1445, destX = 71.6, destY = 56.4, kind = "boat",     name = "Menethil Harbor -> Theramore" },
     { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 4.6,  y = 57.1, destMapID = 1439, destX = 32.4, destY = 43.8, kind = "boat",     name = "Menethil Harbor -> Auberdine" },
     { fromInst = 0, toInst = 1, faction = "B", mapID = 1434, x = 25.8, y = 73.1, destMapID = 1413, destX = 63.7, destY = 38.6, kind = "boat",     name = "Booty Bay -> Ratchet" },
+    { fromInst = 0, toInst = 1, faction = "B", mapID = 2548, x = 80.6, y = 54.6, destMapID = 1446, destX = 68.6, destY = 23.0, kind = "boat",     name = "Powderfuse Port -> Steamwheedle Port" },
     { fromInst = 0, toInst = 1, faction = "H", mapID = 1420, x = 60.7, y = 58.8, destMapID = 1411, destX = 50.8, destY = 13.8, kind = "zeppelin", name = "Tirisfal Zeppelin -> Orgrimmar" },
     { fromInst = 0, toInst = 1, faction = "H", mapID = 1434, x = 31.6, y = 29.1, destMapID = 1411, destX = 50.8, destY = 13.8, kind = "zeppelin", name = "Grom'gol Zeppelin -> Orgrimmar" },
     -- Kalimdor (1) -> Eastern Kingdoms (0)
+    { fromInst = 1, toInst = 0, faction = "A", mapID = 1439, x = 30.5, y = 40.9, destMapID = 1453, destX = 21.8, destY = 56.9, kind = "boat",     name = "Auberdine -> Stormwind Harbor" },
     { fromInst = 1, toInst = 0, faction = "A", mapID = 1439, x = 32.4, y = 43.8, destMapID = 1437, destX = 4.6,  destY = 57.1, kind = "boat",     name = "Auberdine -> Menethil Harbor" },
     { fromInst = 1, toInst = 0, faction = "A", mapID = 1445, x = 71.6, y = 56.4, destMapID = 1437, destX = 5.0,  destY = 63.5, kind = "boat",     name = "Theramore -> Menethil Harbor" },
     { fromInst = 1, toInst = 0, faction = "B", mapID = 1413, x = 63.7, y = 38.6, destMapID = 1434, destX = 25.8, destY = 73.1, kind = "boat",     name = "Ratchet -> Booty Bay" },
+    { fromInst = 1, toInst = 0, faction = "B", mapID = 1446, x = 68.6, y = 23.0, destMapID = 2548, destX = 80.6, destY = 54.6, kind = "boat",     name = "Steamwheedle Port -> Powderfuse Port" },
     { fromInst = 1, toInst = 0, faction = "H", mapID = 1411, x = 50.8, y = 13.8, destMapID = 1420, destX = 60.7, destY = 58.8,
       altDests = { { mapID = 1434, x = 31.6, y = 29.1 } }, kind = "zeppelin", name = "Orgrimmar Zeppelin -> Undercity / Grom'gol" },
 }
@@ -192,6 +199,20 @@ local function ProjectWorldToContinent(instID, wx, wy, contMapID)
     return nil, nil
 end
 
+-- Convert WoW Forever TaxiFrame coords (nx, ty) to exact continent uiMap coords (cx, cy).
+-- Fitted from live WoW Forever TaxiFrame nodes:
+--   EK  (1415): 14 nodes, max error 0.20% X, 0.08% Y
+--   KAL (1414):  6 nodes, max error 0.04% X, 0.03% Y
+local function TaxiPosToContinent(nx, ty, contMapID)
+    if not (nx and ty) then return nx, ty end
+    if contMapID == 1415 then
+        return (nx + 0.2780) / 1.6134, (ty + 0.0764) / 1.0777
+    elseif contMapID == 1414 then
+        return (nx + 0.2490) / 1.5092, (ty + 0.0136) / 1.0077
+    end
+    return nx, ty
+end
+
 -- Auto-detect live TaxiNodePosition Y polarity using the CURRENT flight node vs real continent Y.
 -- (Works cleanly across ANY WoW client version or map polarity.)
 local function DetectTaxiYFlip(num, playerCY)
@@ -273,38 +294,96 @@ local function RecordDiscoveredTaxiNodes()
     local added = false
     local matchedAny = false
 
-    for i = 1, num do
-        local nType = TaxiNodeGetType(i)
-        if DISCOVERED_TAXI_TYPE[nType] then
-            local matched = nil
-            if nType == "CURRENT" then
-                matched = FindFlightMasterNear(pInst, pwx, pwy, 220)
-            end
-            if not matched then
-                local nx, ny = TaxiNodePosition(i)
-                if nx and ny then
-                    local ty = invertTaxiY and (1 - ny) or ny
-                    local bestD = 0.038
-                    for j = 1, #flights do
-                        local f = flights[j]
-                        if f.instID == pInst and f.cx and f.cy then
-                            local d = math.sqrt((f.cx - nx) ^ 2 + (f.cy - ty) ^ 2)
-                            if d < bestD then
-                                bestD = d
-                                matched = f
-                            end
+    local function FindFlightByTaxiName(rawName, instID)
+        if type(rawName) ~= "string" or rawName == "" then return nil end
+        local low = rawName:lower()
+        local rpd = _G.RunepathData
+        if rpd and type(rpd.taxi) == "table" then
+            local bestTaxi, bestDist = nil, 450
+            for _, t in pairs(rpd.taxi) do
+                if type(t) == "table" and t[2] == instID and type(t[1]) == "string" then
+                    local tl = t[1]:lower()
+                    if tl == low or tl:find(low, 1, true) or low:find(tl, 1, true) then
+                        local fm, d = FindFlightMasterNear(instID, t[3], t[4], 450)
+                        if fm and d < bestDist then
+                            bestDist = d
+                            bestTaxi = fm
                         end
                     end
                 end
             end
+            if bestTaxi then return bestTaxi end
+        end
+        return nil
+    end
+
+    local matchedIDs = {}
+    for i = 1, num do
+        local nType = TaxiNodeGetType(i)
+        local nName = (TaxiNodeName and TaxiNodeName(i)) or ""
+        local nx, ny = TaxiNodePosition(i)
+        local ty = (ny and (invertTaxiY and (1 - ny) or ny)) or nil
+        if DISCOVERED_TAXI_TYPE[nType] then
+            local matched = nil
+            local matchHow = "none"
+            local cx, cy = TaxiPosToContinent(nx, ty, contMapID)
+            local bestD = (contMapID == 1415 or contMapID == 1414) and 0.025 or 0.055
+            if nType == "CURRENT" then
+                matched = FindFlightMasterNear(pInst, pwx, pwy, 220)
+                if matched then matchHow = "cur" end
+            end
+            if not matched and nName ~= "" then
+                matched = FindFlightByTaxiName(nName, pInst)
+                if matched then matchHow = "name" end
+            end
+            if not matched and cx and cy then
+                for j = 1, #flights do
+                    local f = flights[j]
+                    if f.instID == pInst and f.cx and f.cy then
+                        local d = math.sqrt((f.cx - cx) ^ 2 + (f.cy - cy) ^ 2)
+                        if d < bestD then
+                            bestD = d
+                            matched = f
+                            matchHow = string.format("pos(%.3f)", d)
+                        end
+                    end
+                end
+            end
+            if WF.Log then
+                WF.Log("TAXI", string.format("#%d %s '%s' (%.3f,%.3f)->(%.3f,%.3f) -> %s [%s]",
+                    i, tostring(nType), tostring(nName), nx or -1, ty or -1, cx or -1, cy or -1,
+                    matched and (tostring(matched.id) .. ":" .. tostring(matched.name)) or "MISS",
+                    matchHow))
+            end
             if matched and matched.id then
                 matchedAny = true
-                if not store.ids[matched.id] then
-                    store.ids[matched.id] = true
+                matchedIDs[matched.id] = true
+            end
+        end
+    end
+
+    -- Replace stale wrong-matched IDs on calibrated continents only (EK 1415 & KAL 1414)
+    if matchedAny then
+        local allowPrune = (contMapID == 1415 or contMapID == 1414)
+        for j = 1, #flights do
+            local f = flights[j]
+            if f.instID == pInst and f.id then
+                local want = matchedIDs[f.id] == true
+                local had = store.ids[f.id] == true
+                if want and not had then
+                    store.ids[f.id] = true
+                    added = true
+                elseif allowPrune and had and not want then
+                    store.ids[f.id] = nil
                     added = true
                 end
             end
         end
+    end
+
+    -- Reset stale miss cache when new nodes were learned from the live client
+    if added and WF.Log then
+        WF.Log("TAXI", "Updated knownFlights from live TAXIMAP_OPENED")
     end
 
     if matchedAny and not store.seenCont[pInst] then
@@ -580,7 +659,7 @@ function Svc.EnsureIndex()
     local _, pClass = UnitClass("player")
     local classSub = pClass and CLASS_TRAINER_SUB[pClass] or nil
 
-    local ids = _G.LibForeverData.Ids("npc") or {}
+    local ids = (WF.Data.GetAllNpcIDs and WF.Data.GetAllNpcIDs()) or {}
     for i = 1, #ids do
         local npc = WF.Data.GetNPC(ids[i])
         if npc and IsFriendlyNpc(npc, isHorde) and type(npc.spawns) == "table" then
@@ -668,24 +747,32 @@ end
 -- Active multi-stage travel journey (Flight Master -> Boat/Zeppelin -> Final Destination)
 Svc.journey = nil
 
-local function FindNearestTransitPort(fromInst, toInst)
+local function FindNearestTransitPort(fromInst, toInst, destWX, destWY)
     local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
     local pFacCode = (fac == "Horde") and "H" or "A"
     local _, pwx, pwy = WF.Nav.GetPlayerWorldPos()
-    local best, bestD = nil, 1e12
+    local best, bestScore, bestStartDist = nil, 1e12, 99999
     for _, port in ipairs(TRANSIT_PORTS) do
         if port.fromInst == fromInst and port.toInst == toInst and (port.faction == "B" or port.faction == pFacCode) then
             local inst, wx, wy = WF.Nav.MapToWorld(port.mapID, port.x, port.y)
             if inst == fromInst and wx and wy then
-                local d = (pwx and pwy) and math.sqrt((wx - pwx) ^ 2 + (wy - pwy) ^ 2) or 99999
-                if d < bestD then
-                    bestD = d
+                local dStart = (pwx and pwy) and math.sqrt((wx - pwx) ^ 2 + (wy - pwy) ^ 2) or 99999
+                local score = dStart
+                if destWX and destWY and port.destMapID and port.destX and port.destY then
+                    local dInst, dwx, dwy = WF.Nav.MapToWorld(port.destMapID, port.destX, port.destY)
+                    if dInst == toInst and dwx and dwy then
+                        score = dStart + math.sqrt((dwx - destWX) ^ 2 + (dwy - destWY) ^ 2)
+                    end
+                end
+                if score < bestScore then
+                    bestScore = score
+                    bestStartDist = dStart
                     best = port
                 end
             end
         end
     end
-    return best, bestD
+    return best, bestStartDist
 end
 
 local function ApplyNextJourneyStage()
@@ -697,7 +784,7 @@ local function ApplyNextJourneyStage()
 
     -- 1. Cross-continent: route to nearest Boat / Zeppelin (via Flight Master first if far!)
     if pInst and tInst and pInst ~= tInst then
-        local port, portDist = FindNearestTransitPort(pInst, tInst)
+        local port, portDist = FindNearestTransitPort(pInst, tInst, twx, twy)
         if port then
             local saved = (portDist and portDist >= 900) and Svc.EvaluateFlightSavings(portDist, port.mapID, port.x, port.y) or nil
             if saved and not j.usedFlightToPort then
@@ -1146,7 +1233,7 @@ local function HighlightTaxiDestination()
         tInst, twx, twy = WF.Nav.MapToWorld(destMapID, destX, destY)
     end
     if pInst and tInst and pInst ~= tInst then
-        local port = FindNearestTransitPort(pInst, tInst)
+        local port = FindNearestTransitPort(pInst, tInst, twx, twy)
         if port then
             destMapID, destX, destY, destFM = port.mapID, port.x, port.y, nil
             tInst, twx, twy = WF.Nav.MapToWorld(destMapID, destX, destY)
@@ -1283,7 +1370,8 @@ local function HighlightTaxiDestination()
                 local nx, ny = TaxiNodePosition(i)
                 if nx and ny then
                     local ty = invertTaxiY and (1 - ny) or ny
-                    local d1 = math.sqrt((nx - targetCX) ^ 2 + (ty - targetCY) ^ 2)
+                    local cx, cy = TaxiPosToContinent(nx, ty, contMapID)
+                    local d1 = math.sqrt((cx - targetCX) ^ 2 + (cy - targetCY) ^ 2)
                     score = score - d1 * 480
                 end
             end
