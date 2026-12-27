@@ -176,7 +176,7 @@ function Router.GetShoppingList()
         return false
     end
 
-    local function ProcessQuestItems(qId, qTitle, liveObjs, isUpcoming)
+    local function ProcessQuestItems(qId, qTitle, liveObjs, isUpcoming, checkFieldDrop)
         local q = DB.GetQuest and DB.GetQuest(qId)
         if not (q and type(q.objectives) == "table") then return end
         for idx, obj in ipairs(q.objectives) do
@@ -192,8 +192,8 @@ function Router.GetShoppingList()
                     if need <= 0 then need = 1 end
                     if have < need and not seenItem[itemID] then
                         local itRec = DB.GetItem and DB.GetItem(itemID)
-                        local skipForUpcoming = isUpcoming and HasZoneFieldDrop(itRec, activeMap)
-                        if not skipForUpcoming then
+                        local skipDrop = checkFieldDrop and HasZoneFieldDrop(itRec, activeMap)
+                        if not skipDrop then
                             local bestVendor = FindBestVendor(itRec)
                             -- Never suggest the Auction House for Quest items (classID 12), BoP (1), Quest-bound (4),
                             -- or database-flagged quest/dungeon drops — only true vendors or tradeable items!
@@ -203,7 +203,7 @@ function Router.GetShoppingList()
                                 local bindType = GetItemInfoFn and select(14, GetItemInfoFn(itemID)) or nil
                                 local isDbQuestItem = (itRec and (itRec.questItem == true or itRec.bop == true or itRec.bind == 1 or itRec.bind == 4))
                                 if (not isSelfFound) and (not isDbQuestItem) and classID ~= 12 and bindType ~= 1 and bindType ~= 4
-                                    and ((not isUpcoming) or (classID ~= nil)) then
+                                    and ((not checkFieldDrop) or (classID ~= nil)) then
                                     allowAuction = true
                                 end
                             end
@@ -233,13 +233,14 @@ function Router.GetShoppingList()
         end
     end
 
-    -- 1. Active incomplete passive-gather quests in the current route (always listed first)
+    -- 1. Active incomplete quests in the current route (always listed first).
+    --    Includes non-passive steps (e.g. 715 Liquid Stone) when a random ~1% world drop fooled objective resolution!
     if Router.steps and #Router.steps > 0 then
         for _, st in ipairs(Router.steps) do
-            if st and st.kind == "objective" and st.isPassiveGather and st.questID then
+            if st and st.kind == "objective" and st.questID then
                 seenQuest[st.questID] = true
                 local liveObjs = st.objs or (DB.GetLiveObjectives and DB.GetLiveObjectives(st.questID))
-                ProcessQuestItems(st.questID, st.title, liveObjs, false)
+                ProcessQuestItems(st.questID, st.title, liveObjs, false, not st.isPassiveGather)
             end
         end
     end
@@ -263,7 +264,7 @@ function Router.GetShoppingList()
         end
         table.sort(upcomingIds)
         for i = 1, #upcomingIds do
-            ProcessQuestItems(upcomingIds[i], nil, nil, true)
+            ProcessQuestItems(upcomingIds[i], nil, nil, true, true)
         end
     end
 
