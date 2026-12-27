@@ -148,11 +148,16 @@ local function ShowPinTooltip(anchor, step)
     local sameXY = (not step.x or not (mt and mt.x) or (((step.x - mt.x) ^ 2 + (step.y - mt.y) ^ 2) < 1.0))
     local isManual = mt and mt.questID == step.questID and mt.kind == step.kind and sameXY
     if isManual then
-        GameTooltip:AddLine(WF.L("Currently focused (Manual)", "Foco manual activo"), 0.45, 0.92, 0.85)
-        GameTooltip:AddLine(WF.L("Right-click: Return to automatic route", "Clic der: Volver a la ruta automática"), 0.78, 0.80, 0.85)
+        if mt.isSpotOverride then
+            GameTooltip:AddLine(WF.L("Selected camp (same quest)", "Campamento elegido (misma misión)"), 0.45, 0.92, 0.85)
+            GameTooltip:AddLine(WF.L("Right-click: Return to default camp", "Clic der: Volver al campamento por defecto"), 0.78, 0.80, 0.85)
+        else
+            GameTooltip:AddLine(WF.L("Currently focused (Manual)", "Foco manual activo"), 0.45, 0.92, 0.85)
+            GameTooltip:AddLine(WF.L("Right-click: Return to automatic route", "Clic der: Volver a la ruta automática"), 0.78, 0.80, 0.85)
+        end
     else
         GameTooltip:AddLine(WF.L("Left-click: Guide me here", "Clic izq: Llévame aquí"), 0.45, 0.92, 0.58)
-        if WF.Nav and WF.Nav.manualTarget then
+        if WF.Nav and WF.Nav.manualTarget and not WF.Nav.manualTarget.isSpotOverride then
             GameTooltip:AddLine(WF.L("Right-click: Return to automatic route", "Clic der: Volver a la ruta automática"), 0.78, 0.80, 0.85)
         end
     end
@@ -169,7 +174,13 @@ local function HandlePinClick(step, mouseBtn)
         end
     elseif mouseBtn == "LeftButton" then
         if WF.Nav then
-            WF.Nav.SetManualTarget(step)
+            local firstStep = WF.Router and WF.Router.steps and WF.Router.steps[1]
+            local isSpot = firstStep and firstStep.questID ~= nil
+                and step.questID == firstStep.questID and step.kind == firstStep.kind
+            local target = {}
+            for k, v in pairs(step) do target[k] = v end
+            target.isSpotOverride = isSpot and true or false
+            WF.Nav.SetManualTarget(target)
             if WF.GuideFrame then WF.GuideFrame.Refresh() end
             WF.Print(WF.L("Guiding to: |cFFFFFFFF", "Llevándote a: |cFFFFFFFF") .. tostring(step.title) .. "|r")
         end

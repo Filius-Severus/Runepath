@@ -1733,7 +1733,7 @@ function GF.Refresh()
     local isAutoTravel = (j and (j.isAuto or j.resumeGuide) and cur and cur.kind == "service") and true or false
     local isCurService = (cur and cur.kind == "service") and true or false
 
-    if N and N.manualTarget and not isAutoTravel then
+    if N and N.manualTarget and not N.manualTarget.isSpotOverride and not isAutoTravel then
         actions[#actions + 1] = {
             kind   = "manual",
             title  = WF.L("Manual Focus Active", "Foco manual activo"),

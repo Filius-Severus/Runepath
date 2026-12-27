@@ -166,13 +166,18 @@ function Nav.ResolveTarget()
             and (C_QuestLog and C_QuestLog.IsOnQuest) and not WF.Engine.IsOnQuest(qId)) and true or false
         local isObjNowReady = (qId and mt.kind == "objective"
             and WF.Engine.IsQuestReadyToTurnIn and WF.Engine.IsQuestReadyToTurnIn(qId)) and true or false
-        if isStaleFlight or isStaleAlly or isSkipped or isCompleted or isAcceptAlreadyOn or isLostQuest or isObjNowReady then
+        local firstStep = R and R.steps and R.steps[1]
+        local isStaleSpot = (mt.isSpotOverride and (
+            not firstStep or firstStep.questID ~= qId or firstStep.kind ~= mt.kind
+        )) and true or false
+        if isStaleFlight or isStaleAlly or isSkipped or isCompleted or isAcceptAlreadyOn
+            or isLostQuest or isObjNowReady or isStaleSpot then
             if WF.Log then
                 WF.Log("NAV", string.format("clear_stale_manual kind=%s svc=%s q=%s reason=%s",
                     tostring(mt.kind), tostring(mt.service), tostring(qId),
                     isStaleFlight and "flight" or isStaleAlly and "ally" or isSkipped and "skipped"
                         or isCompleted and "done" or isAcceptAlreadyOn and "onQuest"
-                        or isObjNowReady and "readyToTurnIn" or "lostQuest"))
+                        or isObjNowReady and "readyToTurnIn" or isStaleSpot and "spotChanged" or "lostQuest"))
             end
             Nav.manualTarget = nil
         else
