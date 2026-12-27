@@ -149,6 +149,9 @@ function Router.GetShoppingList()
 
     local function HasZoneFieldDrop(itRec, mapID)
         if not (itRec and mapID and type(itRec.sources) == "table") then return false end
+        -- Ignore huge world-drop tables (e.g. Healing Potion 929 dropped at ~1% by 200+ mobs):
+        -- those are AH/craft items, not targeted field farm objectives!
+        if (not itRec.questItem) and #itRec.sources > 20 then return false end
         local vendorSet = nil
         if type(itRec.vendors) == "table" and #itRec.vendors > 0 then
             vendorSet = {}
@@ -158,10 +161,14 @@ function Router.GetShoppingList()
             local src = itRec.sources[i]
             if src and src.id and (src.kind == "npc" or src.kind == "object") then
                 if not (src.kind == "npc" and vendorSet and vendorSet[src.id]) then
-                    local ent = (src.kind == "npc") and (DB.GetNPC and DB.GetNPC(src.id))
-                        or (DB.GetObject and DB.GetObject(src.id))
-                    if ent and type(ent.spawns) == "table" and ent.spawns[mapID] and #ent.spawns[mapID] >= 2 then
-                        return true
+                    local ch = src.chance and tonumber(src.chance) or nil
+                    local realisticDrop = itRec.questItem or (ch == nil) or (ch >= 10)
+                    if realisticDrop then
+                        local ent = (src.kind == "npc") and (DB.GetNPC and DB.GetNPC(src.id))
+                            or (DB.GetObject and DB.GetObject(src.id))
+                        if ent and type(ent.spawns) == "table" and ent.spawns[mapID] and #ent.spawns[mapID] >= 2 then
+                            return true
+                        end
                     end
                 end
             end
