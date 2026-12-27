@@ -12,7 +12,7 @@
 ## Notes-zhCN: 魔兽世界：Forever 独立原地升级指南。
 ## Notes-zhTW: 魔獸世界：Forever 獨立原地升級指南。
 ## Author: Filius-Severus
-## Version: 2.0
+## Version: 2.1
 ## X-License: GPL-3.0-or-later
 ## Dependencies: Runepath_Data
 ## OptionalDeps: Runepath_Nav
@@ -48,6 +48,8 @@ Nav\MinimapTrail.lua
 Nav\AtlasLens.lua
 Nav\WorldMapTrail.lua
 UI\Theme.lua
+UI\NpcPortrait.lua
+UI\VendorCard.lua
 UI\GuideFrame.lua
 UI\RadarFrame.lua
 UI\OrchestratorPopup.lua

@@ -12,7 +12,7 @@ WF.WelcomeFrame = Welcome
 local LOGO_TEX = "Interface\\AddOns\\Runepath\\Media\\welcome_logo.png"
 
 local frame = CreateFrame("Frame", "RunepathWelcomeFrame", UIParent, "BackdropTemplate")
-frame:SetSize(548, 678)
+frame:SetSize(548, 706)
 frame:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
 frame:SetFrameStrata("DIALOG")
 frame:SetFrameLevel(120)
@@ -113,7 +113,7 @@ end
 
 -- Card 2: Quick Setup (Difficulty Filter, Elites Toggle & Live Theme Preview)
 local setupCard = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-setupCard:SetSize(518, 244)
+setupCard:SetSize(518, 272)
 setupCard:SetPoint("TOP", introCard, "BOTTOM", 0, -10)
 
 local setupHdr = setupCard:CreateFontString(nil, "OVERLAY")

@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "2.0"
+WF.Version = "2.1"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -60,8 +60,8 @@ local DEFAULTS = {
     autoQuest        = true,       -- Auto-accept / auto-turn-in (hold Shift to pause)
     hereRadius       = 220,        -- Fixed optimal nearby detection radius (220 yd)
     -- Appearance
-    theme            = "nebula",
-    bgOpacity        = 0.94,
+    theme            = "codex",
+    bgOpacity        = 0.98,
     guideLocked      = false,
     guideShown       = true,
     guideExpanded    = false,      -- Tactical HUD drawer collapsed by default

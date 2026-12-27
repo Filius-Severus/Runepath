@@ -107,7 +107,7 @@ rail:SetColorTexture(0.88, 0.71, 0.31, 1.0)
 
 -- Borderless sleek left Action + Live Distance column with soft luminous wash
 local badge = CreateFrame("Frame", nil, frame)
-badge:SetSize(50, 54)
+badge:SetSize(50, 62)
 badge:SetPoint("LEFT", frame, "LEFT", 7, 0)
 
 local badgeWash = frame:CreateTexture(nil, "ARTWORK", nil, -5)
@@ -131,10 +131,58 @@ end
 local badgeGlyph = badge:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(badgeGlyph, 18, "OUTLINE")
 badgeGlyph:SetPoint("TOP", badge, "TOP", 0, -4)
+badgeGlyph:Hide()
+
+-- Crisp 40x40 HD semantic icon medallion (crossed swords / ! / ? / corpse / compass)
+local badgeBox = CreateFrame("Frame", nil, badge, "BackdropTemplate")
+badgeBox:SetSize(40, 40)
+badgeBox:SetPoint("TOP", badge, "TOP", 0, -3)
+local badgeIcon = badgeBox:CreateTexture(nil, "ARTWORK")
+badgeIcon:SetSize(28, 28)
+badgeIcon:SetPoint("CENTER", badgeBox, "CENTER", 0, 0)
+
+local KIND_ICON_MAP = {
+    corpse    = "Interface\\AddOns\\Runepath\\Media\\pin_corpse.png",
+    service   = "Interface\\AddOns\\Runepath\\Media\\icon_compass.png",
+    turnin    = "Interface\\AddOns\\Runepath\\Media\\pin_turnin.png",
+    accept    = "Interface\\AddOns\\Runepath\\Media\\pin_accept.png",
+    objective = "Interface\\AddOns\\Runepath\\Media\\lens_kill.png",
+}
+
+local function UpdateBadgeEmblem(kind, col, p)
+    local tex = KIND_ICON_MAP[kind]
+    if tex then
+        badgeIcon:SetTexture(tex)
+        local isBigRing = (kind == "accept" or kind == "turnin" or kind == "corpse")
+        local sz = isBigRing and 32 or 26
+        badgeIcon:SetSize(sz, sz)
+        if p and p.isLight then
+            WF.Theme.StyleBox(badgeBox, { 0.36, 0.23, 0.11, 0.96 }, { 0.80, 0.60, 0.24, 0.98 }, 0.96)
+            badgeIcon:SetVertexColor(
+                math.min(1, (col and col[1] or 0.95) * 0.45 + 0.55),
+                math.min(1, (col and col[2] or 0.82) * 0.45 + 0.55),
+                math.min(1, (col and col[3] or 0.45) * 0.45 + 0.45),
+                1.0
+            )
+        else
+            local c = col or (p and p.accent) or { 0.88, 0.71, 0.31, 1.0 }
+            WF.Theme.StyleBox(badgeBox, { c[1] * 0.18, c[2] * 0.18, c[3] * 0.18, 0.92 }, c, 0.94)
+            badgeIcon:SetVertexColor(c[1], c[2], c[3], 1.0)
+        end
+        badgeGlyph:Hide()
+        badgeBox:Show()
+    else
+        badgeBox:Hide()
+        badgeGlyph:Show()
+    end
+end
+
+-- Live 3D NPC Portrait well (replaces medallion cleanly when an NPC creature model is available)
+local npcPortrait = WF.NpcPortrait and WF.NpcPortrait.Create and WF.NpcPortrait.Create(badge, badgeBox) or nil
 
 local badgeDist = badge:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(badgeDist, 11.5)
-badgeDist:SetPoint("BOTTOM", badge, "BOTTOM", 0, 4)
+badgeDist:SetPoint("BOTTOM", badge, "BOTTOM", 0, -2)
 
 -- Delicate 1px vertical hairline separating badge from mission info (anchored to frame top/bottom so text never drifts down!)
 local vDiv = frame:CreateTexture(nil, "ARTWORK")
@@ -167,14 +215,29 @@ local function CreateHudIconBtn(parent, texPath, isDanger)
         local p = WF.Theme.Get()
         local op = math.max(0.65, WF.Theme.GetOpacity())
         if self._danger then
-            WF.Theme.StyleBox(self, { 0.22, 0.06, 0.07, 0.88 }, p.danger, op * 0.90)
-            self.icon:SetVertexColor(1.0, 0.56, 0.54, 0.95)
+            if p.isLight then
+                WF.Theme.StyleBox(self, { 0.54, 0.14, 0.12, 0.96 }, { 0.86, 0.38, 0.32, 0.98 }, 0.98)
+                self.icon:SetVertexColor(1.0, 0.90, 0.86, 1.0)
+            else
+                WF.Theme.StyleBox(self, { 0.22, 0.06, 0.07, 0.88 }, p.danger, op * 0.90)
+                self.icon:SetVertexColor(1.0, 0.56, 0.54, 0.95)
+            end
         elseif self._active then
-            WF.Theme.StyleBox(self, { p.accent[1] * 0.24, p.accent[2] * 0.24, p.accent[3] * 0.24, 0.95 }, p.accent, op)
-            self.icon:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 1.0)
+            if p.isLight then
+                WF.Theme.StyleBox(self, { 0.58, 0.38, 0.11, 0.98 }, { 0.90, 0.72, 0.34, 1.0 }, 0.98)
+                self.icon:SetVertexColor(1.0, 0.96, 0.82, 1.0)
+            else
+                WF.Theme.StyleBox(self, { p.accent[1] * 0.24, p.accent[2] * 0.24, p.accent[3] * 0.24, 0.95 }, p.accent, op)
+                self.icon:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 1.0)
+            end
         else
-            WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
-            self.icon:SetVertexColor(p.textDim[1], p.textDim[2], p.textDim[3], 0.95)
+            if p.isLight then
+                WF.Theme.StyleBox(self, { 0.36, 0.23, 0.11, 0.96 }, { 0.78, 0.57, 0.22, 0.96 }, 0.96)
+                self.icon:SetVertexColor(0.99, 0.91, 0.68, 1.0)
+            else
+                WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
+                self.icon:SetVertexColor(p.textDim[1], p.textDim[2], p.textDim[3], 0.95)
+            end
         end
     end
 
@@ -313,8 +376,14 @@ btnWowhead.lbl = whBtnLbl
 btnWowhead.ApplyTheme = function(self)
     local p = WF.Theme.Get()
     local op = math.max(0.65, WF.Theme.GetOpacity())
-    WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
-    self.lbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    if p.isLight then
+        WF.Theme.StyleBox(self, { 0.36, 0.23, 0.11, 0.96 }, { 0.78, 0.57, 0.22, 0.96 }, 0.96)
+        self.lbl:SetTextColor(0.99, 0.91, 0.68)
+        WF.Theme.ApplyFontShadow(self.lbl, false)
+    else
+        WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
+        self.lbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    end
 end
 btnWowhead:SetScript("OnEnter", function(self)
     local p = WF.Theme.Get()
@@ -506,15 +575,24 @@ btnHelp:SetSize(20, 16)
 btnHelp:SetPoint("TOP", btnWowhead, "BOTTOM", 0, -4)
 btnHelp:SetFrameLevel((frame:GetFrameLevel() or 5) + 4)
 local helpBtnLbl = btnHelp:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(helpBtnLbl, 11, "OUTLINE")
-helpBtnLbl:SetPoint("CENTER", 0, 0)
+WF.Theme.SetFont(helpBtnLbl, 10.5, "OUTLINE")
+helpBtnLbl:SetSize(20, 16)
+helpBtnLbl:SetPoint("CENTER", btnHelp, "CENTER", 0.5, -0.5)
+helpBtnLbl:SetJustifyH("CENTER")
+helpBtnLbl:SetJustifyV("MIDDLE")
 helpBtnLbl:SetText("?")
 btnHelp.lbl = helpBtnLbl
 btnHelp.ApplyTheme = function(self)
     local p = WF.Theme.Get()
     local op = math.max(0.65, WF.Theme.GetOpacity())
-    WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
-    self.lbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    if p.isLight then
+        WF.Theme.StyleBox(self, { 0.36, 0.23, 0.11, 0.96 }, { 0.78, 0.57, 0.22, 0.96 }, 0.96)
+        self.lbl:SetTextColor(0.99, 0.91, 0.68)
+        WF.Theme.ApplyFontShadow(self.lbl, false)
+    else
+        WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
+        self.lbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    end
     if helpPopup:IsShown() then ApplyHelpPopupTheme() end
 end
 btnHelp:SetScript("OnEnter", function(self)
@@ -584,12 +662,21 @@ btnPause.ApplyTheme = function(self)
         playIcon:SetVertexColor(amber[1], amber[2], amber[3], 1.0)
         playIcon:Show()
     else
-        WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
-        playIcon:Hide()
-        pauseBarL:SetColorTexture(p.textDim[1], p.textDim[2], p.textDim[3], 0.95)
-        pauseBarR:SetColorTexture(p.textDim[1], p.textDim[2], p.textDim[3], 0.95)
-        pauseBarL:Show()
-        pauseBarR:Show()
+        if p.isLight then
+            WF.Theme.StyleBox(self, { 0.36, 0.23, 0.11, 0.96 }, { 0.78, 0.57, 0.22, 0.96 }, 0.96)
+            playIcon:Hide()
+            pauseBarL:SetColorTexture(0.99, 0.91, 0.68, 1.0)
+            pauseBarR:SetColorTexture(0.99, 0.91, 0.68, 1.0)
+            pauseBarL:Show()
+            pauseBarR:Show()
+        else
+            WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
+            playIcon:Hide()
+            pauseBarL:SetColorTexture(p.textDim[1], p.textDim[2], p.textDim[3], 0.95)
+            pauseBarR:SetColorTexture(p.textDim[1], p.textDim[2], p.textDim[3], 0.95)
+            pauseBarL:Show()
+            pauseBarR:Show()
+        end
     end
 end
 
@@ -1291,11 +1378,70 @@ function GF.ApplyTheme()
     local boxBorder = orchOn and BlendGold(p.border, 0.62) or p.border
     local boxAccent = orchOn and BlendGold(p.accent, 0.55) or p.accent
 
-    WF.Theme.StyleBox(frame, boxBg, boxBorder, op)
-    WF.Theme.ApplyArt(bgArt, op)
-    WF.Theme.ApplyGlassSheen(frame, boxAccent, orchOn and 0.30 or 0.22)
+    local padX = p.isLight and 8 or 6
+    local padY = p.isLight and 8 or 6
+    local divX = p.isLight and 62 or 60
+    local divY = p.isLight and 10 or 10
 
-    if orchOn then
+    badge:ClearAllPoints()
+    badge:SetPoint("LEFT", frame, "LEFT", p.isLight and 9 or 7, 0)
+    vDiv:ClearAllPoints()
+    vDiv:SetPoint("TOPLEFT", frame, "TOPLEFT", divX, -divY)
+    vDiv:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", divX, divY)
+    btnSkip:ClearAllPoints()
+    btnSkip:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -padX, -padY)
+    if not (WF.db and WF.db.routePaused) then
+        frame:SetWidth(p.isLight and 352 or 348)
+    end
+
+    -- Use crisp fixed walnut-leather border + un-stretched parchment (codex.png) so tall HUDs never distort!
+    local useBorder = p.isLight and { 0.36, 0.22, 0.10, 0.98 } or boxBorder
+    WF.Theme.StyleBox(frame, boxBg, useBorder, op)
+    if p.isLight then
+        bgArt:SetTexCoord(0.0, 1.0, 0.0, 1.0)
+        bgArt:SetPoint("TOPLEFT", frame, "TOPLEFT", 3, -3)
+        bgArt:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -3, 3)
+        WF.Theme.ApplyArt(bgArt, op, false)
+        rail:Hide()
+        badgeWash:Hide()
+        if not frame._rpBrassTrim then
+            local t = {}
+            for k = 1, 4 do
+                local l = frame:CreateTexture(nil, "OVERLAY", nil, 3)
+                l:SetColorTexture(0.76, 0.56, 0.22, 0.85)
+                t[k] = l
+            end
+            t[1]:SetHeight(1); t[1]:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -4); t[1]:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -4)
+            t[2]:SetHeight(1); t[2]:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 4, 4); t[2]:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -4, 4)
+            t[3]:SetWidth(1);  t[3]:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -4); t[3]:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 4, 4)
+            t[4]:SetWidth(1);  t[4]:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -4); t[4]:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -4, 4)
+            frame._rpBrassTrim = t
+        end
+        for k = 1, 4 do frame._rpBrassTrim[k]:Show() end
+    else
+        bgArt:SetTexCoord(0.0, 1.0, 0.25, 0.75)
+        bgArt:SetPoint("TOPLEFT", frame, "TOPLEFT", 3, -3)
+        bgArt:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -3, 3)
+        WF.Theme.ApplyArt(bgArt, op, false)
+        if frame._rpBrassTrim then
+            for k = 1, 4 do frame._rpBrassTrim[k]:Hide() end
+        end
+        if not (WF.db and WF.db.routePaused) then
+            rail:Show()
+            badgeWash:Show()
+        end
+    end
+    WF.Theme.ApplyGlassSheen(frame, boxAccent, p.isLight and 0.06 or (orchOn and 0.30 or 0.22))
+    if npcPortrait and npcPortrait.ApplyTheme then npcPortrait:ApplyTheme() end
+    WF.Theme.ApplyFontShadow(zoneMeta, p.isLight)
+    WF.Theme.ApplyFontShadow(missionTitle, p.isLight)
+    WF.Theme.ApplyFontShadow(missionDetail, p.isLight)
+    WF.Theme.ApplyFontShadow(missionSummary, p.isLight)
+    WF.Theme.ApplyFontShadow(badgeDist, p.isLight)
+    WF.Theme.ApplyFontShadow(coHeaderLbl, p.isLight)
+    WF.Theme.ApplyFontShadow(badgeGlyph, p.isLight)
+
+    if orchOn and not p.cardArt then
         if CreateColor and orchCrownLine.SetGradient then
             local edgeC = CreateColor(boxAccent[1], boxAccent[2], boxAccent[3], 0.90)
             local midC  = CreateColor(ORCH_GOLD[1], ORCH_GOLD[2], ORCH_GOLD[3], 0.42)
@@ -1332,10 +1478,14 @@ function GF.ApplyTheme()
     for i = 1, MAX_COLOCATED do
         if coBlocks[i].div then StyleHairline(coBlocks[i].div, false) end
     end
-    zoneMeta:SetTextColor(orchOn and 0.96 or p.textDim[1], orchOn and 0.87 or p.textDim[2], orchOn and 0.66 or p.textDim[3])
+    zoneMeta:SetTextColor(
+        p.isLight and p.textDim[1] or (orchOn and 0.96 or p.textDim[1]),
+        p.isLight and p.textDim[2] or (orchOn and 0.87 or p.textDim[2]),
+        p.isLight and p.textDim[3] or (orchOn and 0.66 or p.textDim[3])
+    )
     missionTitle:SetTextColor(p.text[1], p.text[2], p.text[3])
     missionDetail:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
-    missionSummary:SetTextColor(0.68, 0.74, 0.82)
+    missionSummary:SetTextColor(p.isLight and 0.38 or 0.68, p.isLight and 0.25 or 0.74, p.isLight and 0.13 or 0.82)
     progFill:SetColorTexture(boxAccent[1], boxAccent[2], boxAccent[3], 0.95)
 
     btnRadar:ApplyTheme()
@@ -1367,6 +1517,7 @@ function GF.Refresh()
         orchCrownLine:Hide()
         orchFootLine:Hide()
         badge:Hide()
+        if npcPortrait and npcPortrait.HidePortrait then npcPortrait:HidePortrait() end
         badgeWash:Hide()
         vDiv:Hide()
         progBg:Hide()
@@ -1433,6 +1584,7 @@ function GF.Refresh()
         SetBadgeWashColor(p.accent)
         badgeGlyph:SetText("»")
         badgeGlyph:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+        UpdateBadgeEmblem("service", p.accent, p)
         badgeDist:SetText("...")
         badgeDist:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
         zoneMeta:SetText("RUNEPATH  •  " .. WF.L("STARTING", "INICIANDO"))
@@ -1454,7 +1606,7 @@ function GF.Refresh()
         offGuideBtn:Hide()
         local titleH = math.max(15, missionTitle:GetStringHeight() or 15)
         local detH = math.max(13, missionDetail:GetStringHeight() or 13)
-        frame:SetHeight(math.max(100, math.ceil(46 + titleH + detH)))
+        frame:SetHeight(math.max(100, math.ceil((p.isLight and 50 or 46) + titleH + detH)))
         return
     end
 
@@ -1492,7 +1644,7 @@ function GF.Refresh()
         btnPause:SetSize(20, 16)
         btnPause:SetPoint("TOPRIGHT", btnParty, "BOTTOMRIGHT", 0, -4)
         btnPause:ApplyTheme()
-        frame:SetWidth(348)
+        frame:SetWidth(p.isLight and 352 or 348)
         zoneMeta:ClearAllPoints()
         zoneMeta:SetPoint("TOPLEFT", vDiv, "TOPRIGHT", 9, 1)
         zoneMeta:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
@@ -1526,9 +1678,14 @@ function GF.Refresh()
         SetBadgeWashColor(railCol)
         badgeGlyph:SetText(glyph)
         badgeGlyph:SetTextColor(col[1], col[2], col[3])
+        UpdateBadgeEmblem(cur.kind, col, p)
+        if npcPortrait and npcPortrait.SetTarget then
+            npcPortrait:SetTarget(cur, col, glyph)
+        end
         badgeDist:SetTextColor(p.text[1], p.text[2], p.text[3])
 
-        local lvlTag = cur.level and (" |cFF8E96A4[" .. cur.level .. "]|r") or ""
+        local lvlColor = p.isLight and "|cFF6B4A28" or "|cFF8E96A4"
+        local lvlTag = cur.level and (" " .. lvlColor .. "[" .. cur.level .. "]|r") or ""
         local newStepKey = tostring(cur.kind or "") .. ":" .. tostring(cur.questID or 0) .. ":" .. tostring(cur.title or "")
         missionTitle:ClearAllPoints()
         missionTitle:SetPoint("TOPLEFT", progBg, "BOTTOMLEFT", 0, -5)
@@ -1607,9 +1764,9 @@ function GF.Refresh()
         if #lines == 0 then
             lines[1] = WF.L("Follow active waypoint", "Sigue el marcador activo")
         end
-        missionDetail:SetText(table.concat(lines, "\n"))
+        missionDetail:SetText(WF.Theme.TintInline(table.concat(lines, "\n")))
         if #subLines > 0 then
-            missionSummary:SetText(table.concat(subLines, "\n"))
+            missionSummary:SetText(WF.Theme.TintInline(table.concat(subLines, "\n")))
             summaryDiv:Show()
             missionSummary:Show()
         else
@@ -1665,7 +1822,9 @@ function GF.Refresh()
                         blk.txt:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
                         coExtraH = coExtraH + 4
                     end
-                    blk.txt:SetText("|cFFE6ECF5" .. (co.title or "") .. "|r" .. progTxt)
+                    local titleHex = p.isLight and "|cFF261408" or "|cFFE6ECF5"
+                    blk.txt:SetText(WF.Theme.TintInline(titleHex .. (co.title or "") .. "|r" .. progTxt))
+                    WF.Theme.ApplyFontShadow(blk.txt, p.isLight)
                     blk.txt:Show()
                     coExtraH = coExtraH + math.max(14, blk.txt:GetStringHeight() or 14)
                     prevAnchor = blk.txt
@@ -1688,6 +1847,7 @@ function GF.Refresh()
         SetBadgeWashColor(p.accent)
         badgeGlyph:SetText("WF")
         badgeGlyph:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+        UpdateBadgeEmblem("service", p.accent, p)
         missionTitle:SetText(WF.L("Pick a zone in Radar (/rp)", "Elige una zona en el Radar (/rp)"))
         missionDetail:SetText(WF.L("Click 'WF' on the right to start.", "Pulsa 'WF' a la derecha para empezar."))
         missionSummary:SetText("")
@@ -1708,7 +1868,7 @@ function GF.Refresh()
     local dH = math.max(14, missionDetail:GetStringHeight() or 14)
     local sH = missionSummary:IsShown() and (math.max(13, missionSummary:GetStringHeight() or 13) + 12) or 0
     local cH = frame._coExtraH or 0
-    frame:SetHeight(math.max(100, math.ceil(46 + tH + dH + sH + cH)))
+    frame:SetHeight(math.max(100, math.ceil((p.isLight and 50 or 46) + tH + dH + sH + cH)))
 
     -- Top floating pill: Manual Focus > Cross-Continent/Long Travel > Repair/Bags Alert > "While you're here"
     nearPill._alert = nil
@@ -2056,38 +2216,51 @@ end
 
 local function StyleModePill()
     local p = WF.Theme.Get()
-    local op = math.max(0.55, WF.Theme.GetOpacity() * 0.90)
+    local op = math.max(p.isLight and 0.90 or 0.55, WF.Theme.GetOpacity() * 0.92)
     local cur = GetActiveModeId()
     local orchOn = (cur == "orch")
-    WF.Theme.StyleBox(modePill, orchOn and BlendGold(p.header, 0.16) or p.header, orchOn and BlendGold(p.border, 0.55) or p.border, op)
+    local surf = p.surface or p.header
+    local pillBg = p.isLight and { 0.89, 0.82, 0.67, 0.94 } or (orchOn and BlendGold(surf, 0.16) or surf)
+    local pillBdr = orchOn and (p.isLight and { 0.56, 0.36, 0.10, 0.95 } or BlendGold(p.border, 0.55)) or p.border
+    WF.Theme.StyleBox(modePill, pillBg, pillBdr, op)
 
     local idleBg  = { p.bg[1], p.bg[2], p.bg[3], 0.0 }
     local idleBdr = { 0, 0, 0, 0 }
-    local actBg   = { p.accent[1] * 0.28, p.accent[2] * 0.28, p.accent[3] * 0.28, 0.96 }
-    local goldBg  = { ORCH_GOLD[1] * 0.28, ORCH_GOLD[2] * 0.28, ORCH_GOLD[3] * 0.28, 0.96 }
+    local actBg   = p.isLight and { 0.43, 0.28, 0.13, 0.96 } or { p.accent[1] * 0.28, p.accent[2] * 0.28, p.accent[3] * 0.28, 0.96 }
+    local actBdr  = p.isLight and { 0.86, 0.66, 0.28, 1.00 } or p.accent
+    local goldBg  = p.isLight and { 0.46, 0.30, 0.13, 0.96 } or { ORCH_GOLD[1] * 0.28, ORCH_GOLD[2] * 0.28, ORCH_GOLD[3] * 0.28, 0.96 }
+    local goldBdr = p.isLight and { 0.88, 0.68, 0.28, 1.00 } or ORCH_GOLD
+    local idleR, idleG, idleB = p.isLight and 0.26 or p.textDim[1], p.isLight and 0.16 or p.textDim[2], p.isLight and 0.07 or p.textDim[3]
+
+    for _, fs in ipairs({ modeTxtManual, modeTxtAuto, modeTxtOrch }) do
+        WF.Theme.ApplyFontShadow(fs, p.isLight)
+    end
 
     if cur == "manual" then
-        WF.Theme.StyleBox(modeBtnManual, actBg, p.accent, 0.96)
-        modeTxtManual:SetTextColor(p.text[1], p.text[2], p.text[3])
+        WF.Theme.StyleBox(modeBtnManual, actBg, actBdr, 0.96)
+        modeTxtManual:SetTextColor(p.isLight and 0.99 or p.text[1], p.isLight and 0.90 or p.text[2], p.isLight and 0.66 or p.text[3])
+        WF.Theme.ApplyFontShadow(modeTxtManual, false)
     else
         WF.Theme.StyleBox(modeBtnManual, idleBg, idleBdr, 0)
-        modeTxtManual:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+        modeTxtManual:SetTextColor(idleR, idleG, idleB)
     end
 
     if cur == "zones" then
-        WF.Theme.StyleBox(modeBtnAuto, actBg, p.accent, 0.96)
-        modeTxtAuto:SetTextColor(p.text[1], p.text[2], p.text[3])
+        WF.Theme.StyleBox(modeBtnAuto, actBg, actBdr, 0.96)
+        modeTxtAuto:SetTextColor(p.isLight and 0.99 or p.text[1], p.isLight and 0.90 or p.text[2], p.isLight and 0.66 or p.text[3])
+        WF.Theme.ApplyFontShadow(modeTxtAuto, false)
     else
         WF.Theme.StyleBox(modeBtnAuto, idleBg, idleBdr, 0)
-        modeTxtAuto:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+        modeTxtAuto:SetTextColor(idleR, idleG, idleB)
     end
 
     if cur == "orch" then
-        WF.Theme.StyleBox(modeBtnOrch, goldBg, ORCH_GOLD, 0.96)
-        modeTxtOrch:SetTextColor(1.0, 0.92, 0.68)
+        WF.Theme.StyleBox(modeBtnOrch, goldBg, goldBdr, 0.96)
+        modeTxtOrch:SetTextColor(1.0, 0.92, 0.66)
+        WF.Theme.ApplyFontShadow(modeTxtOrch, false)
     else
         WF.Theme.StyleBox(modeBtnOrch, idleBg, idleBdr, 0)
-        modeTxtOrch:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+        modeTxtOrch:SetTextColor(idleR, idleG, idleB)
     end
 end
 
@@ -2498,19 +2671,27 @@ end
 
 local function StyleServicesDock()
     local p = WF.Theme.Get()
-    local op = math.max(0.55, WF.Theme.GetOpacity() * 0.90)
+    local op = math.max(p.isLight and 0.90 or 0.55, WF.Theme.GetOpacity() * 0.92)
     local orchOn = IsOrchVisualActive()
-    local dHeader = orchOn and BlendGold(p.header, 0.16) or p.header
-    local dBorder = orchOn and BlendGold(p.border, 0.55) or p.border
-    local dAccent = orchOn and BlendGold(p.accent, 0.52) or p.accent
+    local surf = p.surface or p.header
+    local dHeader = p.isLight and { 0.89, 0.82, 0.67, 0.94 } or (orchOn and BlendGold(surf, 0.16) or surf)
+    local dBorder = orchOn and (p.isLight and { 0.56, 0.36, 0.10, 0.95 } or BlendGold(p.border, 0.55)) or p.border
+    local dAccent = orchOn and (p.isLight and { 0.52, 0.30, 0.06, 1.0 } or BlendGold(p.accent, 0.52)) or p.accent
     local open = svcMenu:IsShown() or plUI.subMenu:IsShown()
     if open then
-        WF.Theme.StyleBox(svcDockBtn, { dAccent[1] * 0.24, dAccent[2] * 0.24, dAccent[3] * 0.24, 0.95 }, dAccent, math.max(0.70, op))
-        svcDockTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
+        if p.isLight then
+            WF.Theme.StyleBox(svcDockBtn, { 0.27, 0.17, 0.08, 0.96 }, { 0.74, 0.53, 0.19, 0.98 }, 0.96)
+            svcDockTxt:SetTextColor(0.99, 0.90, 0.66)
+            WF.Theme.ApplyFontShadow(svcDockTxt, false)
+        else
+            WF.Theme.StyleBox(svcDockBtn, { dAccent[1] * 0.24, dAccent[2] * 0.24, dAccent[3] * 0.24, 0.95 }, dAccent, math.max(0.70, op))
+            svcDockTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
+        end
         svcDockTxt:SetText(WF.L("Services", "Servicios"))
     else
         WF.Theme.StyleBox(svcDockBtn, dHeader, dBorder, op)
         svcDockTxt:SetTextColor(dAccent[1], dAccent[2], dAccent[3])
+        WF.Theme.ApplyFontShadow(svcDockTxt, p.isLight)
         svcDockTxt:SetText(WF.L("Services", "Servicios"))
     end
     WF.Theme.StyleBox(svcMenu, orchOn and BlendGold(p.bg, 0.14) or p.bg, dAccent, math.max(0.84, WF.Theme.GetOpacity()))
@@ -2663,10 +2844,18 @@ function GF.UpdateXpStrip()
     end
 
     local p = WF.Theme.Get()
-    local op = math.max(0.45, WF.Theme.GetOpacity() * 0.85)
+    local op = math.max(p.isLight and 0.90 or 0.45, WF.Theme.GetOpacity() * 0.90)
     local orchOn = IsOrchVisualActive()
-    WF.Theme.StyleBox(xpPill, orchOn and BlendGold(p.header, 0.16) or p.header, orchOn and BlendGold(p.border, 0.55) or p.border, op)
-    xpTxt:SetTextColor(orchOn and 0.94 or p.textDim[1], orchOn and 0.85 or p.textDim[2], orchOn and 0.64 or p.textDim[3])
+    local surf = p.surface or p.header
+    local xpBg = p.isLight and { 0.89, 0.82, 0.67, 0.94 } or (orchOn and BlendGold(surf, 0.16) or surf)
+    local xpBdr = orchOn and (p.isLight and { 0.56, 0.36, 0.10, 0.95 } or BlendGold(p.border, 0.55)) or p.border
+    WF.Theme.StyleBox(xpPill, xpBg, xpBdr, op)
+    xpTxt:SetTextColor(
+        p.isLight and 0.22 or (orchOn and 0.94 or p.textDim[1]),
+        p.isLight and 0.13 or (orchOn and 0.85 or p.textDim[2]),
+        p.isLight and 0.06 or (orchOn and 0.64 or p.textDim[3])
+    )
+    WF.Theme.ApplyFontShadow(xpTxt, p.isLight)
 
     local pct = math.floor((cur / maxXP) * 100 + 0.5)
     local now = GetTime and GetTime() or 0

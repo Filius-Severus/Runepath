@@ -107,22 +107,28 @@ f:SetScript("OnUpdate", function(_, dt)
     end
 
     local p = WF.Theme.Get()
+    -- Floating world-space arrow ALWAYS uses bright high-contrast colors even on light parchment themes!
+    local aText   = p.isLight and { 0.99, 0.95, 0.84, 1.0 } or p.text
+    local aDim    = p.isLight and { 0.88, 0.80, 0.64, 1.0 } or p.textDim
+    local aAccent = p.isLight and { 0.98, 0.80, 0.36, 1.0 } or p.accent
+    local aOk     = p.isLight and { 0.36, 0.92, 0.56, 1.0 } or p.ok
+
     local curLbl = t.title or ""
     if curLbl ~= lastLabel then
         lastLabel = curLbl
         labelText:SetText(curLbl)
-        labelText:SetTextColor(p.text[1], p.text[2], p.text[3])
     end
+    labelText:SetTextColor(aText[1], aText[2], aText[3])
 
     if not N.distance then
         ptr:SetRotation(0)
-        ptr:SetVertexColor(p.textDim[1], p.textDim[2], p.textDim[3], 0.65)
+        ptr:SetVertexColor(aDim[1], aDim[2], aDim[3], 0.65)
         local zName = WF.Data.GetMapName(t.mapID)
         if zName ~= lastDistStr then
             lastDistStr = zName
             distText:SetText(zName)
-            distText:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
         end
+        distText:SetTextColor(aDim[1], aDim[2], aDim[3])
         arriveGlow:Hide()
         return
     end
@@ -130,15 +136,15 @@ f:SetScript("OnUpdate", function(_, dt)
     if N.arrived then
         pulseT = pulseT + stepDt * 4
         local a = 0.25 + 0.20 * math.sin(pulseT)
-        arriveGlow:SetVertexColor(p.ok[1], p.ok[2], p.ok[3], a)
+        arriveGlow:SetVertexColor(aOk[1], aOk[2], aOk[3], a)
         arriveGlow:Show()
-        ptr:SetVertexColor(p.ok[1], p.ok[2], p.ok[3], 1.0)
+        ptr:SetVertexColor(aOk[1], aOk[2], aOk[3], 1.0)
         local arrStr = WF.L("Arrived", "Llegaste")
         if arrStr ~= lastDistStr then
             lastDistStr = arrStr
             distText:SetText(arrStr)
-            distText:SetTextColor(p.ok[1], p.ok[2], p.ok[3])
         end
+        distText:SetTextColor(aOk[1], aOk[2], aOk[3])
     else
         arriveGlow:Hide()
         local ang = N.angle or 0
@@ -160,11 +166,11 @@ f:SetScript("OnUpdate", function(_, dt)
         isBehind = (deg > 120) or (isBehind and deg >= 100)
         local alpha = isBehind and 0.68 or 1.0
         if N.distance <= 45 then
-            ptr:SetVertexColor(p.ok[1], p.ok[2], p.ok[3], alpha)
-            distText:SetTextColor(p.ok[1], p.ok[2], p.ok[3], math.max(0.65, alpha))
+            ptr:SetVertexColor(aOk[1], aOk[2], aOk[3], alpha)
+            distText:SetTextColor(aOk[1], aOk[2], aOk[3], math.max(0.75, alpha))
         else
-            ptr:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], alpha)
-            distText:SetTextColor(p.accent[1], p.accent[2], p.accent[3], math.max(0.65, alpha))
+            ptr:SetVertexColor(aAccent[1], aAccent[2], aAccent[3], alpha)
+            distText:SetTextColor(aAccent[1], aAccent[2], aAccent[3], math.max(0.75, alpha))
         end
 
         local distYd = math.floor(N.distance + 0.5)
@@ -236,4 +242,9 @@ end)
 
 WF.On("NAV_TARGET_CHANGED", function()
     Arrow.RefreshVisibility()
+end)
+
+WF.On("THEME_CHANGED", function()
+    lastLabel = nil
+    lastDistStr = nil
 end)

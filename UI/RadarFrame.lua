@@ -53,12 +53,21 @@ local function CreateNavTab(parent, w, h, text)
         local p = WF.Theme.Get()
         local op = math.max(0.70, WF.Theme.GetOpacity())
         if self._active then
-            WF.Theme.StyleBox(self, { p.accent[1] * 0.22, p.accent[2] * 0.22, p.accent[3] * 0.22, 0.95 }, p.accent, op)
-            self.label:SetTextColor(p.text[1], p.text[2], p.text[3])
-            self.glow:SetColorTexture(p.accent[1], p.accent[2], p.accent[3], 0.95)
+            if p.isLight then
+                WF.Theme.StyleBox(self, { 0.43, 0.28, 0.13, 0.96 }, { 0.86, 0.66, 0.28, 1.00 }, math.max(0.94, op))
+                self.label:SetTextColor(1.00, 0.95, 0.78)
+                WF.Theme.ApplyFontShadow(self.label, false)
+                self.glow:SetColorTexture(0.95, 0.78, 0.36, 0.95)
+            else
+                WF.Theme.StyleBox(self, { p.accent[1] * 0.22, p.accent[2] * 0.22, p.accent[3] * 0.22, 0.95 }, p.accent, op)
+                self.label:SetTextColor(p.text[1], p.text[2], p.text[3])
+                WF.Theme.ApplyFontShadow(self.label, false)
+                self.glow:SetColorTexture(p.accent[1], p.accent[2], p.accent[3], 0.95)
+            end
         else
             WF.Theme.StyleBox(self, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 0)
-            self.label:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+            self.label:SetTextColor(p.isLight and 0.22 or p.textDim[1], p.isLight and 0.13 or p.textDim[2], p.isLight and 0.06 or p.textDim[3])
+            WF.Theme.ApplyFontShadow(self.label, p.isLight)
             self.glow:SetColorTexture(0, 0, 0, 0)
         end
     end
@@ -71,8 +80,9 @@ local function CreateNavTab(parent, w, h, text)
     btn:SetScript("OnEnter", function(self)
         if not self._active then
             local p = WF.Theme.Get()
-            WF.Theme.StyleBox(self, p.cardHover, p.border, 0.72)
+            WF.Theme.StyleBox(self, p.cardHover, p.border, p.isLight and 0.88 or 0.72)
             self.label:SetTextColor(p.text[1], p.text[2], p.text[3])
+            WF.Theme.ApplyFontShadow(self.label, p.isLight)
         end
     end)
     btn:SetScript("OnLeave", function(self)
@@ -86,7 +96,7 @@ end
 -- Main Window (Compact 512 x 548)
 -- =============================================================================
 local frame = CreateFrame("Frame", "RunepathRadarFrame", UIParent, "BackdropTemplate")
-frame:SetSize(512, 576)
+frame:SetSize(512, 604)
 frame:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
 frame:SetFrameStrata("DIALOG")
 frame:SetClampedToScreen(true)
@@ -551,11 +561,11 @@ for idx, st in ipairs(TRAIL_STYLES) do
 end
 trailLabel:SetPoint("RIGHT", trailBtns[1], "LEFT", -6, 0)
 
--- Card 3: Appearance & Themes (164 px for 4x3 themes + sliders)
+-- Card 3: Appearance & Themes (192 px for 4x4 grid incl. Grimorio + sliders)
 local cardTheme = CreateFrame("Frame", nil, settingsPanel, "BackdropTemplate")
 cardTheme:SetPoint("TOPLEFT", cardNav, "BOTTOMLEFT", 0, -8)
 cardTheme:SetPoint("TOPRIGHT", cardNav, "BOTTOMRIGHT", 0, -8)
-cardTheme:SetHeight(164)
+cardTheme:SetHeight(192)
 
 local btnAnimations = WF.Theme.CreatePillSwitch(cardTheme, 152, 20, WF.L("Smooth Animations", "Animaciones"))
 btnAnimations:SetPoint("TOPRIGHT", cardTheme, "TOPRIGHT", -10, -4)
@@ -583,15 +593,16 @@ for idx, id in ipairs(WF.Theme.ORDER) do
     -- Live accent color preview swatch dot on left of each theme button
     local pal = WF.Theme.PALETTES[id]
     local sw = b:CreateTexture(nil, "OVERLAY", nil, 2)
-    sw:SetSize(8, 8)
-    sw:SetPoint("LEFT", b, "LEFT", 8, 0)
+    sw:SetSize(6, 6)
+    sw:SetPoint("LEFT", b, "LEFT", 6, 0)
     sw:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
     if pal and pal.accent then
         sw:SetVertexColor(pal.accent[1], pal.accent[2], pal.accent[3], 1.0)
     end
+    WF.Theme.SetFont(b.label, 9.5)
     b.label:ClearAllPoints()
-    b.label:SetPoint("LEFT", sw, "RIGHT", 5, 0)
-    b.label:SetPoint("RIGHT", b, "RIGHT", -5, 0)
+    b.label:SetPoint("LEFT", sw, "RIGHT", 4, 0)
+    b.label:SetPoint("RIGHT", b, "RIGHT", -3, 0)
     b.label:SetJustifyH("LEFT")
 
     b:SetScript("OnClick", function()
@@ -1261,23 +1272,40 @@ function RF.ApplyTheme()
     WF.Theme.ApplyGlassSheen(frame, p.accent, 0.24)
 
     WF.Theme.StyleBox(header, p.header, p.border, op * 0.84)
-    WF.Theme.ApplyGlassSheen(header, p.accent, 0.26)
+    if not header._rpHeaderArt then
+        local ha = header:CreateTexture(nil, "BACKGROUND", nil, 2)
+        ha:SetPoint("TOPLEFT", header, "TOPLEFT", 2, -2)
+        ha:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", -2, 2)
+        header._rpHeaderArt = ha
+    end
+    if p.headerArt then
+        header._rpHeaderArt:SetTexture(p.headerArt)
+        header._rpHeaderArt:SetAlpha(0.96)
+        header._rpHeaderArt:Show()
+    else
+        header._rpHeaderArt:Hide()
+    end
+    WF.Theme.ApplyGlassSheen(header, p.accent, p.headerArt and 0.10 or 0.26)
+    WF.Theme.ApplyFontShadow(titleLbl, false)
+    WF.Theme.ApplyFontShadow(subLbl, false)
+    WF.Theme.ApplyFontShadow(playerBadge, false)
     WF.Theme.StyleBox(logoFrame, p.card, p.accent, 0.94)
     WF.Theme.StyleBox(badgePill, p.card, p.border, 0.88)
 
-    WF.Theme.StyleBox(navRail, p.header, p.border, op * 0.78)
-    WF.Theme.StyleBox(scrollBg, p.header, p.border, op * 0.74)
+    local surf = p.surface or p.header
+    WF.Theme.StyleBox(navRail, surf, p.border, p.isLight and 0.72 or (op * 0.78))
+    WF.Theme.StyleBox(scrollBg, surf, p.border, p.isLight and 0.56 or (op * 0.74))
 
-    WF.Theme.StyleBox(cardFilters, p.header, p.border, op * 0.76)
-    WF.Theme.ApplyGlassSheen(cardFilters, p.accent, 0.16)
-    WF.Theme.StyleBox(cardNav, p.header, p.border, op * 0.76)
-    WF.Theme.ApplyGlassSheen(cardNav, p.accent, 0.16)
-    WF.Theme.StyleBox(cardTheme, p.header, p.border, op * 0.76)
-    WF.Theme.ApplyGlassSheen(cardTheme, p.accent, 0.16)
+    WF.Theme.StyleBox(cardFilters, surf, p.border, p.isLight and 0.72 or (op * 0.76))
+    WF.Theme.ApplyGlassSheen(cardFilters, p.accent, p.isLight and 0.06 or 0.16)
+    WF.Theme.StyleBox(cardNav, surf, p.border, p.isLight and 0.72 or (op * 0.76))
+    WF.Theme.ApplyGlassSheen(cardNav, p.accent, p.isLight and 0.06 or 0.16)
+    WF.Theme.StyleBox(cardTheme, surf, p.border, p.isLight and 0.72 or (op * 0.76))
+    WF.Theme.ApplyGlassSheen(cardTheme, p.accent, p.isLight and 0.06 or 0.16)
 
-    titleLbl:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
-    subLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
-    playerBadge:SetTextColor(p.text[1], p.text[2], p.text[3])
+    titleLbl:SetTextColor(p.headerArt and 0.96 or p.accent[1], p.headerArt and 0.82 or p.accent[2], p.headerArt and 0.48 or p.accent[3])
+    subLbl:SetTextColor(p.headerArt and 0.82 or p.textDim[1], p.headerArt and 0.72 or p.textDim[2], p.headerArt and 0.56 or p.textDim[3])
+    playerBadge:SetTextColor(p.headerArt and 0.96 or p.text[1], p.headerArt and 0.92 or p.text[2], p.headerArt and 0.82 or p.text[3])
     svcHintLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     orchUI.contLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
 
@@ -1285,6 +1313,9 @@ function RF.ApplyTheme()
     secNav:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
     trailLabel:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     secTheme:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    for _, fs in ipairs({ secFilters, secNav, trailLabel, secTheme, svcHintLbl, orchUI.contLbl, opLabel, opValText, arrLabel, arrValText, footerLbl }) do
+        WF.Theme.ApplyFontShadow(fs, p.isLight)
+    end
 
     opLabel:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     opValText:SetTextColor(p.accent[1], p.accent[2], p.accent[3])

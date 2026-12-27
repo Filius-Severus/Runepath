@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-2.0-2ECC71?style=for-the-badge" alt="Version 2.0" />
+  <img src="https://img.shields.io/badge/Version-2.1-2ECC71?style=for-the-badge" alt="Version 2.1" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -25,7 +25,16 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
 
 ---
 
-## What's New in Runepath 2.0
+## What's New in Runepath 2.1
+
+- **New Default Theme — `Grimoire` (`Grimorio`):** Collector's-edition aged vellum parchment, dark walnut bookbinder leather header with double gold filigree, crisp espresso ink typography, fixed brass-trimmed HUD border, and embossed walnut-and-brass mini-buttons. All 12 dark themes remain included and selectable anytime in `/rp` -> Settings.
+- **Live 3D NPC Portrait in the Guide HUD (`UI/NpcPortrait.lua`):** Displays a live 3D `PlayerModel` bust of the active NPC inside the HUD's left badge column with a semantic corner pip and automatic fallback to a crisp **`40x40` HD emblem medallion** (crossed swords, `!`, `?`, corpse cross, compass) when no creature model is active or cached.
+- **1-Click Vendor Shopping Card (`UI/VendorCard.lua`):** Docks neatly beside the merchant window whenever a vendor sells an item from your Shopping List — showing icons, counts, coin prices, stock status, and explicit 1-click **Buy** buttons (never purchases automatically).
+- **High-Contrast World Arrow:** Floating 3D arrow and distance/quest text stay bright antique gold and ivory over the 3D world even when using the light **Grimoire** parchment theme.
+
+---
+
+## Previous Release Highlights (Runepath 2.0)
 
 - **Built-In `Runepath_Data` Engine (Zero External Dependencies):** One unified, Load-on-Demand database (**6,308 quests**, **15,369 NPCs**, **12,522 objects**, **27,176 items**, **101 taxi nodes**, **1,181 flight times**, **2,255 recipes**, real Forever kill drop rates, Z-heights, and limited-stock vendor metadata). **2.9x smaller on disk (7.33 MB), 21x faster to load, and 8x less RAM** than stacking separate databases.
 - **Exact EK &amp; Kalimdor Flight Map Calibration:** Live WoW Forever `TaxiFrame` calibration for both Eastern Kingdoms and Kalimdor so flight recommendations pick the exact closest discovered flight master.
@@ -55,10 +64,10 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
 - **Clustered Spawn Pins &amp; Hover Tooltips:** Shows exact spawn counts, real Forever drop percentages, and red danger warnings for high-level/elite camps. Left-click any pin to focus that quest immediately.
 - **Full OpenMap Compatibility:** Aligns cleanly with both the default World Map and **OpenMap**.
 
-### Armory Lens, Party Play &amp; 12 Eye-Friendly Themes
+### Armory Lens, Party Play &amp; 13 Themes
 - **Armory Lens (Gear Upgrade Advisor):** Detects real gear upgrades for your class/spec on loot, shows a 1-click **Equip** card beside your HUD, adds green upgrade arrows on bag items, and highlights upgrades &amp; best vendor value on quest rewards.
 - **Seamless Party Play:** Auto-shares newly accepted quests, announces completed objectives in party chat (combat-safe), and broadcasts current quest progress with one click.
-- **12 Eye-Friendly Dark Themes:** **Nebula Void**, **Eternal Night**, **Toxic Fel**, **Inferno Core**, **Frostbite**, **Celestial Sky**, **Crimson Blood**, **Emerald Dream**, **Royal Gold**, **Sakura Blossom**, **Ghost Clear**, and **Pure HUD**.
+- **13 Themes (New Default: Grimoire):** **Grimoire** *(parchment, walnut leather &amp; antique brass)*, plus 12 eye-friendly dark themes: **Nebula Void**, **Eternal Night**, **Toxic Fel**, **Inferno Core**, **Frostbite**, **Celestial Sky**, **Crimson Blood**, **Emerald Dream**, **Royal Gold**, **Sakura Blossom**, **Ghost Clear**, and **Pure HUD**.
 - **10 Languages Built-In:** `enUS/enGB`, `esES`, `esMX`, `deDE`, `frFR`, `ptBR`, `ruRU`, `koKR`, `zhCN`, and `zhTW`.
 
 ---

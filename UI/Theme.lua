@@ -18,6 +18,7 @@ WF.Theme = Theme
 local ART_DIR = "Interface\\AddOns\\Runepath\\Media\\Themes\\"
 
 Theme.ORDER = {
+    "codex",
     "nebula",
     "toxic",
     "inferno",
@@ -233,6 +234,31 @@ Theme.PALETTES = {
         hudMode    = false,
         defaultOp  = 0.94,
     },
+    codex = {
+        name         = "Grimoire",
+        nameES       = "Grimorio",
+        art          = ART_DIR .. "codex.png",
+        cardArt      = ART_DIR .. "codex_card.png",
+        headerArt    = ART_DIR .. "codex_header.png",
+        artAlpha     = 0.98,
+        isLight      = true,
+        fullFrameArt = true,
+        bg           = { 0.915, 0.855, 0.735, 0.98 },
+        header       = { 0.210, 0.130, 0.080, 0.96 }, -- dark walnut bookbinder header ONLY
+        surface      = { 0.835, 0.745, 0.580, 0.56 }, -- toasted antique vellum for cards/tabs/bars
+        card         = { 0.895, 0.825, 0.680, 0.72 }, -- clean inner parchment buttons
+        cardHover    = { 0.815, 0.705, 0.505, 0.88 },
+        border       = { 0.480, 0.330, 0.145, 0.90 },
+        accent       = { 0.560, 0.335, 0.065, 1.00 }, -- burnished antique bronze-gold
+        accentDim    = { 0.440, 0.275, 0.095, 0.88 },
+        text         = { 0.140, 0.080, 0.035, 1.00 }, -- crisp dark espresso ink
+        textDim      = { 0.295, 0.185, 0.090, 1.00 }, -- readable warm sepia ink
+        ok           = { 0.105, 0.435, 0.180, 1.00 }, -- deep forest ink
+        warn         = { 0.680, 0.330, 0.040, 1.00 }, -- burnt amber ink
+        danger       = { 0.660, 0.125, 0.125, 1.00 }, -- crimson wax-seal
+        hudMode      = false,
+        defaultOp    = 0.98,
+    },
     ghost = {
         name       = "Ghost Clear",
         nameES     = "Fantasma",
@@ -291,6 +317,34 @@ Theme.BACKDROP_ROUND_SM = {
 
 Theme.BACKDROP = Theme.BACKDROP_ROUND
 
+function Theme.ApplyFontShadow(fs, isLight)
+    if not (fs and fs.SetShadowColor) then return end
+    if isLight == nil then
+        local p = Theme.Get()
+        isLight = p and p.isLight
+    end
+    if isLight then
+        fs:SetShadowColor(0.97, 0.93, 0.84, 0.45)
+        fs:SetShadowOffset(1, -1)
+    else
+        fs:SetShadowColor(0, 0, 0, 0.92)
+        fs:SetShadowOffset(1, -1)
+    end
+end
+
+-- Convert inline bright WoW color tags to rich espresso/sepia ink on light parchment themes
+function Theme.TintInline(text)
+    if type(text) ~= "string" then return text end
+    local p = Theme.Get()
+    if not (p and p.isLight) then return text end
+    return text
+        :gsub("|c[fF][fF][fF][fF][fF][fF][fF][fF]", "|cFF261408")
+        :gsub("|c[fF][fF][eE]4[eE]8[fF]2", "|cFF2A180A")
+        :gsub("|c[fF][fF][aA][aA][bB]8[cC][cC]", "|cFF563C23")
+        :gsub("|c[fF][fF]8[eE]96[aA]4", "|cFF684A2A")
+        :gsub("|c[fF][fF]55[dD]882", "|cFF1D7434")
+end
+
 function Theme.SetFont(fs, size, flags)
     if not (fs and fs.SetFont) then return end
     local face = _G.STANDARD_TEXT_FONT or "Fonts\\ARIALN.TTF"
@@ -298,13 +352,12 @@ function Theme.SetFont(fs, size, flags)
     if not ok then
         pcall(fs.SetFont, fs, "Fonts\\ARIALN.TTF", size or 12, flags or "")
     end
-    fs:SetShadowColor(0, 0, 0, 0.92)
-    fs:SetShadowOffset(1, -1)
+    Theme.ApplyFontShadow(fs)
 end
 
 function Theme.Get()
-    local id = (WF.db and WF.db.theme) or "nebula"
-    return Theme.PALETTES[id] or Theme.PALETTES.nebula
+    local id = (WF.db and WF.db.theme) or "codex"
+    return Theme.PALETTES[id] or Theme.PALETTES.codex
 end
 
 function Theme.GetName(id)
@@ -315,7 +368,7 @@ end
 
 function Theme.GetOpacity()
     local v = WF.db and tonumber(WF.db.bgOpacity)
-    if v == nil then return 0.94 end
+    if v == nil then return 0.98 end
     return math.max(0, math.min(1, v))
 end
 
@@ -327,12 +380,13 @@ function Theme.RgbToHex(c)
 end
 
 -- Apply bespoke background artwork texture cleanly inside a rounded window
-function Theme.ApplyArt(tex, alphaScale)
+function Theme.ApplyArt(tex, alphaScale, useCardArt)
     if not tex then return end
     local p = Theme.Get()
     local op = alphaScale ~= nil and alphaScale or Theme.GetOpacity()
-    if p.art and op > 0.05 then
-        tex:SetTexture(p.art)
+    local path = (useCardArt and p.cardArt) or p.art
+    if path and op > 0.05 then
+        tex:SetTexture(path)
         tex:SetAlpha((p.artAlpha or 0.55) * op)
         tex:Show()
     else
@@ -422,14 +476,22 @@ function Theme.CreateButton(parent, w, h, label)
     btn.ApplyTheme = function(self)
         local p = Theme.Get()
         local acc = self._accent or p.accent
+        Theme.ApplyFontShadow(self.label, p.isLight)
         if self._active then
-            Theme.StyleBox(self, { acc[1] * 0.24, acc[2] * 0.24, acc[3] * 0.24, 0.94 }, acc, math.max(0.62, Theme.GetOpacity()))
-            self.label:SetTextColor(math.min(1, acc[1] * 0.65 + 0.35), math.min(1, acc[2] * 0.65 + 0.35), math.min(1, acc[3] * 0.65 + 0.35))
-            self._sheen:SetColorTexture(math.min(1, acc[1] + 0.25), math.min(1, acc[2] + 0.25), math.min(1, acc[3] + 0.25), 0.48)
+            if p.isLight then
+                Theme.StyleBox(self, { 0.43, 0.28, 0.13, 0.96 }, { 0.86, 0.66, 0.28, 1.00 }, math.max(0.94, Theme.GetOpacity()))
+                self.label:SetTextColor(1.00, 0.95, 0.78)
+                Theme.ApplyFontShadow(self.label, false)
+                self._sheen:SetColorTexture(1.00, 0.88, 0.56, 0.52)
+            else
+                Theme.StyleBox(self, { acc[1] * 0.24, acc[2] * 0.24, acc[3] * 0.24, 0.94 }, acc, math.max(0.62, Theme.GetOpacity()))
+                self.label:SetTextColor(math.min(1, acc[1] * 0.65 + 0.35), math.min(1, acc[2] * 0.65 + 0.35), math.min(1, acc[3] * 0.65 + 0.35))
+                self._sheen:SetColorTexture(math.min(1, acc[1] + 0.25), math.min(1, acc[2] + 0.25), math.min(1, acc[3] + 0.25), 0.48)
+            end
         else
-            Theme.StyleBox(self, p.card, p.border, math.max(0.50, Theme.GetOpacity()))
-            self.label:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
-            self._sheen:SetColorTexture(1, 1, 1, 0.10)
+            Theme.StyleBox(self, p.card, p.border, math.max(p.isLight and 0.82 or 0.50, Theme.GetOpacity()))
+            self.label:SetTextColor(p.isLight and 0.22 or p.textDim[1], p.isLight and 0.13 or p.textDim[2], p.isLight and 0.06 or p.textDim[3])
+            self._sheen:SetColorTexture(p.isLight and 0.99 or 1, p.isLight and 0.95 or 1, p.isLight and 0.84 or 1, p.isLight and 0.35 or 0.10)
         end
     end
 
@@ -493,30 +555,38 @@ function Theme.CreatePillSwitch(parent, w, h, label)
         local p = Theme.Get()
         local acc = self._accent or p.accent
         local op = math.max(0.72, Theme.GetOpacity())
+        Theme.ApplyFontShadow(self.label, p.isLight)
         if self._warn then
-            Theme.StyleBox(self, p.card, { 1.0, 0.76, 0.22, 0.85 }, op)
+            Theme.StyleBox(self, p.card, { 0.85, 0.56, 0.12, 0.90 }, op)
             Theme.StyleBox(self.track, { 0.26, 0.20, 0.06, 0.95 }, { 1.0, 0.76, 0.22, 0.90 }, 0.96)
             self.knob:ClearAllPoints()
             self.knob:SetPoint("LEFT", self.track, "LEFT", 2, 0)
             self.knob:SetVertexColor(1.0, 0.78, 0.24, 1.0)
-            self.label:SetTextColor(1.0, 0.86, 0.45)
+            self.label:SetTextColor(p.isLight and 0.62 or 1.0, p.isLight and 0.36 or 0.86, p.isLight and 0.06 or 0.45)
             self._sheen:SetColorTexture(1.0, 0.78, 0.24, 0.30)
         elseif self._active then
-            Theme.StyleBox(self, { acc[1] * 0.17, acc[2] * 0.17, acc[3] * 0.17, 0.94 }, acc, op)
-            Theme.StyleBox(self.track, { acc[1] * 0.50, acc[2] * 0.50, acc[3] * 0.50, 0.96 }, acc, 0.98)
+            if p.isLight then
+                Theme.StyleBox(self, { 0.43, 0.28, 0.13, 0.95 }, { 0.84, 0.64, 0.26, 0.98 }, op)
+                Theme.StyleBox(self.track, { 0.72, 0.52, 0.18, 0.98 }, { 0.92, 0.76, 0.38, 1.00 }, 0.98)
+                self.label:SetTextColor(1.00, 0.95, 0.80)
+                Theme.ApplyFontShadow(self.label, false)
+            else
+                Theme.StyleBox(self, { acc[1] * 0.17, acc[2] * 0.17, acc[3] * 0.17, 0.94 }, acc, op)
+                Theme.StyleBox(self.track, { acc[1] * 0.50, acc[2] * 0.50, acc[3] * 0.50, 0.96 }, acc, 0.98)
+                self.label:SetTextColor(p.text[1], p.text[2], p.text[3])
+            end
             self.knob:ClearAllPoints()
             self.knob:SetPoint("RIGHT", self.track, "RIGHT", -2, 0)
             self.knob:SetVertexColor(1, 1, 1, 1)
-            self.label:SetTextColor(p.text[1], p.text[2], p.text[3])
             self._sheen:SetColorTexture(math.min(1, acc[1] + 0.25), math.min(1, acc[2] + 0.25), math.min(1, acc[3] + 0.25), 0.42)
         else
-            Theme.StyleBox(self, p.card, p.border, op)
-            Theme.StyleBox(self.track, { 0.06, 0.07, 0.10, 0.90 }, p.border, 0.92)
+            Theme.StyleBox(self, p.card, p.border, math.max(p.isLight and 0.82 or 0.72, op))
+            Theme.StyleBox(self.track, p.isLight and { 0.68, 0.58, 0.42, 0.92 } or { 0.06, 0.07, 0.10, 0.90 }, p.border, 0.92)
             self.knob:ClearAllPoints()
             self.knob:SetPoint("LEFT", self.track, "LEFT", 2, 0)
-            self.knob:SetVertexColor(p.textDim[1], p.textDim[2], p.textDim[3], 0.85)
-            self.label:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
-            self._sheen:SetColorTexture(1, 1, 1, 0.09)
+            self.knob:SetVertexColor(p.isLight and 0.96 or p.textDim[1], p.isLight and 0.92 or p.textDim[2], p.isLight and 0.82 or p.textDim[3], 0.95)
+            self.label:SetTextColor(p.isLight and 0.24 or p.textDim[1], p.isLight and 0.14 or p.textDim[2], p.isLight and 0.06 or p.textDim[3])
+            self._sheen:SetColorTexture(1, 1, 1, p.isLight and 0.28 or 0.09)
         end
     end
 
@@ -555,17 +625,19 @@ function Theme.Select(id)
         WF.db.theme = id
         WF.db.bgOpacity = Theme.PALETTES[id].defaultOp or 0.94
     end
+    if WF.VendorCard and WF.VendorCard.ApplyTheme then WF.VendorCard.ApplyTheme() end
     WF.Emit("THEME_CHANGED")
 end
 
 function Theme.SetOpacity(val)
     val = math.max(0, math.min(1, tonumber(val) or 0.94))
     if WF.db then WF.db.bgOpacity = val end
+    if WF.VendorCard and WF.VendorCard.ApplyTheme then WF.VendorCard.ApplyTheme() end
     WF.Emit("THEME_CHANGED")
 end
 
 function Theme.Cycle()
-    local cur = (WF.db and WF.db.theme) or "nebula"
+    local cur = (WF.db and WF.db.theme) or "codex"
     local nextIdx = 1
     for i, id in ipairs(Theme.ORDER) do
         if id == cur then
