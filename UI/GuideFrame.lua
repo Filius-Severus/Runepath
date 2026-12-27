@@ -1826,6 +1826,20 @@ function GF.Refresh()
         end
     end
 
+    if isOrchActive and not pillManual and not isDead and WF.Orchestrator and WF.Orchestrator.GetWindingDown then
+        local wd = WF.Orchestrator.GetWindingDown()
+        if wd and wd.target and wd.target.mapID then
+            actions[#actions + 1] = {
+                kind   = "winddown",
+                title  = wd.title or WF.L("Winding down", "Recta final"),
+                sub    = wd.sub or (wd.target.name or ""),
+                btnLbl = WF.L("Go Now", "Ir ya"),
+                accent = { 0.96, 0.78, 0.30, 1.0 },
+                data   = wd,
+            }
+        end
+    end
+
     nearPill._actions = actions
     if GF.UpdateShoppingPopupIfShown then GF.UpdateShoppingPopupIfShown(actions) end
 
@@ -1839,11 +1853,19 @@ function GF.Refresh()
         }
         WF.Theme.StyleBox(nearPill, goldBg, gold, pillOp)
         nearText:SetTextColor(1.0, 0.87, 0.44)
-        nearText:SetText(string.format(
-            "|cFFFFDF6B%s|r  •  |cFFFFFFFF%d|r",
-            WF.L("Action Needed", "Acción necesaria"),
-            #actions
-        ))
+        if #actions == 1 and actions[1].kind == "winddown" and actions[1].data and actions[1].data.target then
+            nearText:SetText(string.format(
+                "|cFFFFDF6B%s|r -> |cFFFFFFFF%s|r",
+                WF.L("Ending zone", "Recta final"),
+                actions[1].data.target.name or ""
+            ))
+        else
+            nearText:SetText(string.format(
+                "|cFFFFDF6B%s|r  •  |cFFFFFFFF%d|r",
+                WF.L("Action Needed", "Acción necesaria"),
+                #actions
+            ))
+        end
         local wasHidden = not nearPill:IsShown()
         if wasHidden and WF.Theme and WF.Theme.Anim then
             WF.Theme.Anim.Show(nearPill, "fast")
@@ -3082,6 +3104,10 @@ for i = 1, MAX_SHOP_ROWS do
                 WF.Services.GoToPoint(act.data.target)
             else
                 WF.Services.Go(act.data.service, act.data.label)
+            end
+        elseif act.kind == "winddown" and act.data and act.data.target and act.data.target.mapID then
+            if WF.Orchestrator and WF.Orchestrator.JumpToZone then
+                WF.Orchestrator.JumpToZone(act.data.target.mapID)
             end
         elseif act.kind == "shop" and act.data then
             local it = act.data

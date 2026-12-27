@@ -33,6 +33,8 @@ local WALK_WEIGHT    = 1.65  -- travel seconds weighted slightly heavier than co
 local HOLD_RATIO     = 1.20  -- current healthy zone holds unless rival beats by >= 20%
 local MAX_LEFTOVER   = 4     -- zone counts as winding down at <= 4 remaining quests
 local HARD_LEFTOVER  = 2     -- always eligible to leave at <= 2 remaining quests
+local WIND_DOWN_MAX  = 5     -- show discreet "Winding down -> NextZone" pre-notice at <= 5 remaining quests
+local NEAR_DONE_PCT  = 0.70  -- hold off jumping if an active field quest is >= 70% complete
 local SPREAD_YD      = 780   -- avg centroid spread above which leftovers are scattered
 local READY_EFFORT_S = 10    -- seconds per ready turn-in stop
 local SAME_CAP_SEC   = 480   -- cap travel sec in denominator so far rich zones stay reachable
@@ -666,6 +668,35 @@ local function IsRouterUnplayable(activeZoneMap)
     return true
 end
 
+local function HasNearlyDoneQuest(activeZoneMap)
+    local R = WF.Router
+    if not (R and R.activeMapID == activeZoneMap and type(R.steps) == "table") then
+        return nil
+    end
+    for i = 1, #R.steps do
+        local st = R.steps[i]
+        if st and st.kind == "objective" and not st.isPassiveGather and st.questID and not st.crossMapTurnIn then
+            local objs = st.objs or (WF.Data and WF.Data.GetLiveObjectives and WF.Data.GetLiveObjectives(st.questID))
+            if type(objs) == "table" and #objs > 0 then
+                local got, req = 0, 0
+                for j = 1, #objs do
+                    local o = objs[j]
+                    local nr = o and tonumber(o.numRequired) or 0
+                    local nf = o and tonumber(o.numFulfilled) or 0
+                    if nr > 0 then
+                        req = req + nr
+                        got = got + math.min(nf, nr)
+                    end
+                end
+                if req > 0 and got > 0 and (got / req) >= NEAR_DONE_PCT then
+                    return st.title or (WF.Data and WF.Data.GetQuestTitle and WF.Data.GetQuestTitle(st.questID)) or ""
+                end
+            end
+        end
+    end
+    return nil
+end
+
 local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
     if not Orch.IsEnabled() then return nil end
     if WF.db and WF.db.routePaused then return nil end
@@ -735,7 +766,7 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
             or (rem <= MAX_LEFTOVER and (cur.avgSpread or 0) >= SPREAD_YD)
             or (rem <= MAX_LEFTOVER and (cur.availNow or 0) <= 2)
             or ((cur.comfyAvail ~= nil) and cur.comfyAvail <= 2 and (bestAlt.comfyAvail or 0) >= 8 and (bestAlt.availNow or 0) >= 4)
-        if isDepleted then
+        if isDepleted and not HasNearlyDoneQuest(activeZoneMap) then
             local curScore = math.max(1, cur.score or 1)
             if (bestAlt.score or 0) >= (curScore * HOLD_RATIO) then
                 shouldJump = true
@@ -773,6 +804,78 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
         reason           = reason,
         isCrossContinent = isCrossJump,
         blockSummary     = blockSummary,
+    }
+end
+
+local function ComputeWindingDown(sorted, activeZoneMap, blocks, pCont, contFilter)
+    if not Orch.IsEnabled() then return nil end
+    if WF.db and WF.db.routePaused then return nil end
+    if WF.db and WF.db.guideMode == "manual" then return nil end
+    if WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive() then return nil end
+    if not activeZoneMap then return nil end
+    local cur = Orch.byMap[activeZoneMap]
+    if not (cur and IsActionableZone(cur)) then return nil end
+
+    local homeBlock = (pCont and blocks) and blocks[pCont] or nil
+    local homeHasWork = (homeBlock and (homeBlock.goodZones or 0) >= 1) or false
+    local nextZone = nil
+    for i = 1, #sorted do
+        local e = sorted[i]
+        if e.mapID ~= activeZoneMap and IsActionableZone(e) and e.verdict ~= "skip" and IsContinentAllowed(e.continent, contFilter) then
+            local isCross = (e.travelTier == "cross")
+            local otherBlock = (isCross and e.continent and blocks) and blocks[e.continent] or nil
+            if (not isCross) or (not homeHasWork) or (otherBlock and otherBlock.blockReady) then
+                nextZone = e
+                break
+            end
+        end
+    end
+    if not nextZone then return nil end
+
+    local ready = cur.ready or 0
+    local act = cur.activeLocal or cur.active or 0
+    local avail = cur.avail or 0
+    local rem = avail + act
+    local nearTitle = HasNearlyDoneQuest(activeZoneMap)
+    local curScore = math.max(1, cur.score or 1)
+    local altAhead = (nextZone.score or 0) >= (curScore * 1.15)
+    local show = (rem <= WIND_DOWN_MAX)
+        or (ready > 0 and rem <= (WIND_DOWN_MAX + 1))
+        or (nearTitle ~= nil and rem <= (WIND_DOWN_MAX + 1))
+        or ((cur.comfyAvail or 0) <= 2 and (nextZone.comfyAvail or 0) >= 6 and altAhead)
+    if not show then return nil end
+
+    local title
+    if ready > 0 then
+        title = string.format(
+            WF.L("Wrap up: %d turn-in%s left", "Cierre: %d entrega%s y salimos"),
+            ready, (ready == 1) and "" or "s"
+        )
+    elseif nearTitle then
+        title = WF.L("Almost done with this zone", "Recta final de este mapa")
+    else
+        title = string.format(
+            WF.L("Winding down: %d quest%s left", "Recta final: %d %s"),
+            rem, (rem == 1) and "misión" or "misiones"
+        )
+    end
+    local travelTxt = (nextZone.travelLabel and nextZone.travelLabel ~= "") and (" (" .. nextZone.travelLabel .. ")") or ""
+    local sub = string.format(WF.L("Next: %s%s", "Siguiente: %s%s"), nextZone.name or "?", travelTxt)
+    if nearTitle then
+        sub = string.format(WF.L("Finish %s -> Next: %s", "Remata %s -> luego %s"), nearTitle, nextZone.name or "?")
+    end
+
+    return {
+        fromMap   = activeZoneMap,
+        fromName  = cur.name,
+        rem       = rem,
+        ready     = ready,
+        active    = act,
+        avail     = avail,
+        nearTitle = nearTitle,
+        target    = nextZone,
+        title     = title,
+        sub       = sub,
     }
 end
 
@@ -977,6 +1080,7 @@ function Orch.Recalculate(force)
 
     local tr = EvaluateTransition(scored, activeMapID, blocks, pCont, contFilter)
     Orch.suggestion = tr
+    Orch.windingDown = (not tr) and ComputeWindingDown(scored, activeMapID, blocks, pCont, contFilter) or nil
     if tr and tr.target and tr.target.mapID and tr.target.mapID ~= activeMapID
         and not (InCombatLockdown and InCombatLockdown()) then
         Orch.lastTransition = {
@@ -994,6 +1098,7 @@ function Orch.Recalculate(force)
         ))
         Orch.roadmap = BuildTimeline(scored, tr.target.mapID, blocks, pCont, contFilter)
         Orch.suggestion = nil
+        Orch.windingDown = ComputeWindingDown(scored, tr.target.mapID, blocks, pCont, contFilter)
         WF.Emit("ORCH_TRANSITION", Orch.lastTransition)
     end
 
@@ -1005,6 +1110,7 @@ function Orch.GetRoadmap() return Orch.roadmap end
 function Orch.GetZoneEvalMap() return Orch.byMap end
 function Orch.GetContinentBlock(cKey) return (cKey and Orch.blocks and Orch.blocks[cKey]) or nil end
 function Orch.GetLastTransition() return Orch.lastTransition end
+function Orch.GetWindingDown() return Orch.windingDown end
 
 function Orch.GetDiagString()
     Orch.Recalculate(true)
@@ -1123,6 +1229,7 @@ Orch._test = {
     EvaluateSingleZone      = EvaluateSingleZone,
     ClassifyVerdict         = ClassifyVerdict,
     EvaluateTransition      = EvaluateTransition,
+    ComputeWindingDown      = ComputeWindingDown,
     EvaluateCrossContAdvice = EvaluateCrossContAdvice,
     BuildTimeline           = BuildTimeline,
     ComputeContinentBlocks  = ComputeContinentBlocks,
