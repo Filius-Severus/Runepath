@@ -1214,8 +1214,12 @@ for i = 1, MAX_QUEUE do
     row:SetScript("OnClick", function(self, btn)
         if not self._step then return end
         if btn == "RightButton" and self._step.questID and self._step.kind == "accept" then
-            WF.Router.SkipQuest(self._step.questID)
-            WF.Print(WF.L("Skipped: ", "Omitida: ") .. tostring(self._step.title))
+            if WF.Auto and WF.Auto.PromptSkipStep then
+                WF.Auto.PromptSkipStep(self._step.questID, self._step.title)
+            else
+                WF.Router.SkipQuest(self._step.questID)
+                WF.Print(WF.L("Skipped: ", "Omitida: ") .. tostring(self._step.title))
+            end
         else
             WF.Nav.SetManualTarget(self._step)
             GF.Refresh()

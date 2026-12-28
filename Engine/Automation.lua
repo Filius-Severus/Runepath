@@ -705,11 +705,84 @@ StaticPopupDialogs["RUNEPATH_ABANDON_SINGLE"] = {
     preferredIndex = 3,
 }
 
+StaticPopupDialogs["RUNEPATH_SKIP_STEP_CONFIRM"] = {
+    text = "%s",
+    button1 = WF.L("Skip", "Omitir"),
+    button2 = CANCEL or "Cancel",
+    OnAccept = function(self, data)
+        if not (data and data.questID) then return end
+        local qId = data.questID
+        if WF.Router and WF.Router.SkipQuest then
+            WF.Router.SkipQuest(qId)
+        end
+        WF.Print(string.format(
+            WF.L("Skipped step: |cFFFFFFFF%s|r", "Paso omitido: |cFFFFFFFF%s|r"),
+            tostring(data.title or ("Quest #" .. qId))
+        ))
+        if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+        if WF.RadarFrame and WF.RadarFrame.Refresh then WF.RadarFrame.Refresh() end
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+function Auto.PromptSkipStep(questID, title)
+    if not questID then return end
+    local qTitle = title or (WF.Data and WF.Data.GetQuestTitle and WF.Data.GetQuestTitle(questID)) or ("Quest #" .. tostring(questID))
+    local msg = string.format(
+        WF.L("Skip |cFFE0B450%s|r?\n\nThis quest will be hidden from the guide. You can recover it anytime using |cFFFFFFFFRestore skipped quests|r or |cFFFFFFFF/rp unskip|r.",
+             "¿Omitir |cFFE0B450%s|r?\n\nEsta misión se ocultará de la guía. Podrás recuperarla cuando quieras con |cFFFFFFFFRestaurar misiones omitidas|r o |cFFFFFFFF/rp unskip|r."),
+        tostring(qTitle)
+    )
+    local dlg = StaticPopup_Show("RUNEPATH_SKIP_STEP_CONFIRM", msg)
+    if dlg then
+        dlg.data = { questID = questID, title = qTitle }
+    end
+end
+
+StaticPopupDialogs["RUNEPATH_CANCEL_TARGET_CONFIRM"] = {
+    text = "%s",
+    button1 = WF.L("Cancel target", "Sí, cancelar"),
+    button2 = WF.L("Keep", "Seguir"),
+    OnAccept = function()
+        if WF.Nav and WF.Nav.ClearManualTarget then
+            WF.Nav.ClearManualTarget()
+        end
+        if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+        if WF.RadarFrame and WF.RadarFrame.Refresh then WF.RadarFrame.Refresh() end
+        WF.Print(WF.L("Cancelled target; returned to automatic route.", "Destino cancelado; de vuelta a la ruta automática."))
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
 function Auto.SkipOrAbandonCurrentStep()
     if WF.Nav and WF.Nav.manualTarget then
-        WF.Nav.ClearManualTarget()
-        if WF.GuideFrame then WF.GuideFrame.Refresh() end
-        WF.Print(WF.L("Cancelled manual focus; returned to automatic route.", "Foco manual cancelado; de vuelta a la ruta automática."))
+        local mt = WF.Nav.manualTarget
+        local j = WF.Services and WF.Services.journey
+        local lbl = (mt and mt.title)
+            or (mt and mt.npcName)
+            or (j and j.finalStep and j.finalStep.title)
+            or WF.L("current target", "destino actual")
+        local msg
+        if j and j.isAuto then
+            msg = string.format(
+                WF.L("Cancel travel route |cFFE0B450%s|r?\n\nRunepath will stop guiding you to this flight/boat and return to the quest step directly.",
+                     "¿Cancelar la ruta de viaje |cFFE0B450%s|r?\n\nRunepath dejará de guiarte a este vuelo/barco y volverá directamente a la misión."),
+                tostring(lbl)
+            )
+        else
+            msg = string.format(
+                WF.L("Cancel |cFFE0B450%s|r?\n\nYou will return to your automatic quest route.",
+                     "¿Cancelar |cFFE0B450%s|r?\n\nVolverás a tu ruta automática de misiones."),
+                tostring(lbl)
+            )
+        end
+        StaticPopup_Show("RUNEPATH_CANCEL_TARGET_CONFIRM", msg)
         return
     end
     local cur = (WF.Nav and WF.Nav.target) or (WF.Router and WF.Router.steps and WF.Router.steps[1])
@@ -730,11 +803,7 @@ function Auto.SkipOrAbandonCurrentStep()
             dlg.data = { questID = qId, title = title }
         end
     else
-        WF.Router.SkipQuest(qId)
-        WF.Print(string.format(
-            WF.L("Skipped step: |cFFFFFFFF%s|r", "Paso omitido: |cFFFFFFFF%s|r"),
-            tostring(title)
-        ))
+        Auto.PromptSkipStep(qId, title)
     end
 end
 
