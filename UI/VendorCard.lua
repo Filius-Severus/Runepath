@@ -41,7 +41,7 @@ end
 local function BuildCard()
     if card then return card end
     card = CreateFrame("Frame", "RunepathVendorCard", UIParent, "BackdropTemplate")
-    card:SetSize(256, 120)
+    card:SetSize(278, 120)
     card:SetFrameStrata("HIGH")
     card:SetFrameLevel(20)
     card:SetClampedToScreen(true)
@@ -70,7 +70,7 @@ local function BuildCard()
 
     for i = 1, MAX_ROWS do
         local r = CreateFrame("Frame", nil, card, "BackdropTemplate")
-        r:SetSize(236, ROW_H - 4)
+        r:SetSize(258, ROW_H - 4)
         r:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -44 - (i - 1) * ROW_H)
 
         local ic = r:CreateTexture(nil, "ARTWORK")
@@ -82,7 +82,7 @@ local function BuildCard()
         local nameFs = r:CreateFontString(nil, "OVERLAY")
         WF.Theme.SetFont(nameFs, 10.5)
         nameFs:SetPoint("TOPLEFT", ic, "TOPRIGHT", 6, 0)
-        nameFs:SetPoint("RIGHT", r, "RIGHT", -68, 0)
+        nameFs:SetPoint("RIGHT", r, "RIGHT", -89, 0)
         nameFs:SetJustifyH("LEFT")
         nameFs:SetWordWrap(false)
         r.name = nameFs
@@ -90,12 +90,12 @@ local function BuildCard()
         local metaFs = r:CreateFontString(nil, "OVERLAY")
         WF.Theme.SetFont(metaFs, 9.5)
         metaFs:SetPoint("BOTTOMLEFT", ic, "BOTTOMRIGHT", 6, 0)
-        metaFs:SetPoint("RIGHT", r, "RIGHT", -68, 0)
+        metaFs:SetPoint("RIGHT", r, "RIGHT", -89, 0)
         metaFs:SetJustifyH("LEFT")
         metaFs:SetWordWrap(false)
         r.meta = metaFs
 
-        local buyBtn = WF.Theme.CreateButton(r, 60, 22, WF.L("Buy", "Comprar"))
+        local buyBtn = WF.Theme.CreateButton(r, 80, 22, WF.L("Buy", "Comprar"))
         buyBtn:SetPoint("RIGHT", r, "RIGHT", -5, 0)
         buyBtn:SetScript("OnClick", function(self)
             local d = self._data

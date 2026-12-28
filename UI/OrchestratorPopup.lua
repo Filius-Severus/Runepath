@@ -13,7 +13,7 @@ WF.OrchestratorPopup = OP
 local GOLD = { 0.96, 0.78, 0.30 }
 
 local toast = CreateFrame("Frame", "RunepathOrchestratorPopup", UIParent, "BackdropTemplate")
-toast:SetSize(404, 72)
+toast:SetSize(432, 72)
 toast:SetPoint("TOP", UIParent, "TOP", 0, -96)
 toast:SetFrameStrata("DIALOG")
 toast:SetFrameLevel(96)
@@ -53,18 +53,18 @@ end)
 local titleLbl = toast:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(titleLbl, 13)
 titleLbl:SetPoint("TOPLEFT", eyebrow, "BOTTOMLEFT", 0, -4)
-titleLbl:SetPoint("RIGHT", toast, "RIGHT", -118, 0)
+titleLbl:SetPoint("RIGHT", toast, "RIGHT", -136, 0)
 titleLbl:SetJustifyH("LEFT")
 titleLbl:SetWordWrap(false)
 
 local reasonLbl = toast:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(reasonLbl, 10)
 reasonLbl:SetPoint("TOPLEFT", titleLbl, "BOTTOMLEFT", 0, -3)
-reasonLbl:SetPoint("RIGHT", toast, "RIGHT", -118, 0)
+reasonLbl:SetPoint("RIGHT", toast, "RIGHT", -136, 0)
 reasonLbl:SetJustifyH("LEFT")
 reasonLbl:SetWordWrap(false)
 
-local btnStay = WF.Theme.CreateButton(toast, 102, 24, WF.L("Stay Here", "Quedarme aquí"))
+local btnStay = WF.Theme.CreateButton(toast, 120, 24, WF.L("Stay Here", "Quedarme aquí"))
 btnStay:SetPoint("RIGHT", toast, "RIGHT", -12, -5)
 btnStay:SetScript("OnClick", function()
     toast:Hide()
@@ -77,7 +77,7 @@ btnStay:SetScript("OnClick", function()
     end
 end)
 
-local btnAccept = WF.Theme.CreateButton(toast, 108, 24, WF.L("Cross Over", "Ir allí"))
+local btnAccept = WF.Theme.CreateButton(toast, 120, 24, WF.L("Cross Over", "Ir allí"))
 btnAccept:SetPoint("RIGHT", btnStay, "LEFT", -6, 0)
 btnAccept:Hide()
 btnAccept:SetScript("OnClick", function()
@@ -143,15 +143,15 @@ function OP.Refresh(tr)
     end
 
     activeMode = "toast"
-    toast:SetSize(404, 72)
+    toast:SetSize(432, 72)
     eyebrow:SetText("ORCHESTRATOR")
     btnStay:SetText(WF.L("Stay Here", "Quedarme aquí"))
-    btnStay:SetWidth(102)
+    btnStay:SetWidth(120)
     btnStay:ClearAllPoints()
     btnStay:SetPoint("RIGHT", toast, "RIGHT", -12, -5)
     btnAccept:Hide()
-    titleLbl:SetPoint("RIGHT", toast, "RIGHT", -118, 0)
-    reasonLbl:SetPoint("RIGHT", toast, "RIGHT", -118, 0)
+    titleLbl:SetPoint("RIGHT", toast, "RIGHT", -136, 0)
+    reasonLbl:SetPoint("RIGHT", toast, "RIGHT", -136, 0)
 
     ApplyTheme()
     local t = tr.target
@@ -182,19 +182,19 @@ function OP.ShowCrossAdvice(adv)
 
     activeMode = "advice"
     hideAt = 0
-    toast:SetSize(444, 86)
+    toast:SetSize(468, 86)
     eyebrow:SetText(WF.L("ORCHESTRATOR • OTHER CONTINENT", "ORCHESTRATOR • OTRO CONTINENTE"))
     btnStay:SetText(WF.L("Stay Here", "Seguir aquí"))
-    btnStay:SetWidth(88)
+    btnStay:SetWidth(112)
     btnStay:ClearAllPoints()
     btnStay:SetPoint("BOTTOMRIGHT", toast, "BOTTOMRIGHT", -12, 10)
     btnAccept:SetText(WF.L("Go There", "Ir allí"))
-    btnAccept:SetWidth(88)
+    btnAccept:SetWidth(112)
     btnAccept:ClearAllPoints()
     btnAccept:SetPoint("RIGHT", btnStay, "LEFT", -6, 0)
     btnAccept:Show()
     titleLbl:SetPoint("RIGHT", toast, "RIGHT", -28, 0)
-    reasonLbl:SetPoint("RIGHT", toast, "RIGHT", -202, 0)
+    reasonLbl:SetPoint("RIGHT", toast, "RIGHT", -246, 0)
 
     ApplyTheme()
     local t = adv.target

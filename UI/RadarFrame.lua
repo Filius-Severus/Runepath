@@ -215,21 +215,21 @@ actionBar:SetPoint("TOPLEFT", navRail, "BOTTOMLEFT", 0, -7)
 actionBar:SetPoint("TOPRIGHT", navRail, "BOTTOMRIGHT", 0, -7)
 actionBar:SetHeight(24)
 
-local btnOpenCur = WF.Theme.CreateButton(actionBar, 190, 24, WF.L("Open Current Zone", "Abrir Zona Actual"))
+local btnOpenCur = WF.Theme.CreateButton(actionBar, 176, 24, WF.L("Open Current Zone", "Abrir Zona Actual"))
 btnOpenCur:SetPoint("LEFT", actionBar, "LEFT", 0, 0)
 AttachTip(btnOpenCur,
     "Open Current Zone Guide", "Abrir guía de esta zona",
     "Loads the leveling guide for the exact map where your character is standing right now.",
     "Abre la guía de leveo del mapa exacto en el que está tu personaje ahora mismo.")
 
-local btnSameCont = WF.Theme.CreateButton(actionBar, 146, 24, WF.L("My Continent 1st", "Mi Continente 1º"))
+local btnSameCont = WF.Theme.CreateButton(actionBar, 158, 24, WF.L("My Continent 1st", "Mi Continente 1º"))
 btnSameCont:SetPoint("LEFT", btnOpenCur, "RIGHT", 6, 0)
 AttachTip(btnSameCont,
     "Prioritize My Continent", "Mi Continente Primero",
     "Keeps zones on your current continent at the top of the list so you avoid unnecessary boat trips.",
     "Coloca primero los mapas de tu continente actual para evitarte viajes largos en barco o zepelín.")
 
-local btnReturnGuide = WF.Theme.CreateButton(actionBar, 146, 24, WF.L("Return to Guide", "Volver a la Guía"))
+local btnReturnGuide = WF.Theme.CreateButton(actionBar, 158, 24, WF.L("Return to Guide", "Volver a la Guía"))
 btnReturnGuide:SetPoint("LEFT", btnOpenCur, "RIGHT", 6, 0)
 btnReturnGuide:Hide()
 AttachTip(btnReturnGuide,
@@ -237,7 +237,7 @@ AttachTip(btnReturnGuide,
     "Cancels your manual destination or service stop and resumes your normal leveling route.",
     "Cancela el destino manual o la parada en un servicio y vuelve al siguiente paso automático.")
 
-local btnAbandon = WF.Theme.CreateButton(actionBar, 140, 24, WF.L("Abandon Zone", "Abandonar Zona"))
+local btnAbandon = WF.Theme.CreateButton(actionBar, 142, 24, WF.L("Abandon Zone", "Abandonar Zona"))
 btnAbandon:SetPoint("RIGHT", actionBar, "RIGHT", 0, 0)
 AttachTip(btnAbandon,
     "Abandon Active Zone Quests", "Abandonar misiones de esta zona",
@@ -273,7 +273,7 @@ AttachTip(btnOrchToggle,
     "Always AUTO at a balanced pace. Picks the best zone, flies you there, and advances automatically when a block is done.",
     "Siempre en AUTO con ritmo equilibrado. Elige el mejor mapa, te lleva y salta solo al completar cada bloque.")
 
-local btnContKal = WF.Theme.CreateButton(orchBar, 78, 24, WF.L("Kalimdor", "Solo KAL"))
+local btnContKal = WF.Theme.CreateButton(orchBar, 82, 24, WF.L("Kalimdor", "Solo KAL"))
 btnContKal:SetPoint("RIGHT", orchBar, "RIGHT", 0, 0)
 orchUI.btnContKal = btnContKal
 AttachTip(btnContKal,
@@ -281,7 +281,7 @@ AttachTip(btnContKal,
     "Orchestrator plans your automatic route strictly inside Kalimdor.",
     "Orchestrator planifica tu ruta automática solo en Kalimdor.")
 
-local btnContEK = WF.Theme.CreateButton(orchBar, 78, 24, WF.L("EK Only", "Solo RE"))
+local btnContEK = WF.Theme.CreateButton(orchBar, 82, 24, WF.L("EK Only", "Solo RE"))
 btnContEK:SetPoint("RIGHT", btnContKal, "LEFT", -4, 0)
 orchUI.btnContEK = btnContEK
 AttachTip(btnContEK,
@@ -289,7 +289,7 @@ AttachTip(btnContEK,
     "Orchestrator plans your automatic route strictly inside Eastern Kingdoms.",
     "Orchestrator planifica tu ruta automática solo en Reinos del Este.")
 
-local btnContBoth = WF.Theme.CreateButton(orchBar, 74, 24, WF.L("Both", "Ambos"))
+local btnContBoth = WF.Theme.CreateButton(orchBar, 66, 24, WF.L("Both", "Ambos"))
 btnContBoth:SetPoint("RIGHT", btnContEK, "LEFT", -4, 0)
 orchUI.btnContBoth = btnContBoth
 AttachTip(btnContBoth,
@@ -547,8 +547,9 @@ local TRAIL_STYLES = {
 }
 local trailBtns = {}
 for idx, st in ipairs(TRAIL_STYLES) do
-    local b = WF.Theme.CreateButton(cardNav, 84, 20, WF.L(st.en, st.es))
-    local rightOff = -12 - (#TRAIL_STYLES - idx) * 88
+    local b = WF.Theme.CreateButton(cardNav, 90, 20, WF.L(st.en, st.es))
+    WF.Theme.SetFont(b.label, 10)
+    local rightOff = -10 - (#TRAIL_STYLES - idx) * 93
     b:SetPoint("RIGHT", cardNav, "RIGHT", rightOff, 0)
     b:SetPoint("TOP", btnToggleHUD, "BOTTOM", 0, -6)
     b._trailId = st.id
@@ -594,15 +595,15 @@ for idx, id in ipairs(WF.Theme.ORDER) do
     local pal = WF.Theme.PALETTES[id]
     local sw = b:CreateTexture(nil, "OVERLAY", nil, 2)
     sw:SetSize(6, 6)
-    sw:SetPoint("LEFT", b, "LEFT", 6, 0)
+    sw:SetPoint("LEFT", b, "LEFT", 5, 0)
     sw:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
     if pal and pal.accent then
         sw:SetVertexColor(pal.accent[1], pal.accent[2], pal.accent[3], 1.0)
     end
-    WF.Theme.SetFont(b.label, 9.5)
+    WF.Theme.SetFont(b.label, 9)
     b.label:ClearAllPoints()
-    b.label:SetPoint("LEFT", sw, "RIGHT", 4, 0)
-    b.label:SetPoint("RIGHT", b, "RIGHT", -3, 0)
+    b.label:SetPoint("LEFT", sw, "RIGHT", 3, 0)
+    b.label:SetPoint("RIGHT", b, "RIGHT", -2, 0)
     b.label:SetJustifyH("LEFT")
 
     b:SetScript("OnClick", function()

@@ -2997,7 +2997,7 @@ end)
 -- Epic Zone Completion Celebration Banner
 -- =============================================================================
 local celebFrame = CreateFrame("Frame", "RunepathCelebrationBanner", UIParent, "BackdropTemplate")
-celebFrame:SetSize(370, 118)
+celebFrame:SetSize(392, 118)
 celebFrame:SetPoint("TOP", UIParent, "TOP", 0, -140)
 celebFrame:SetFrameStrata("DIALOG")
 celebFrame:Hide()
@@ -3029,14 +3029,14 @@ celebNotes:SetWidth(344)
 celebNotes:SetJustifyH("CENTER")
 celebNotes:SetWordWrap(true)
 
-local btnNextZone = WF.Theme.CreateButton(celebFrame, 190, 24, WF.L("Pick Next Zone (/rp)", "Elegir Siguiente Mapa (/rp)"))
-btnNextZone:SetPoint("BOTTOM", celebFrame, "BOTTOM", -32, 12)
+local btnNextZone = WF.Theme.CreateButton(celebFrame, 216, 24, WF.L("Pick Next Zone (/rp)", "Elegir Siguiente Mapa (/rp)"))
+btnNextZone:SetPoint("BOTTOM", celebFrame, "BOTTOM", -48, 12)
 btnNextZone:SetScript("OnClick", function()
     celebFrame:Hide()
     if WF.RadarFrame then WF.RadarFrame.Toggle() end
 end)
 
-local btnDismissCeleb = WF.Theme.CreateButton(celebFrame, 64, 24, WF.L("Close", "Cerrar"))
+local btnDismissCeleb = WF.Theme.CreateButton(celebFrame, 86, 24, WF.L("Close", "Cerrar"))
 btnDismissCeleb:SetPoint("LEFT", btnNextZone, "RIGHT", 8, 0)
 btnDismissCeleb:SetScript("OnClick", function() celebFrame:Hide() end)
 
@@ -3274,7 +3274,7 @@ end
 -- Themed Quest Shopping List Card (Vendor / Auction House with 1-click Go!)
 -- =============================================================================
 local shopPopup = CreateFrame("Frame", "RunepathShoppingPopup", frame, "BackdropTemplate")
-shopPopup:SetSize(348, 120)
+shopPopup:SetSize(368, 120)
 shopPopup:SetFrameStrata("DIALOG")
 shopPopup:SetFrameLevel(92)
 shopPopup:SetMovable(true)
@@ -3302,24 +3302,24 @@ local MAX_SHOP_ROWS = 7
 local shopRows = {}
 for i = 1, MAX_SHOP_ROWS do
     local row = CreateFrame("Frame", nil, shopPopup, "BackdropTemplate")
-    row:SetSize(326, 36)
+    row:SetSize(346, 36)
     row:SetPoint("TOPLEFT", shopPopup, "TOPLEFT", 11, -32 - (i - 1) * 40)
 
     local lbl = row:CreateFontString(nil, "OVERLAY")
     WF.Theme.SetFont(lbl, 11)
     lbl:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -4)
-    lbl:SetPoint("RIGHT", row, "RIGHT", -84, 0)
+    lbl:SetPoint("RIGHT", row, "RIGHT", -102, 0)
     lbl:SetJustifyH("LEFT")
     lbl:SetWordWrap(false)
 
     local sub = row:CreateFontString(nil, "OVERLAY")
     WF.Theme.SetFont(sub, 9.5)
     sub:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 8, 4)
-    sub:SetPoint("RIGHT", row, "RIGHT", -84, 0)
+    sub:SetPoint("RIGHT", row, "RIGHT", -102, 0)
     sub:SetJustifyH("LEFT")
     sub:SetWordWrap(false)
 
-    local goBtn = WF.Theme.CreateButton(row, 74, 22, WF.L("Go", "Ir"))
+    local goBtn = WF.Theme.CreateButton(row, 92, 22, WF.L("Go", "Ir"))
     goBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
     goBtn:SetScript("OnClick", function()
         local act = row._action
