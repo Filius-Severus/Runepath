@@ -566,7 +566,9 @@ local function DrawWorldTrail(w, h, invScale, isOpenMap, O, shownMapID, p)
         return
     end
 
-    local col = (t.kind == "turnin") and p.ok or p.accent
+    local cAcc = p.isLight and { 0.88, 0.72, 0.46, 1.00 } or p.accent
+    local cOk  = p.isLight and { 0.36, 0.90, 0.56, 1.00 } or p.ok
+    local col = (t.kind == "turnin") and cOk or cAcc
     local style = (WF.db and WF.db.trailStyle) or "chevron"
 
     -- Project polyline vertices onto canvas
@@ -739,15 +741,15 @@ local function RenderSecondaryPin(slot, st, cx, cy, invScale, p)
 
     if st.kind == "objective" and st.objKind and LENS_ICON_BY_KIND[st.objKind] then
         local isPrime = (st.isComboSpot == true) or (st.farmTier == "best")
-        local c = p.accent
+        local c = p.isLight and { 0.88, 0.72, 0.46, 1.00 } or p.accent
         if st.isHighLevel then
-            c = p.danger
+            c = p.isLight and { 0.96, 0.40, 0.36, 1.00 } or p.danger
         elseif isPrime or st.isPreFarm then
             c = { 1.00, 0.84, 0.24 }
         elseif st.objKind == "kill" then
-            c = p.warn
+            c = p.isLight and { 0.98, 0.76, 0.30, 1.00 } or p.warn
         elseif st.objKind == "talk" then
-            c = p.ok
+            c = p.isLight and { 0.36, 0.90, 0.56, 1.00 } or p.ok
         end
 
         if isPrime then

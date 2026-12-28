@@ -24,12 +24,28 @@ frame:SetScript("OnDragStart", function(self)
     if WF.db and WF.db.guideLocked then return end
     self:StartMoving()
 end)
+local function LockAnchorTopRight(saveToDb)
+    local uiS = (UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()) or 1
+    local fS = (frame.GetEffectiveScale and frame:GetEffectiveScale()) or uiS
+    if uiS <= 0 then uiS = 1 end
+    if fS <= 0 then fS = uiS end
+    local r = frame:GetRight()
+    local t = frame:GetTop()
+    local ur = UIParent:GetRight()
+    local ut = UIParent:GetTop()
+    if not (r and t and ur and ut) then return end
+    local x = math.floor(((r * fS - ur * uiS) / fS) + 0.5)
+    local y = math.floor(((t * fS - ut * uiS) / fS) + 0.5)
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
+    if saveToDb and WF.db then
+        WF.db.guidePos = { pt = "TOPRIGHT", relPt = "TOPRIGHT", x = x, y = y }
+    end
+end
+
 frame:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
-    if WF.db then
-        local pt, _, relPt, x, y = self:GetPoint()
-        WF.db.guidePos = { pt = pt, relPt = relPt, x = math.floor(x + 0.5), y = math.floor(y + 0.5) }
-    end
+    LockAnchorTopRight(true)
 end)
 
 frame:SetScript("OnMouseUp", function(_, btn)
@@ -2984,6 +3000,9 @@ WF.On("DB_READY", function()
         local gp = WF.db.guidePos
         frame:ClearAllPoints()
         frame:SetPoint(gp.pt or "TOPRIGHT", UIParent, gp.relPt or "TOPRIGHT", gp.x or -36, gp.y or -210)
+        if gp.pt ~= "TOPRIGHT" or gp.relPt ~= "TOPRIGHT" then
+            LockAnchorTopRight(true)
+        end
     end
     if WF.db and WF.db.guideShown == false then
         frame:Hide()

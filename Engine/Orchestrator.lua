@@ -731,6 +731,16 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
     end
 
     local cur = Orch.byMap[activeZoneMap]
+
+    -- Protect Lv 1-10 players inside their starting zone: never whisk a brand-new character
+    -- off to another race's starting hub while actionable quests remain right here.
+    local pLvl = (UnitLevel and UnitLevel("player")) or 1
+    if pLvl <= 10 and cur and IsActionableZone(cur) and not IsRouterUnplayable(activeZoneMap) then
+        if contFilter == "both" or (cur.continent and IsContinentAllowed(cur.continent, contFilter)) then
+            return nil
+        end
+    end
+
     local homeCont = (cur and cur.continent) or pCont
     local homeBlock = (homeCont and blocks) and blocks[homeCont] or nil
     local homeHasWork = (homeBlock and (homeBlock.goodZones or 0) >= 1) or false

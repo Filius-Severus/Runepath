@@ -474,15 +474,25 @@ local function ClipSegmentToFace(x1, y1, x2, y2, halfW, halfH, isSq)
     end
 end
 
+local LIGHT_MAP_ACCENT = { 0.88, 0.72, 0.46, 1.00 }
+local LIGHT_MAP_OK     = { 0.36, 0.90, 0.56, 1.00 }
+local LIGHT_MAP_WARN   = { 0.98, 0.76, 0.30, 1.00 }
+local LIGHT_MAP_DANGER = { 0.96, 0.40, 0.36, 1.00 }
+
 local function GetPinColor(step, p)
-    if step.kind == "turnin" then return p.ok end
-    if step.kind == "corpse" then return p.danger end
-    if step.kind == "accept" then return p.accent end
-    if step.isHighLevel then return p.danger end
+    local isLight = p and p.isLight
+    local cAcc = isLight and LIGHT_MAP_ACCENT or p.accent
+    local cOk  = isLight and LIGHT_MAP_OK     or p.ok
+    local cWrn = isLight and LIGHT_MAP_WARN   or p.warn
+    local cDng = isLight and LIGHT_MAP_DANGER or p.danger
+    if step.kind == "turnin" then return cOk end
+    if step.kind == "corpse" then return cDng end
+    if step.kind == "accept" then return cAcc end
+    if step.isHighLevel then return cDng end
     if step.isPreFarm then return { 1.00, 0.82, 0.28 } end
-    if step.objKind == "kill" then return p.warn end
-    if step.objKind == "talk" then return p.ok end
-    return p.accent
+    if step.objKind == "kill" then return cWrn end
+    if step.objKind == "talk" then return cOk end
+    return cAcc
 end
 
 local flowPhase = 0
@@ -716,7 +726,10 @@ overlay:SetScript("OnUpdate", function(_, dt)
         return
     end
 
-    local col = (t.kind == "turnin") and p.ok or ((t.kind == "corpse") and p.danger or p.accent)
+    local cAcc = p.isLight and LIGHT_MAP_ACCENT or p.accent
+    local cOk  = p.isLight and LIGHT_MAP_OK     or p.ok
+    local cDng = p.isLight and LIGHT_MAP_DANGER or p.danger
+    local col = (t.kind == "turnin") and cOk or ((t.kind == "corpse") and cDng or cAcc)
     local style = (WF.db and WF.db.trailStyle) or "chevron"
     local showRouteLine = (N.distance and N.distance > 12)
 
