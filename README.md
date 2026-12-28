@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-2.1-2ECC71?style=for-the-badge" alt="Version 2.1" />
+  <img src="https://img.shields.io/badge/Version-2.1.6-2ECC71?style=for-the-badge" alt="Version 2.1.6" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -20,7 +20,16 @@
 Found a bug or have an idea? Join our Discord community: **https://discord.gg/gpDjnup49x** *(tip: type `/rp dump` in-game for quick diagnostics)*.
 
 <p align="center">
-  <img src="assets/runepath_promo_en.png" alt="Runepath Leveling Guide Banner" width="840" />
+  <img src="assets/Runepath_01_Hero.png" alt="Meet Runepath" width="900" />
+</p>
+
+<p align="center">
+  <img src="assets/Runepath_02_Orchestrator.png" alt="Orchestrator and Smart Zones" width="445" />
+  <img src="assets/Runepath_03_CommandCenter.png" alt="Quests, Services and Popups" width="445" />
+</p>
+
+<p align="center">
+  <img src="assets/Runepath_04_Grimoire_Themes.png" alt="Grimoire and 13 Live Themes" width="900" />
 </p>
 
 ---
@@ -106,6 +115,9 @@ Starting with **Runepath 2.0**, everything you need is **bundled directly inside
 | `/rp orch` | Open the **Orchestrator** tab (`/rp orch on`, `off`, `stay`, `cont both/ek/kal`) |
 | `/rp db` | Show built-in **`Runepath_Data`** build &amp; hit statistics |
 | `/rp pause` | Pause or resume routing, arrows &amp; flight markers |
+| `/rp setup` | Reopen the 5-step interactive **Setup Wizard** |
+| `/rp lang` | Open the live in-game **Language** switcher |
+| `/rp unskip` | Restore all skipped quests and restart the guide (`/rp unskip zone` for current zone) |
 | `/rp welcome` | Reopen the **Welcome &amp; Theme Preview** screen |
 | `/rp minimap` | Show or hide the draggable **`RP`** minimap button |
 | `/rp reset` | Reset window &amp; HUD positions to default |
