@@ -100,7 +100,7 @@ W.titleLbl = titleLbl
 local subHdrLbl = header:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(subHdrLbl, 10)
 subHdrLbl:SetPoint("TOPLEFT", titleLbl, "BOTTOMLEFT", 0, -2)
-subHdrLbl:SetText(WF.L("Quick Setup", "Configuración rápida") .. "  •  v" .. tostring(WF.Version or "2.1.3"))
+subHdrLbl:SetText(WF.L("Quick Setup", "Configuración rápida") .. "  •  v" .. tostring(WF.Version or "2.1.4"))
 W.subHdrLbl = subHdrLbl
 
 local btnClose = WF.Theme.CreateButton(header, 22, 22, "×")

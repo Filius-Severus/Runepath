@@ -568,17 +568,126 @@ cardTheme:SetPoint("TOPLEFT", cardNav, "BOTTOMLEFT", 0, -8)
 cardTheme:SetPoint("TOPRIGHT", cardNav, "BOTTOMRIGHT", 0, -8)
 cardTheme:SetHeight(192)
 
-local btnAnimations = WF.Theme.CreatePillSwitch(cardTheme, 152, 20, WF.L("Smooth Animations", "Animaciones"))
+local btnAnimations = WF.Theme.CreatePillSwitch(cardTheme, 146, 20, WF.L("Smooth Animations", "Animaciones"))
 btnAnimations:SetPoint("TOPRIGHT", cardTheme, "TOPRIGHT", -10, -4)
 btnAnimations:SetScript("OnClick", function()
     if WF.db then WF.db.animations = (WF.db.animations == false) end
     RF.Refresh()
 end)
 
+local btnLanguage = WF.Theme.CreateButton(cardTheme, 96, 20, WF.L("Language", "Idioma"))
+btnLanguage:SetPoint("RIGHT", btnAnimations, "LEFT", -6, 0)
+WF.Theme.SetFont(btnLanguage.label, 9.5)
+AttachTip(btnLanguage,
+    "Language", "Idioma",
+    "Auto-detects your WoW client language by default. Click to switch Runepath to any of the 10 supported languages instantly.",
+    "Autodetecta el idioma de tu cliente WoW por defecto. Haz clic para cambiar Runepath al instante a cualquiera de los 10 idiomas.")
+
+-- Sleek In-Game Language Picker Popup (Auto + all 10 official WoW languages)
+local langPopup = CreateFrame("Frame", "RunepathLangPopup", UIParent, "BackdropTemplate")
+langPopup:SetSize(316, 184)
+langPopup:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+langPopup:SetFrameStrata("DIALOG")
+langPopup:SetFrameLevel(130)
+langPopup:SetClampedToScreen(true)
+langPopup:EnableMouse(true)
+langPopup:Hide()
+if UISpecialFrames then
+    table.insert(UISpecialFrames, "RunepathLangPopup")
+end
+
+local lpHdr = CreateFrame("Frame", nil, langPopup, "BackdropTemplate")
+lpHdr:SetPoint("TOPLEFT", langPopup, "TOPLEFT", 3, -3)
+lpHdr:SetPoint("TOPRIGHT", langPopup, "TOPRIGHT", -3, -3)
+lpHdr:SetHeight(34)
+
+local lpHdrArt = lpHdr:CreateTexture(nil, "BACKGROUND", nil, 2)
+lpHdrArt:SetPoint("TOPLEFT", lpHdr, "TOPLEFT", 1, -1)
+lpHdrArt:SetPoint("BOTTOMRIGHT", lpHdr, "BOTTOMRIGHT", -1, 1)
+
+local lpTitle = lpHdr:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(lpTitle, 11.5)
+lpTitle:SetPoint("LEFT", lpHdr, "LEFT", 12, 0)
+lpTitle:SetText(WF.L("Choose Language", "Elegir idioma"))
+
+local lpClose = WF.Theme.CreateButton(lpHdr, 20, 20, "×")
+lpClose:SetPoint("RIGHT", lpHdr, "RIGHT", -8, 0)
+lpClose:SetScript("OnClick", function() langPopup:Hide() end)
+
+local langBtns = {}
+do
+    local LATIN_CODES = {
+        enUS = true, esES = true, esMX = true,
+        deDE = true, frFR = true, ptBR = true,
+    }
+    local opts = WF.LOCALE_OPTIONS or {}
+    local idxGrid = 0
+    for _, opt in ipairs(opts) do
+        if opt.code == "auto" then
+            local b = WF.Theme.CreateButton(langPopup, 292, 26, WF.L("Auto (Client)", "Auto (Cliente)"))
+            b:SetPoint("TOPLEFT", lpHdr, "BOTTOMLEFT", 9, -10)
+            b._langCode = "auto"
+            b:SetScript("OnClick", function()
+                langPopup:Hide()
+                if WF.ApplyLocale then WF.ApplyLocale("auto") end
+            end)
+            langBtns[#langBtns + 1] = b
+        elseif LATIN_CODES[opt.code] then
+            idxGrid = idxGrid + 1
+            local col = (idxGrid - 1) % 2
+            local row = math.floor((idxGrid - 1) / 2)
+            local b = WF.Theme.CreateButton(langPopup, 142, 26, opt.short .. "  ·  " .. opt.label)
+            b:SetPoint("TOPLEFT", lpHdr, "BOTTOMLEFT", 9 + col * 150, -46 - row * 31)
+            WF.Theme.SetFont(b.label, 10)
+            b._langCode = opt.code
+            b:SetScript("OnClick", function()
+                langPopup:Hide()
+                if WF.ApplyLocale then WF.ApplyLocale(opt.code) end
+            end)
+            langBtns[#langBtns + 1] = b
+        end
+    end
+end
+
+local function RefreshLangPopup()
+    local p = WF.Theme.Get()
+    local op = math.max(0.90, WF.Theme.GetOpacity())
+    WF.Theme.StyleBox(langPopup, p.bg, p.accent, op)
+    WF.Theme.StyleBox(lpHdr, p.header, p.border, 0.98)
+    if p.headerArt then
+        lpHdrArt:SetTexture(p.headerArt)
+        lpHdrArt:SetAlpha(0.95)
+        lpHdrArt:Show()
+    else
+        lpHdrArt:Hide()
+    end
+    lpTitle:SetText(WF.L("Choose Language", "Elegir idioma"))
+    lpTitle:SetTextColor(p.isLight and 0.98 or p.accent[1], p.isLight and 0.89 or p.accent[2], p.isLight and 0.66 or p.accent[3])
+    WF.Theme.ApplyFontShadow(lpTitle, false)
+    lpClose:ApplyTheme()
+    local pref = (WF.db and WF.db.locale) or "auto"
+    for _, b in ipairs(langBtns) do
+        if b._langCode == "auto" then
+            local cl = (GetLocale and GetLocale()) or "enUS"
+            b.label:SetText(WF.L("Auto (Client)", "Auto (Cliente)") .. "  [" .. cl .. "]")
+        end
+        b:SetActive(pref == b._langCode, p.accent)
+    end
+end
+
+function RF.ShowLangPopup()
+    RefreshLangPopup()
+    if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(langPopup, "pop") else langPopup:Show() end
+end
+
+btnLanguage:SetScript("OnClick", function()
+    if langPopup:IsShown() then langPopup:Hide() else RF.ShowLangPopup() end
+end)
+
 local secTheme = cardTheme:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(secTheme, 10)
 secTheme:SetPoint("TOPLEFT", cardTheme, "TOPLEFT", 12, -8)
-secTheme:SetPoint("RIGHT", btnAnimations, "LEFT", -8, 0)
+secTheme:SetPoint("RIGHT", btnLanguage, "LEFT", -8, 0)
 secTheme:SetJustifyH("LEFT")
 secTheme:SetWordWrap(false)
 secTheme:SetText(WF.L("APPEARANCE & THEMES", "APARIENCIA Y TEMAS"))
@@ -1362,15 +1471,20 @@ function RF.Refresh()
         btnHideBlizz:SetWarning(true)
     else
         btnHideBlizz:SetActive(cfg.hideBlizzTracker == true)
+    end
     btnTooltipCursor:SetActive(cfg.tooltipCursor == true)
     btnAnimations:SetActive(cfg.animations ~= false)
-    end
+    local langCode = (WF.GetLocaleShortLabel and WF.GetLocaleShortLabel()) or "EN"
+    btnLanguage.label:SetText(WF.L("Language", "Idioma") .. ": " .. langCode)
+    btnLanguage:ApplyTheme()
+    if langPopup:IsShown() then RefreshLangPopup() end
 
     local curTrail = cfg.trailStyle or "chevron"
     for _, b in ipairs(trailBtns) do
         b:SetActive(curTrail == b._trailId)
     end
     for _, b in ipairs(themeBtns) do
+        b.label:SetText(WF.Theme.GetName(b._themeId))
         b:SetActive(cfg.theme == b._themeId)
     end
 

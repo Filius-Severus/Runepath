@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "2.1.3"
+WF.Version = "2.1.4"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -60,6 +60,7 @@ local DEFAULTS = {
     autoQuest        = true,       -- Auto-accept / auto-turn-in (hold Shift to pause)
     hereRadius       = 220,        -- Fixed optimal nearby detection radius (220 yd)
     -- Appearance
+    locale           = "auto",     -- "auto" (client GetLocale) | "enUS" | "esES" | ...
     theme            = "codex",
     bgOpacity        = 0.98,
     guideLocked      = false,
@@ -137,6 +138,9 @@ boot:RegisterEvent("PLAYER_ENTERING_WORLD")
 boot:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
         WF.InitDB()
+        if WF.ApplyLocale and WF.db and WF.db.locale and WF.db.locale ~= "auto" then
+            WF.ApplyLocale(WF.db.locale, true)
+        end
         WF.Emit("DB_READY")
     elseif event == "PLAYER_LOGIN" then
         WF.InitDB()
@@ -154,6 +158,8 @@ SlashCmdList["RUNEPATH"] = function(msg)
         if WF.GuideFrame then WF.GuideFrame.Toggle() end
     elseif cmd == "welcome" or cmd == "setup" then
         if WF.WelcomeFrame then WF.WelcomeFrame.Show(1) end
+    elseif cmd == "lang" or cmd == "language" or cmd == "idioma" then
+        if WF.RadarFrame and WF.RadarFrame.ShowLangPopup then WF.RadarFrame.ShowLangPopup() end
     elseif cmd == "pincheck" then
         if WF.WorldMapTrail and WF.WorldMapTrail.DebugPinCheck then WF.WorldMapTrail.DebugPinCheck() end
     elseif cmd == "npc" or cmd == "giver" then

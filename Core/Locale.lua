@@ -4527,15 +4527,144 @@ for code, tbl in pairs(WIZARD_LOCALES) do
     end
 end
 
+local LANG_SELECTOR_LOCALES = {
+    deDE = { ["Language"] = "Sprache", ["Choose Language"] = "Sprache wählen", ["Auto (Client)"] = "Auto (Client)", ["Language changed to %s."] = "Sprache geändert auf %s." },
+    frFR = { ["Language"] = "Langue",  ["Choose Language"] = "Choisir la langue", ["Auto (Client)"] = "Auto (Client)", ["Language changed to %s."] = "Langue changée en %s." },
+    ptBR = { ["Language"] = "Idioma",  ["Choose Language"] = "Escolher idioma", ["Auto (Client)"] = "Auto (Cliente)", ["Language changed to %s."] = "Idioma alterado para %s." },
+    ruRU = { ["Language"] = "Язык",    ["Choose Language"] = "Выберите язык", ["Auto (Client)"] = "Авто (клиент)", ["Language changed to %s."] = "Язык изменён на %s." },
+    koKR = { ["Language"] = "언어",    ["Choose Language"] = "언어 선택", ["Auto (Client)"] = "자동 (클라이언트)", ["Language changed to %s."] = "언어 변경: %s." },
+    zhCN = { ["Language"] = "语言",    ["Choose Language"] = "选择语言", ["Auto (Client)"] = "自动（客户端）", ["Language changed to %s."] = "语言已切换为 %s。" },
+    zhTW = { ["Language"] = "語言",    ["Choose Language"] = "選擇語言", ["Auto (Client)"] = "自動（用戶端）", ["Language changed to %s."] = "語言已切換為 %s。" },
+}
+for code, tbl in pairs(LANG_SELECTOR_LOCALES) do
+    if T[code] then
+        for k, v in pairs(tbl) do
+            T[code][k] = v
+        end
+    end
+end
+
+local clientLocale = loc
 local activeDict = T[loc]
+local reverseMap = {}
+
+WF.LOCALE_OPTIONS = {
+    { code = "auto", short = "AUTO", label = "Auto (Client)" },
+    { code = "enUS", short = "EN",   label = "English" },
+    { code = "esES", short = "ES",   label = "Español (EU)" },
+    { code = "esMX", short = "MX",   label = "Español (MX)" },
+    { code = "deDE", short = "DE",   label = "Deutsch" },
+    { code = "frFR", short = "FR",   label = "Français" },
+    { code = "ptBR", short = "PT",   label = "Português (BR)" },
+    { code = "ruRU", short = "RU",   label = (loc == "ruRU") and "Русский" or "Russian" },
+    { code = "koKR", short = "KO",   label = (loc == "koKR") and "한국어" or "Korean" },
+    { code = "zhCN", short = "CN",   label = (loc == "zhCN") and "简体中文" or "Chinese (SC)" },
+    { code = "zhTW", short = "TW",   label = (loc == "zhTW") and "繁體中文" or "Chinese (TC)" },
+}
+
+local function GetOptionByCode(code)
+    for _, opt in ipairs(WF.LOCALE_OPTIONS) do
+        if opt.code == code then return opt end
+    end
+    return WF.LOCALE_OPTIONS[1]
+end
+
+function WF.GetEffectiveLocale()
+    local pref = (WF.db and WF.db.locale) or "auto"
+    if pref == "auto" then return clientLocale end
+    return pref
+end
+
+function WF.GetLocaleShortLabel()
+    local pref = (WF.db and WF.db.locale) or "auto"
+    if pref == "auto" then
+        local c = GetOptionByCode(clientLocale)
+        return (c and c.short) or "EN"
+    end
+    local opt = GetOptionByCode(pref)
+    return (opt and opt.short) or "EN"
+end
 
 -- Dynamic lookup: checks full 10-language dictionary first, then optional es fallback, then en
 function WF.L(en, es)
+    local out = en
     if activeDict and activeDict[en] then
-        return activeDict[en]
+        out = activeDict[en]
+    elseif WF.IsSpanish and es then
+        out = es
     end
-    if WF.IsSpanish and es then
-        return es
+    if type(out) == "string" and out ~= "" and not reverseMap[out] then
+        reverseMap[out] = { en, es }
     end
-    return en
+    return out
+end
+
+local function RetranslateFrameTree(f, visited)
+    if not (f and not visited[f]) then return end
+    visited[f] = true
+    if f.GetRegions then
+        local regions = { f:GetRegions() }
+        for i = 1, #regions do
+            local r = regions[i]
+            if r and r.GetObjectType and r:GetObjectType() == "FontString" and r.GetText then
+                local cur = r:GetText()
+                local entry = cur and reverseMap[cur]
+                if entry then
+                    local nextTxt = WF.L(entry[1], entry[2])
+                    if nextTxt and nextTxt ~= cur then
+                        r:SetText(nextTxt)
+                    end
+                end
+            end
+        end
+    end
+    if f.GetChildren then
+        local children = { f:GetChildren() }
+        for i = 1, #children do
+            RetranslateFrameTree(children[i], visited)
+        end
+    end
+end
+
+local ROOT_FRAMES = {
+    "RunepathRadarFrame",
+    "RunepathGuideFrame",
+    "RunepathWelcomeFrame",
+    "RunepathOrchestratorPopup",
+    "RunepathArmoryPopup",
+    "RunepathVendorCard",
+    "RunepathLangPopup",
+    "RunepathHelpLangPopup",
+    "RunepathWowheadPopup",
+}
+
+function WF.ApplyLocale(prefCode, silent)
+    if not prefCode or prefCode == "" then prefCode = "auto" end
+    if WF.db then WF.db.locale = prefCode end
+
+    local eff = (prefCode == "auto") and clientLocale or prefCode
+    WF.Locale = eff
+    WF.IsSpanish = (eff == "esES" or eff == "esMX")
+    activeDict = T[eff]
+
+    -- Retranslate every already-created Runepath frame live (no /reload needed!)
+    local visited = {}
+    for _, gName in ipairs(ROOT_FRAMES) do
+        local fr = _G[gName]
+        if fr then RetranslateFrameTree(fr, visited) end
+    end
+
+    WF.Emit("LOCALE_CHANGED", eff, prefCode)
+    if WF.GuideFrame and WF.GuideFrame.Refresh then pcall(WF.GuideFrame.Refresh) end
+    if WF.RadarFrame and WF.RadarFrame.Refresh then pcall(WF.RadarFrame.Refresh) end
+    if WF.WelcomeFrame and WF.WelcomeFrame.IsShown and WF.WelcomeFrame.IsShown() then
+        pcall(WF.WelcomeFrame.Refresh)
+    end
+    if not silent and WF.Print then
+        local opt = GetOptionByCode(prefCode)
+        local display = (prefCode == "auto")
+            and (WF.L("Auto (Client)", "Auto (Cliente)") .. " [" .. eff .. "]")
+            or ((opt and opt.label) or eff)
+        WF.Print(string.format(WF.L("Language changed to %s.", "Idioma cambiado a %s."), display))
+    end
 end
