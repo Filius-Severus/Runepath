@@ -119,6 +119,32 @@ btnDismiss:SetScript("OnClick", function()
     end
 end)
 
+local function ApplyNameColor(p, entry)
+    if not entry then return end
+    local r, g, b = 1, 1, 1
+    if GetItemQualityColor and entry.quality then
+        r, g, b = GetItemQualityColor(entry.quality)
+    end
+    local q = entry.quality
+    if p and p.isLight then
+        if not q or q == 1 then
+            r, g, b = 0.34, 0.32, 0.30 -- readable dark grey on parchment
+        elseif q == 0 then
+            r, g, b = 0.44, 0.42, 0.40
+        elseif q == 2 then
+            r, g, b = 0.08, 0.50, 0.08
+        elseif q == 3 then
+            r, g, b = 0.00, 0.34, 0.68
+        else
+            r, g, b = r * 0.65, g * 0.65, b * 0.65
+        end
+    elseif (not q or q == 1) then
+        r, g, b = 0.80, 0.80, 0.80 -- clean soft grey instead of harsh pure white
+    end
+    nameLbl:SetTextColor(r, g, b)
+    WF.Theme.ApplyFontShadow(nameLbl, p and p.isLight)
+end
+
 function Popup.ApplyTheme()
     local p = WF.Theme.Get()
     local op = math.max(0.84, WF.Theme.GetOpacity())
@@ -129,6 +155,7 @@ function Popup.ApplyTheme()
     subLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     btnEquip:SetActive(true, p.ok)
     btnDismiss:ApplyTheme()
+    if currentEntry then ApplyNameColor(p, currentEntry) end
 end
 
 function Popup.ShowEntry(entry, queueCount)
@@ -145,15 +172,10 @@ function Popup.ShowEntry(entry, queueCount)
     WF.Theme.StyleBox(iconBtn, { 0.04, 0.05, 0.07, 0.95 }, { r, g, b, 0.95 }, 0.98)
 
     local p = WF.Theme.Get()
-    nameLbl:SetText(entry.name or "")
-    if p and p.isLight and (not entry.quality or entry.quality == 1) then
-        nameLbl:SetTextColor(p.text[1], p.text[2], p.text[3])
-    else
-        nameLbl:SetTextColor(r, g, b)
-    end
+    nameLbl:SetText(WF.Theme.TintInline(entry.name or ""))
+    ApplyNameColor(p, entry)
     WF.Theme.ApplyFontShadow(hdrLbl, p and p.isLight)
     WF.Theme.ApplyFontShadow(pctLbl, p and p.isLight)
-    WF.Theme.ApplyFontShadow(nameLbl, p and p.isLight)
     WF.Theme.ApplyFontShadow(subLbl, p and p.isLight)
 
     local slotTxt = (entry.equipLoc and _G[entry.equipLoc]) or ""

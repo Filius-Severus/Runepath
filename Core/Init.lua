@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "2.1.2"
+WF.Version = "2.1.3"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -152,8 +152,8 @@ SlashCmdList["RUNEPATH"] = function(msg)
     local cmd = strtrim((msg or ""):lower())
     if cmd == "guide" or cmd == "g" then
         if WF.GuideFrame then WF.GuideFrame.Toggle() end
-    elseif cmd == "welcome" then
-        if WF.WelcomeFrame then WF.WelcomeFrame.Show() end
+    elseif cmd == "welcome" or cmd == "setup" then
+        if WF.WelcomeFrame then WF.WelcomeFrame.Show(1) end
     elseif cmd == "pincheck" then
         if WF.WorldMapTrail and WF.WorldMapTrail.DebugPinCheck then WF.WorldMapTrail.DebugPinCheck() end
     elseif cmd == "npc" or cmd == "giver" then
@@ -323,8 +323,8 @@ SlashCmdList["RUNEPATH"] = function(msg)
         end
     elseif cmd == "help" then
         WF.Print(WF.L(
-            "Commands: /rp (Map Radar), /rp orch (Orchestrator tab), /rp pause (Pause/Play), /rp guide (toggle HUD), /rp reset (reset positions)",
-            "Comandos: /rp (Radar de Mapas), /rp orch (pestaña Orchestrator), /rp pause (Pausa/Play), /rp guide (mostrar/ocultar HUD), /rp reset (restablecer posiciones)"
+            "Commands: /rp (Map Radar), /rp orch (Orchestrator tab), /rp setup (Setup Wizard), /rp pause (Pause/Play), /rp guide (toggle HUD), /rp reset (reset positions)",
+            "Comandos: /rp (Radar de Mapas), /rp orch (pestaña Orchestrator), /rp setup (Asistente inicial), /rp pause (Pausa/Play), /rp guide (mostrar/ocultar HUD), /rp reset (restablecer posiciones)"
         ))
     else
         if WF.RadarFrame then WF.RadarFrame.Toggle() end

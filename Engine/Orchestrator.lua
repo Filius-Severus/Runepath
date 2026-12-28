@@ -698,6 +698,7 @@ end
 local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
     if not Orch.IsEnabled() then return nil end
     if WF.db and WF.db.routePaused then return nil end
+    if WF.WelcomeFrame and WF.WelcomeFrame.IsShown and WF.WelcomeFrame.IsShown() then return nil end
     if (UnitOnTaxi and UnitOnTaxi("player")) or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then
         return nil
     end
@@ -811,6 +812,7 @@ end
 local function ComputeWindingDown(sorted, activeZoneMap, blocks, pCont, contFilter)
     if not Orch.IsEnabled() then return nil end
     if WF.db and WF.db.routePaused then return nil end
+    if WF.WelcomeFrame and WF.WelcomeFrame.IsShown and WF.WelcomeFrame.IsShown() then return nil end
     if WF.db and WF.db.guideMode == "manual" then return nil end
     if WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive() then return nil end
     if not activeZoneMap then return nil end
