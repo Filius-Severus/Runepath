@@ -100,7 +100,7 @@ W.titleLbl = titleLbl
 local subHdrLbl = header:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(subHdrLbl, 10)
 subHdrLbl:SetPoint("TOPLEFT", titleLbl, "BOTTOMLEFT", 0, -2)
-subHdrLbl:SetText(WF.L("Quick Setup", "Configuración rápida") .. "  •  v" .. tostring(WF.Version or "2.1.4"))
+subHdrLbl:SetText(WF.L("Quick Setup", "Configuración rápida") .. "  •  v" .. tostring(WF.Version or "2.1.5"))
 W.subHdrLbl = subHdrLbl
 
 local btnClose = WF.Theme.CreateButton(header, 22, 22, "×")
@@ -815,8 +815,16 @@ function Welcome.Refresh()
 
     -- Step 1: mode cards + continent selector
     local activeMode = GetActiveModeId()
+    W.subHdrLbl:SetText(WF.L("Quick Setup", "Configuración rápida") .. "  •  v" .. tostring(WF.Version or "2.1.5"))
     for _, c in ipairs(W.modeCards) do
         local sel = (c._modeId == activeMode)
+        if c._modeId == "orch" then
+            c.title:SetText("Orchestrator")
+        elseif c._modeId == "zones" then
+            c.title:SetText(WF.L("Zones", "Zonas"))
+        else
+            c.title:SetText(WF.L("Manual", "Manual"))
+        end
         if sel then
             WF.Theme.StyleBox(c, p.isLight and { 0.86, 0.74, 0.50, 0.96 } or { p.accent[1] * 0.20, p.accent[2] * 0.20, p.accent[3] * 0.20, 0.96 }, p.accent, 0.98)
             c.dot:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 1.0)
@@ -874,6 +882,7 @@ function Welcome.Refresh()
 
     -- Step 4: theme grid + minimap style + nav switches
     for _, b in ipairs(W.themeBtns) do
+        b.label:SetText(WF.Theme.GetName(b._themeId))
         b:SetActive(cfg.theme == b._themeId, p.accent)
     end
     for _, b in ipairs(W.trailBtns) do

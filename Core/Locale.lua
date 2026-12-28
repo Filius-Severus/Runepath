@@ -4528,13 +4528,13 @@ for code, tbl in pairs(WIZARD_LOCALES) do
 end
 
 local LANG_SELECTOR_LOCALES = {
-    deDE = { ["Language"] = "Sprache", ["Choose Language"] = "Sprache wählen", ["Auto (Client)"] = "Auto (Client)", ["Language changed to %s."] = "Sprache geändert auf %s." },
-    frFR = { ["Language"] = "Langue",  ["Choose Language"] = "Choisir la langue", ["Auto (Client)"] = "Auto (Client)", ["Language changed to %s."] = "Langue changée en %s." },
-    ptBR = { ["Language"] = "Idioma",  ["Choose Language"] = "Escolher idioma", ["Auto (Client)"] = "Auto (Cliente)", ["Language changed to %s."] = "Idioma alterado para %s." },
-    ruRU = { ["Language"] = "Язык",    ["Choose Language"] = "Выберите язык", ["Auto (Client)"] = "Авто (клиент)", ["Language changed to %s."] = "Язык изменён на %s." },
-    koKR = { ["Language"] = "언어",    ["Choose Language"] = "언어 선택", ["Auto (Client)"] = "자동 (클라이언트)", ["Language changed to %s."] = "언어 변경: %s." },
-    zhCN = { ["Language"] = "语言",    ["Choose Language"] = "选择语言", ["Auto (Client)"] = "自动（客户端）", ["Language changed to %s."] = "语言已切换为 %s。" },
-    zhTW = { ["Language"] = "語言",    ["Choose Language"] = "選擇語言", ["Auto (Client)"] = "自動（用戶端）", ["Language changed to %s."] = "語言已切換為 %s。" },
+    deDE = { ["Animations"] = "Animationen", ["Language"] = "Sprache", ["Choose Language"] = "Sprache wählen", ["Auto (Client)"] = "Auto (Client)", ["Language changed to %s."] = "Sprache geändert auf %s." },
+    frFR = { ["Animations"] = "Animations",  ["Language"] = "Langue",  ["Choose Language"] = "Choisir la langue", ["Auto (Client)"] = "Auto (Client)", ["Language changed to %s."] = "Langue changée en %s." },
+    ptBR = { ["Animations"] = "Animações",   ["Language"] = "Idioma",  ["Choose Language"] = "Escolher idioma", ["Auto (Client)"] = "Auto (Cliente)", ["Language changed to %s."] = "Idioma alterado para %s." },
+    ruRU = { ["Animations"] = "Анимация",    ["Language"] = "Язык",    ["Choose Language"] = "Выберите язык", ["Auto (Client)"] = "Авто (клиент)", ["Language changed to %s."] = "Язык изменён на %s." },
+    koKR = { ["Animations"] = "애니메이션",  ["Language"] = "언어",    ["Choose Language"] = "언어 선택", ["Auto (Client)"] = "자동 (클라이언트)", ["Language changed to %s."] = "언어 변경: %s." },
+    zhCN = { ["Animations"] = "动画效果",    ["Language"] = "语言",    ["Choose Language"] = "选择语言", ["Auto (Client)"] = "自动（客户端）", ["Language changed to %s."] = "语言已切换为 %s。" },
+    zhTW = { ["Animations"] = "動畫效果",    ["Language"] = "語言",    ["Choose Language"] = "選擇語言", ["Auto (Client)"] = "自動（用戶端）", ["Language changed to %s."] = "語言已切換為 %s。" },
 }
 for code, tbl in pairs(LANG_SELECTOR_LOCALES) do
     if T[code] then

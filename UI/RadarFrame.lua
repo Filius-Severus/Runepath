@@ -568,7 +568,7 @@ cardTheme:SetPoint("TOPLEFT", cardNav, "BOTTOMLEFT", 0, -8)
 cardTheme:SetPoint("TOPRIGHT", cardNav, "BOTTOMRIGHT", 0, -8)
 cardTheme:SetHeight(192)
 
-local btnAnimations = WF.Theme.CreatePillSwitch(cardTheme, 146, 20, WF.L("Smooth Animations", "Animaciones"))
+local btnAnimations = WF.Theme.CreatePillSwitch(cardTheme, 146, 20, WF.L("Animations", "Animaciones"))
 btnAnimations:SetPoint("TOPRIGHT", cardTheme, "TOPRIGHT", -10, -4)
 btnAnimations:SetScript("OnClick", function()
     if WF.db then WF.db.animations = (WF.db.animations == false) end
