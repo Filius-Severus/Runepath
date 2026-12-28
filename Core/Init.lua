@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "2.1.5"
+WF.Version = "2.1.6"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -252,6 +252,31 @@ SlashCmdList["RUNEPATH"] = function(msg)
                 and WF.L("Route paused (arrows, minimap trail & flight marker hidden).", "Ruta pausada (flechas, rastro, marca 3D y aviso de vuelo ocultos).")
                 or  WF.L("Route resumed.", "Ruta reanudada."))
         end
+    elseif cmd == "unskip" or cmd == "restore" or cmd == "unskip zone" or cmd == "restore zone" then
+        local R = WF.Router
+        if not R then
+            WF.Print("Router module not loaded.")
+            return
+        end
+        local zoneOnly = cmd:find("zone", 1, true) and true or false
+        local n
+        if zoneOnly and R.activeMapID and R.ClearSkippedInMap then
+            n = R.ClearSkippedInMap(R.activeMapID) or 0
+            WF.Print(string.format(
+                WF.L("Restored %d skipped %s in this zone and restarted the guide.",
+                     "Se restauraron %d %s omitidas en esta zona y se reinició la guía."),
+                n, n == 1 and WF.L("quest", "misión") or WF.L("quests", "misiones")
+            ))
+        elseif R.ClearSkipped then
+            n = R.ClearSkipped() or 0
+            WF.Print(string.format(
+                WF.L("Restored %d skipped %s across all zones and restarted the guide.",
+                     "Se restauraron %d %s omitidas en todas las zonas y se reinició la guía."),
+                n, n == 1 and WF.L("quest", "misión") or WF.L("quests", "misiones")
+            ))
+        end
+        if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+        if WF.RadarFrame and WF.RadarFrame.Refresh then WF.RadarFrame.Refresh() end
     elseif cmd:sub(1, 4) == "orch" then
         local O = WF.Orchestrator
         if not O then
@@ -260,11 +285,9 @@ SlashCmdList["RUNEPATH"] = function(msg)
         end
         local sub = (cmd:match("^orch%s+(.+)$") or ""):lower()
         if sub == "on" then
-            O.SetEnabled(true)
-            WF.Print(WF.L("Orchestrator ON (autopilot).", "Orchestrator ACTIVADO (autopiloto)."))
+            if WF.SetGuideMode then WF.SetGuideMode("orch") else O.SetEnabled(true) end
         elseif sub == "off" then
-            O.SetEnabled(false)
-            WF.Print(WF.L("Orchestrator OFF.", "Orchestrator DESACTIVADO."))
+            if WF.SetGuideMode then WF.SetGuideMode("zones") else O.SetEnabled(false) end
         elseif sub == "cont both" or sub == "cont ek" or sub == "cont kal" then
             local c = sub:match("^cont%s+(%S+)$")
             O.SetContinents(c)
@@ -329,8 +352,8 @@ SlashCmdList["RUNEPATH"] = function(msg)
         end
     elseif cmd == "help" then
         WF.Print(WF.L(
-            "Commands: /rp (Map Radar), /rp orch (Orchestrator tab), /rp setup (Setup Wizard), /rp pause (Pause/Play), /rp guide (toggle HUD), /rp reset (reset positions)",
-            "Comandos: /rp (Radar de Mapas), /rp orch (pestaña Orchestrator), /rp setup (Asistente inicial), /rp pause (Pausa/Play), /rp guide (mostrar/ocultar HUD), /rp reset (restablecer posiciones)"
+            "Commands: /rp (Map Radar), /rp orch (Orchestrator tab), /rp setup (Setup Wizard), /rp unskip (restore skipped quests), /rp pause (Pause/Play), /rp guide (toggle HUD), /rp reset (reset positions)",
+            "Comandos: /rp (Radar de Mapas), /rp orch (pestaña Orchestrator), /rp setup (Asistente inicial), /rp unskip (restaurar omitidas), /rp pause (Pausa/Play), /rp guide (mostrar/ocultar HUD), /rp reset (restablecer posiciones)"
         ))
     else
         if WF.RadarFrame then WF.RadarFrame.Toggle() end
@@ -559,6 +582,111 @@ StaticPopupDialogs["RUNEPATH_MISSING_DATA"] = {
     hideOnEscape = true,
     preferredIndex = 3,
 }
+
+-- =============================================================================
+-- Single Source of Truth for Guide Mode ("orch" | "zones" | "manual")
+-- Keeps WF.db.orchestrator and WF.db.guideMode strictly synchronized and runs
+-- one deterministic transition across Orchestrator, Router, Nav, HUD, and /rp.
+-- =============================================================================
+function WF.GetGuideMode()
+    if not WF.db then return "orch" end
+    if WF.db.orchestrator ~= false then return "orch" end
+    if WF.db.guideMode == "manual" then return "manual" end
+    return "zones"
+end
+
+function WF.SetGuideMode(newMode, opts)
+    if not WF.db then return end
+    if newMode ~= "manual" and newMode ~= "zones" and newMode ~= "orch" then return end
+    opts = opts or {}
+
+    local prevMode = WF.GetGuideMode()
+    local wantOrch = (newMode == "orch")
+    local wantGuide = (newMode == "manual") and "manual" or "auto"
+
+    if (not opts.force) and (not opts.deferRebuild) and prevMode == newMode then
+        return
+    end
+
+    WF.db.orchestrator = wantOrch
+    WF.db.guideMode = wantGuide
+
+    -- Clear stale auto-travel / incompatible manual focus cleanly
+    if WF.Services and WF.Services.journey and WF.Services.journey.isAuto then
+        WF.Services.journey = nil
+        if WF.Nav then WF.Nav.manualTarget = nil end
+    elseif wantGuide == "manual" and WF.Nav and WF.Nav.manualTarget and WF.Nav.manualTarget.kind == "accept" then
+        WF.Nav.manualTarget = nil
+    end
+    if (not opts.deferRebuild) and WF.Services and WF.Services.ResetDismissed then
+        WF.Services.ResetDismissed()
+    end
+
+    -- Clear stale mode-specific popups and Orchestrator state immediately
+    if not wantOrch then
+        if WF.OrchestratorPopup and WF.OrchestratorPopup.Hide then
+            WF.OrchestratorPopup.Hide()
+        end
+        if WF.Orchestrator and WF.Orchestrator.ClearTransientState then
+            WF.Orchestrator.ClearTransientState()
+        end
+    end
+    if wantGuide == "manual" and WF.GuideFrame and WF.GuideFrame.HideModePopups then
+        WF.GuideFrame.HideModePopups()
+    end
+
+    if opts.deferRebuild then
+        WF.Emit("OPTIONS_CHANGED")
+        return
+    end
+
+    if WF.Orchestrator and WF.Orchestrator.SetEnabled then
+        WF.Orchestrator.SetEnabled(wantOrch, {
+            skipRebuild = true,
+            preservePin = (opts.preservePin ~= false),
+        })
+    end
+
+    if WF.Router and WF.Router.ResetDecisionState then
+        WF.Router.ResetDecisionState()
+    elseif WF.Router and WF.Router.InvalidateWalkCache then
+        WF.Router.InvalidateWalkCache()
+    end
+    if WF.Router and WF.Router.Rebuild then
+        WF.Router.Rebuild(false, true)
+    end
+    if wantOrch and WF.Orchestrator and WF.Orchestrator.Recalculate then
+        WF.Orchestrator.Recalculate(true)
+    end
+
+    if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
+    if WF.Arrow and WF.Arrow.RefreshVisibility then WF.Arrow.RefreshVisibility() end
+    if WF.Waypoint3D and WF.Waypoint3D.Sync then WF.Waypoint3D.Sync(true) end
+    if WF.WorldMapTrail and WF.WorldMapTrail.Draw then WF.WorldMapTrail.Draw() end
+    if WF.MinimapTrail and WF.MinimapTrail.Refresh then WF.MinimapTrail.Refresh() end
+
+    if WF.GuideFrame then
+        if WF.GuideFrame.ApplyTheme then WF.GuideFrame.ApplyTheme() end
+        if WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+        if WF.GuideFrame.UpdateXpStrip then WF.GuideFrame.UpdateXpStrip() end
+    end
+    if WF.RadarFrame and WF.RadarFrame.Refresh then
+        WF.RadarFrame.Refresh()
+    end
+
+    if not opts.silent then
+        if newMode == "manual" then
+            WF.Print(WF.L("Manual mode: routing only the quests you accept.",
+                          "Modo Manual: Runepath optimiza solo las misiones que aceptes."))
+        elseif newMode == "zones" then
+            WF.Print(WF.L("Zones mode: you pick the map, Runepath routes inside it.",
+                          "Modo Zonas: tú eliges el mapa y Runepath hace la ruta dentro."))
+        else
+            WF.Print(WF.L("Orchestrator ON: full autopilot across your chosen continents.",
+                          "Orchestrator ACTIVO: autopiloto total en los continentes elegidos."))
+        end
+    end
+end
 
 WF.On("PLAYER_READY", function()
     if C_Timer and C_Timer.After then

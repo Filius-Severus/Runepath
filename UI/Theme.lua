@@ -539,6 +539,52 @@ function Theme.CreateButton(parent, w, h, label)
     return btn
 end
 
+-- Unified red X close button (matches the Guide HUD's crisp icon_skip.png style in every theme)
+function Theme.CreateCloseButton(parent, size, onClick)
+    local sz = size or 20
+    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    btn:SetSize(sz, sz)
+
+    local ic = btn:CreateTexture(nil, "OVERLAY")
+    local icSz = math.max(10, math.floor(sz * 0.60 + 0.5))
+    ic:SetSize(icSz, icSz)
+    ic:SetPoint("CENTER", 0, 0)
+    ic:SetTexture("Interface\\AddOns\\Runepath\\Media\\icon_skip.png")
+    btn.icon = ic
+
+    btn.ApplyTheme = function(self)
+        local p = Theme.Get()
+        local op = math.max(0.65, Theme.GetOpacity())
+        if p.isLight then
+            Theme.StyleBox(self, { 0.54, 0.14, 0.12, 0.96 }, { 0.86, 0.38, 0.32, 0.98 }, 0.98)
+            self.icon:SetVertexColor(1.0, 0.92, 0.88, 1.0)
+        else
+            Theme.StyleBox(self, { 0.24, 0.06, 0.07, 0.92 }, p.danger, op * 0.94)
+            self.icon:SetVertexColor(1.0, 0.58, 0.56, 0.96)
+        end
+    end
+
+    btn:SetScript("OnEnter", function(self)
+        local p = Theme.Get()
+        if p.isLight then
+            Theme.StyleBox(self, { 0.68, 0.17, 0.14, 1.0 }, { 0.96, 0.48, 0.40, 1.0 }, 1.0)
+            self.icon:SetVertexColor(1.0, 0.96, 0.94, 1.0)
+        else
+            Theme.StyleBox(self, { 0.40, 0.09, 0.10, 0.98 }, p.danger, 0.98)
+            self.icon:SetVertexColor(1.0, 0.80, 0.78, 1.0)
+        end
+    end)
+    btn:SetScript("OnLeave", function(self)
+        self:ApplyTheme()
+    end)
+    if type(onClick) == "function" then
+        btn:SetScript("OnClick", onClick)
+    end
+
+    btn:ApplyTheme()
+    return btn
+end
+
 -- Modern rounded pill toggle switch (label left, sliding pill track + glowing knob right)
 function Theme.CreatePillSwitch(parent, w, h, label)
     local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")

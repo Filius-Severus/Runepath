@@ -35,19 +35,24 @@ bgArt:SetPoint("TOPLEFT", frame, "TOPLEFT", 3, -3)
 bgArt:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -3, 3)
 
 local function GetActiveModeId()
-    if WF.db and WF.db.orchestrator then return "orch" end
+    if WF.GetGuideMode then return WF.GetGuideMode() end
+    if WF.db and WF.db.orchestrator ~= false then return "orch" end
     if WF.db and WF.db.guideMode == "manual" then return "manual" end
     return "zones"
 end
 
 local function SetGuideMode(newMode)
     if not WF.db then return end
-    WF.db.orchestrator = (newMode == "orch")
-    WF.db.guideMode = (newMode == "manual") and "manual" or "auto"
-    if WF.Services and WF.Services.journey and WF.Services.journey.isAuto then
-        WF.Services.journey = nil
+    if WF.SetGuideMode then
+        WF.SetGuideMode(newMode, { silent = true, deferRebuild = true })
+    else
+        WF.db.orchestrator = (newMode == "orch")
+        WF.db.guideMode = (newMode == "manual") and "manual" or "auto"
+        if WF.Services and WF.Services.journey and WF.Services.journey.isAuto then
+            WF.Services.journey = nil
+        end
+        WF.Emit("OPTIONS_CHANGED")
     end
-    WF.Emit("OPTIONS_CHANGED")
     Welcome.Refresh()
 end
 
@@ -60,8 +65,10 @@ local function MarkShownAndClose(applyChanges)
         end
         if WF.GuideFrame and WF.GuideFrame.ApplyTheme then WF.GuideFrame.ApplyTheme() end
         if WF.RadarFrame and WF.RadarFrame.ApplyTheme then WF.RadarFrame.ApplyTheme() end
-        if WF.Router and WF.Router.Rebuild then WF.Router.Rebuild() end
-        if WF.Orchestrator and WF.Orchestrator.Recalculate then WF.Orchestrator.Recalculate(true) end
+        if WF.Router and WF.Router.Rebuild then WF.Router.Rebuild(false, true) end
+        if WF.Orchestrator and WF.Orchestrator.IsEnabled and WF.Orchestrator.IsEnabled() and WF.Orchestrator.Recalculate then
+            WF.Orchestrator.Recalculate(true)
+        end
         if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
         if WF.RadarFrame and WF.RadarFrame.Refresh then WF.RadarFrame.Refresh() end
         if WF.MinimapTrail and WF.MinimapTrail.Refresh then WF.MinimapTrail.Refresh() end
@@ -103,9 +110,8 @@ subHdrLbl:SetPoint("TOPLEFT", titleLbl, "BOTTOMLEFT", 0, -2)
 subHdrLbl:SetText(WF.L("Quick Setup", "Configuración rápida") .. "  •  v" .. tostring(WF.Version or "2.1.5"))
 W.subHdrLbl = subHdrLbl
 
-local btnClose = WF.Theme.CreateButton(header, 22, 22, "×")
+local btnClose = WF.Theme.CreateCloseButton(header, 22, function() MarkShownAndClose(true) end)
 btnClose:SetPoint("RIGHT", header, "RIGHT", -10, 0)
-btnClose:SetScript("OnClick", function() MarkShownAndClose(true) end)
 W.btnClose = btnClose
 
 -- =============================================================================

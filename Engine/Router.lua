@@ -607,11 +607,29 @@ function Router.SkipQuest(questID)
     Router.Rebuild()
 end
 
+function Router.CountAllSkipped()
+    if not (WF.char and WF.char.skippedQuests) then return 0 end
+    local n = 0
+    for _ in pairs(WF.char.skippedQuests) do
+        n = n + 1
+    end
+    return n
+end
+
 function Router.ClearSkipped()
-    if WF.char then
+    local restored = 0
+    if WF.char and WF.char.skippedQuests then
+        for _ in pairs(WF.char.skippedQuests) do
+            restored = restored + 1
+        end
         wipe(WF.char.skippedQuests)
     end
-    Router.Rebuild()
+    Router.Rebuild(false, true)
+    if WF.Nav then WF.Nav.ResolveTarget() end
+    if WF.Orchestrator and WF.Orchestrator.IsEnabled and WF.Orchestrator.IsEnabled() then
+        WF.Orchestrator.Recalculate(true)
+    end
+    return restored
 end
 
 function Router.CountSkippedInMap(mapID)
@@ -626,15 +644,23 @@ function Router.CountSkippedInMap(mapID)
 end
 
 function Router.ClearSkippedInMap(mapID)
-    if not (mapID and WF.char and WF.char.skippedQuests) then return end
+    local restored = 0
+    if not (mapID and WF.char and WF.char.skippedQuests) then return 0 end
     local z = WF.ZoneIndex and WF.ZoneIndex.zones and WF.ZoneIndex.zones[mapID]
     if z and z.questById then
         for qId in pairs(z.questById) do
-            WF.char.skippedQuests[qId] = nil
+            if WF.char.skippedQuests[qId] then
+                WF.char.skippedQuests[qId] = nil
+                restored = restored + 1
+            end
         end
     end
-    Router.Rebuild()
+    Router.Rebuild(false, true)
     if WF.Nav then WF.Nav.ResolveTarget() end
+    if WF.Orchestrator and WF.Orchestrator.IsEnabled and WF.Orchestrator.IsEnabled() then
+        WF.Orchestrator.Recalculate(true)
+    end
+    return restored
 end
 
 -- Recompute dynamic In-Site route for Router.activeMapID

@@ -317,9 +317,8 @@ whTitle:SetPoint("RIGHT", whPopup, "RIGHT", -34, 0)
 whTitle:SetJustifyH("LEFT")
 whTitle:SetWordWrap(false)
 
-local whClose = WF.Theme.CreateButton(whPopup, 20, 20, "×")
+local whClose = WF.Theme.CreateCloseButton(whPopup, 20, function() whPopup:Hide() end)
 whClose:SetPoint("TOPRIGHT", whPopup, "TOPRIGHT", -8, -8)
-whClose:SetScript("OnClick", function() whPopup:Hide() end)
 
 local whEdit = CreateFrame("EditBox", nil, whPopup, "BackdropTemplate")
 whEdit:SetPoint("TOPLEFT", whPopup, "TOPLEFT", 12, -34)
@@ -525,14 +524,8 @@ hpSub:SetPoint("RIGHT", helpPopup, "RIGHT", -28, 0)
 hpSub:SetJustifyH("LEFT")
 hpSub:SetWordWrap(false)
 
-local hpClose = CreateFrame("Button", nil, helpPopup, "BackdropTemplate")
-hpClose:SetSize(18, 18)
+local hpClose = WF.Theme.CreateCloseButton(helpPopup, 20, function() helpPopup:Hide() end)
 hpClose:SetPoint("TOPRIGHT", helpPopup, "TOPRIGHT", -7, -6)
-local hpCloseLbl = hpClose:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(hpCloseLbl, 10)
-hpCloseLbl:SetPoint("CENTER", 0, 0)
-hpCloseLbl:SetText("X")
-hpClose:SetScript("OnClick", function() helpPopup:Hide() end)
 
 local helpLangBtns = {}
 for i, def in ipairs(HELP_LANGS) do
@@ -589,9 +582,7 @@ local function ApplyHelpPopupTheme()
     hpSub:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     WF.Theme.ApplyFontShadow(hpTitle, p.isLight)
     WF.Theme.ApplyFontShadow(hpSub, p.isLight)
-    WF.Theme.StyleBox(hpClose, p.isLight and { 0.54, 0.14, 0.12, 0.96 } or p.card, p.isLight and { 0.86, 0.38, 0.32, 0.98 } or p.border, 0.95)
-    hpCloseLbl:SetTextColor(p.isLight and 1.0 or p.textDim[1], p.isLight and 0.90 or p.textDim[2], p.isLight and 0.86 or p.textDim[3])
-    WF.Theme.ApplyFontShadow(hpCloseLbl, false)
+    hpClose:ApplyTheme()
     local cliLang = DetectClientHelpLang()
     for _, b in ipairs(helpLangBtns) do
         local isDef = (b.def.code == cliLang)
@@ -1269,21 +1260,41 @@ offGuideTxt:SetJustifyH("CENTER")
 offGuideTxt:SetWordWrap(false)
 
 offGuideBtn:SetScript("OnClick", function(self)
-    if self._restoreMapID and WF.Router and WF.Router.ClearSkippedInMap then
-        WF.Router.ClearSkippedInMap(self._restoreMapID)
-        WF.Print(WF.L("Restored skipped quests in this zone.", "Misiones omitidas restauradas en esta zona."))
+    if self._restoreAll and WF.Router and WF.Router.ClearSkipped then
+        local n = WF.Router.ClearSkipped() or 0
+        WF.Print(string.format(
+            WF.L("Restored %d skipped %s across all zones and restarted the guide.",
+                 "Se restauraron %d %s omitidas en todas las zonas y se reinició la guía."),
+            n, n == 1 and WF.L("quest", "misión") or WF.L("quests", "misiones")
+        ))
+        if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+        if WF.RadarFrame and WF.RadarFrame.Refresh then WF.RadarFrame.Refresh() end
+    elseif self._restoreMapID and WF.Router and WF.Router.ClearSkippedInMap then
+        local n = WF.Router.ClearSkippedInMap(self._restoreMapID) or 0
+        WF.Print(string.format(
+            WF.L("Restored %d skipped %s in this zone and restarted the guide.",
+                 "Se restauraron %d %s omitidas en esta zona y se reinició la guía."),
+            n, n == 1 and WF.L("quest", "misión") or WF.L("quests", "misiones")
+        ))
+        if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+        if WF.RadarFrame and WF.RadarFrame.Refresh then WF.RadarFrame.Refresh() end
     elseif WF.Auto and WF.Auto.PromptAbandonOutsideGuide then
         WF.Auto.PromptAbandonOutsideGuide()
     end
 end)
 offGuideBtn:SetScript("OnEnter", function(self)
     local p = WF.Theme.Get()
-    if self._restoreMapID then
+    if self._restoreAll or self._restoreMapID then
         WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.96)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine(WF.L("Restore Skipped Quests", "Restaurar misiones omitidas"), p.accent[1], p.accent[2], p.accent[3])
-        GameTooltip:AddLine(WF.L("Click to unskip all skipped quests in this zone and restart the guide.",
-                                 "Haz clic para recuperar las misiones omitidas de esta zona y volver a empezar la guía."), 0.90, 0.91, 0.94, true)
+        if self._restoreAll then
+            GameTooltip:AddLine(WF.L("Click to recover all skipped quests in every zone and restart the guide.",
+                                     "Haz clic para recuperar todas las misiones omitidas de todas las zonas y volver a empezar la guía."), 0.90, 0.91, 0.94, true)
+        else
+            GameTooltip:AddLine(WF.L("Click to unskip all skipped quests in this zone and restart the guide.",
+                                     "Haz clic para recuperar las misiones omitidas de esta zona y volver a empezar la guía."), 0.90, 0.91, 0.94, true)
+        end
         GameTooltip:Show()
         return
     end
@@ -1700,8 +1711,19 @@ function GF.Refresh()
     local orchPrefix = IsOrchVisualActive() and ORCH_DOT or ""
     if ev and ev.total > 0 then
         pct = math.floor((ev.done / ev.total) * 100 + 0.5)
+        local remCount, remLbl
+        if (ev.avail or 0) > 0 then
+            remCount = ev.avail
+            remLbl = WF.L("left", "disp.")
+        elseif (ev.active or 0) > 0 then
+            remCount = ev.active
+            remLbl = WF.L("act", "act.")
+        else
+            remCount = 0
+            remLbl = WF.L("left", "disp.")
+        end
         zoneMeta:SetText(string.format("%s%s  •  %d/%d (%d%%)  •  %d %s",
-            orchPrefix, zName:upper(), ev.done, ev.total, pct, ev.avail, WF.L("left", "disp.")))
+            orchPrefix, zName:upper(), ev.done, ev.total, pct, remCount, remLbl))
     else
         zoneMeta:SetText(orchPrefix .. zName:upper())
     end
@@ -2119,25 +2141,33 @@ function GF.Refresh()
         drawer:Hide()
     end
 
-    -- Discreet bottom pill: Restore Skipped Quests (when guide ended due to skips) OR Drop Off-Guide Quests
+    -- Discreet bottom pill: Restore Skipped Quests (always visible when any quest is skipped here, or across zones when no off-guide warning) OR Drop Off-Guide Quests
     local skippedHere = (mapID and R.CountSkippedInMap) and R.CountSkippedInMap(mapID) or 0
+    local skippedAll  = (R.CountAllSkipped and R.CountAllSkipped()) or 0
     local isManualMode = (WF.db and WF.db.guideMode == "manual")
     local outside = (not isManualMode) and WF.Auto and WF.Auto.GetOutsideGuideQuests and WF.Auto.GetOutsideGuideQuests() or nil
     offGuideBtn._restoreMapID = nil
+    offGuideBtn._restoreAll = nil
 
-    if cur and cur.kind == "done" and skippedHere > 0 then
+    if skippedHere > 0 then
         local op = math.max(0.55, WF.Theme.GetOpacity())
         offGuideBtn._restoreMapID = mapID
         WF.Theme.StyleBox(offGuideBtn, { p.bg[1] * 0.65 + p.accent[1] * 0.16, p.bg[2] * 0.65 + p.accent[2] * 0.16, p.bg[3] * 0.65 + p.accent[3] * 0.16, 0.94 }, p.accent, op)
         offGuideTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
+        WF.Theme.ApplyFontShadow(offGuideTxt, p.isLight)
         offGuideTxt:SetText(string.format(
             WF.L("Restore %d skipped %s", "Restaurar %d %s omitidas"),
             skippedHere,
             skippedHere == 1 and WF.L("quest", "misión") or WF.L("quests", "misiones")
         ))
         offGuideBtn:ClearAllPoints()
-        offGuideBtn:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -4)
-        offGuideBtn:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", 0, -4)
+        if drawer:IsShown() then
+            offGuideBtn:SetPoint("TOPLEFT", drawer, "BOTTOMLEFT", 0, -4)
+            offGuideBtn:SetPoint("TOPRIGHT", drawer, "BOTTOMRIGHT", 0, -4)
+        else
+            offGuideBtn:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -4)
+            offGuideBtn:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", 0, -4)
+        end
         offGuideBtn:Show()
     elseif outside and #outside > 0 then
         local op = math.max(0.55, WF.Theme.GetOpacity())
@@ -2149,6 +2179,26 @@ function GF.Refresh()
             WF.L("Drop %d off-guide %s", "Limpiar %d %s fuera de guía"),
             #outside,
             #outside == 1 and WF.L("quest", "misión") or WF.L("quests", "misiones")
+        ))
+        offGuideBtn:ClearAllPoints()
+        if drawer:IsShown() then
+            offGuideBtn:SetPoint("TOPLEFT", drawer, "BOTTOMLEFT", 0, -4)
+            offGuideBtn:SetPoint("TOPRIGHT", drawer, "BOTTOMRIGHT", 0, -4)
+        else
+            offGuideBtn:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -4)
+            offGuideBtn:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", 0, -4)
+        end
+        offGuideBtn:Show()
+    elseif skippedAll > 0 then
+        local op = math.max(0.55, WF.Theme.GetOpacity())
+        offGuideBtn._restoreAll = true
+        WF.Theme.StyleBox(offGuideBtn, { p.bg[1] * 0.65 + p.accent[1] * 0.16, p.bg[2] * 0.65 + p.accent[2] * 0.16, p.bg[3] * 0.65 + p.accent[3] * 0.16, 0.94 }, p.accent, op)
+        offGuideTxt:SetTextColor(p.text[1], p.text[2], p.text[3])
+        WF.Theme.ApplyFontShadow(offGuideTxt, p.isLight)
+        offGuideTxt:SetText(string.format(
+            WF.L("Restore %d skipped %s", "Restaurar %d %s omitidas"),
+            skippedAll,
+            skippedAll == 1 and WF.L("quest", "misión") or WF.L("quests", "misiones")
         ))
         offGuideBtn:ClearAllPoints()
         if drawer:IsShown() then
@@ -2254,6 +2304,7 @@ modeTxtOrch:SetPoint("CENTER", 0, 0)
 modeTxtOrch:SetText("Orch")
 
 local function GetActiveModeId()
+    if WF.GetGuideMode then return WF.GetGuideMode() end
     if WF.db and WF.db.orchestrator ~= false then return "orch" end
     if WF.db and WF.db.guideMode == "manual" then return "manual" end
     return "zones"
@@ -2311,58 +2362,10 @@ end
 
 local function SetGuideMode(newMode)
     if not WF.db then return end
-    if GetActiveModeId() == newMode then return end
-
-    local wantOrch = (newMode == "orch")
-    local wantGuide = (newMode == "manual") and "manual" or "auto"
-
-    WF.db.guideMode = wantGuide
-    WF.db.orchestrator = wantOrch
-
-    -- Clear stale manual/auto-travel targets cleanly so switching modes is 100% deterministic
-    if WF.Services and WF.Services.journey and WF.Services.journey.isAuto then
-        WF.Services.journey = nil
-        if WF.Nav then WF.Nav.manualTarget = nil end
-    elseif wantGuide == "manual" and WF.Nav and WF.Nav.manualTarget and WF.Nav.manualTarget.kind == "accept" then
-        WF.Nav.manualTarget = nil
+    if WF.SetGuideMode then
+        WF.SetGuideMode(newMode)
     end
-    if WF.Services and WF.Services.ResetDismissed then
-        WF.Services.ResetDismissed()
-    end
-
-    GF.ApplyTheme()
     StyleModePill()
-    if WF.Router and WF.Router.ResetDecisionState then
-        WF.Router.ResetDecisionState()
-    elseif WF.Router and WF.Router.InvalidateWalkCache then
-        WF.Router.InvalidateWalkCache()
-    end
-    if WF.Router and WF.Router.Rebuild then WF.Router.Rebuild(false, true) end
-    if WF.Orchestrator then
-        if wantOrch then
-            WF.Orchestrator.SetEnabled(true)
-        else
-            WF.Orchestrator.SetEnabled(false)
-        end
-    end
-    if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
-    if WF.Arrow and WF.Arrow.RefreshVisibility then WF.Arrow.RefreshVisibility() end
-    if WF.Waypoint3D and WF.Waypoint3D.Sync then WF.Waypoint3D.Sync(true) end
-    if WF.WorldMapTrail and WF.WorldMapTrail.Draw then WF.WorldMapTrail.Draw() end
-    if WF.MinimapTrail and WF.MinimapTrail.Refresh then WF.MinimapTrail.Refresh() end
-    GF.Refresh()
-    GF.UpdateXpStrip()
-
-    if newMode == "manual" then
-        WF.Print(WF.L("Manual mode: routing only the quests you accept.",
-                      "Modo Manual: Runepath optimiza solo las misiones que aceptes."))
-    elseif newMode == "zones" then
-        WF.Print(WF.L("Zones mode: you pick the map, Runepath routes inside it.",
-                      "Modo Zonas: tú eliges el mapa y Runepath hace la ruta dentro."))
-    else
-        WF.Print(WF.L("Orchestrator ON: full autopilot across your chosen continents.",
-                      "Orchestrator ACTIVO: autopiloto total en los continentes elegidos."))
-    end
 end
 
 modeBtnManual:SetScript("OnClick", function() SetGuideMode("manual") end)
@@ -2514,12 +2517,11 @@ WF.Theme.SetFont(plUI.subTitle, 11)
 plUI.subTitle:SetPoint("LEFT", plUI.subBack, "RIGHT", 8, 0)
 plUI.subTitle:SetJustifyH("LEFT")
 
-plUI.subClose = WF.Theme.CreateButton(plUI.subMenu, 20, 18, "x")
-plUI.subClose:SetPoint("TOPRIGHT", plUI.subMenu, "TOPRIGHT", -8, -7)
-plUI.subClose:SetScript("OnClick", function()
+plUI.subClose = WF.Theme.CreateCloseButton(plUI.subMenu, 20, function()
     plUI.subMenu:Hide()
     svcMenu:Hide()
 end)
+plUI.subClose:SetPoint("TOPRIGHT", plUI.subMenu, "TOPRIGHT", -8, -7)
 
 plUI.subEmpty = plUI.subMenu:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(plUI.subEmpty, 10.5)
@@ -2988,6 +2990,11 @@ WF.On("DB_READY", function()
     GF.Refresh()
 end)
 
+function GF.HideModePopups()
+    if zoneSuggestFrame and zoneSuggestFrame:IsShown() then zoneSuggestFrame:Hide() end
+    if celebFrame and celebFrame:IsShown() then celebFrame:Hide() end
+end
+
 WF.On("THEME_CHANGED", function()
     GF.ApplyTheme()
     GF.Refresh()
@@ -3294,9 +3301,8 @@ WF.Theme.SetFont(shopHeader, 12)
 shopHeader:SetPoint("TOPLEFT", shopPopup, "TOPLEFT", 12, -10)
 shopHeader:SetText(WF.L("Action Needed", "Acción necesaria"))
 
-local shopClose = WF.Theme.CreateButton(shopPopup, 20, 18, "x")
-shopClose:SetPoint("TOPRIGHT", shopPopup, "TOPRIGHT", -8, -8)
-shopClose:SetScript("OnClick", function() shopPopup:Hide() end)
+local shopClose = WF.Theme.CreateCloseButton(shopPopup, 20, function() shopPopup:Hide() end)
+shopClose:SetPoint("TOPRIGHT", shopPopup, "TOPRIGHT", -8, -7)
 
 local MAX_SHOP_ROWS = 7
 local shopRows = {}
@@ -3446,6 +3452,11 @@ function GF.ToggleShoppingPopup(list)
     shopPopup:SetPoint("TOPRIGHT", frame, "TOPLEFT", -8, 0)
     PopulateShoppingPopup(list)
     if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(shopPopup, "pop") else shopPopup:Show() end
+end
+
+function GF.HideModePopups()
+    if zoneSuggestFrame and zoneSuggestFrame:IsShown() then zoneSuggestFrame:Hide() end
+    if celebFrame and celebFrame:IsShown() then celebFrame:Hide() end
 end
 
 WF.On("THEME_CHANGED", function()

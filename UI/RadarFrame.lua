@@ -159,9 +159,8 @@ local playerBadge = badgePill:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(playerBadge, 11)
 playerBadge:SetPoint("CENTER", badgePill, "CENTER", 0, 0)
 
-local btnClose = WF.Theme.CreateButton(header, 24, 24, "×")
+local btnClose = WF.Theme.CreateCloseButton(header, 24, function() frame:Hide() end)
 btnClose:SetPoint("RIGHT", header, "RIGHT", -10, 0)
-btnClose:SetScript("OnClick", function() frame:Hide() end)
 
 -- =============================================================================
 -- Segmented Pill Navigation Rail (5 Tabs: Zones | Orchestrator | Active | Services | Settings)
@@ -610,9 +609,8 @@ WF.Theme.SetFont(lpTitle, 11.5)
 lpTitle:SetPoint("LEFT", lpHdr, "LEFT", 12, 0)
 lpTitle:SetText(WF.L("Choose Language", "Elegir idioma"))
 
-local lpClose = WF.Theme.CreateButton(lpHdr, 20, 20, "×")
+local lpClose = WF.Theme.CreateCloseButton(lpHdr, 20, function() langPopup:Hide() end)
 lpClose:SetPoint("RIGHT", lpHdr, "RIGHT", -8, 0)
-lpClose:SetScript("OnClick", function() langPopup:Hide() end)
 
 local langBtns = {}
 do
@@ -1046,9 +1044,13 @@ local function GetRow(idx)
                 end
                 return
             end
-            WF.Router.SetActiveMap(targetMap)
-            if WF.db then WF.db.guideShown = true end
-            if _G.RunepathGuideFrame then _G.RunepathGuideFrame:Show() end
+            if WF.Orchestrator and WF.Orchestrator.IsEnabled and WF.Orchestrator.IsEnabled() then
+                WF.Orchestrator.JumpToZone(targetMap)
+            else
+                WF.Router.SetActiveMap(targetMap)
+                if WF.db then WF.db.guideShown = true end
+                if _G.RunepathGuideFrame then _G.RunepathGuideFrame:Show() end
+            end
             RF.Refresh()
         elseif row._activeStep then
             WF.Nav.SetManualTarget(row._activeStep)
@@ -1278,9 +1280,13 @@ btnOpenCur:SetScript("OnClick", function()
             end
             return
         end
-        WF.Router.SetActiveMap(curMap)
-        if WF.db then WF.db.guideShown = true end
-        if _G.RunepathGuideFrame then _G.RunepathGuideFrame:Show() end
+        if WF.Orchestrator and WF.Orchestrator.IsEnabled and WF.Orchestrator.IsEnabled() then
+            WF.Orchestrator.JumpToZone(curMap)
+        else
+            WF.Router.SetActiveMap(curMap)
+            if WF.db then WF.db.guideShown = true end
+            if _G.RunepathGuideFrame then _G.RunepathGuideFrame:Show() end
+        end
         RF.Refresh()
     else
         WF.Print(WF.L("Current map has no standalone leveling zone.", "El mapa actual no es una zona de leveo."))
@@ -1306,13 +1312,18 @@ tabServices:SetScript("OnClick", function() currentTab = "services"; RF.Refresh(
 tabSettings:SetScript("OnClick", function() currentTab = "settings"; RF.Refresh() end)
 
 btnOrchToggle:SetScript("OnClick", function()
-    if WF.Orchestrator then
-        WF.Orchestrator.SetEnabled(not WF.Orchestrator.IsEnabled())
+    local isOrch = (WF.GetGuideMode and WF.GetGuideMode() == "orch")
+        or (WF.Orchestrator and WF.Orchestrator.IsEnabled and WF.Orchestrator.IsEnabled())
+    local targetMode = isOrch and "zones" or "orch"
+    if WF.SetGuideMode then
+        WF.SetGuideMode(targetMode)
+    elseif WF.Orchestrator then
+        WF.Orchestrator.SetEnabled(not isOrch)
+        if WF.GuideFrame and WF.GuideFrame.ApplyTheme then WF.GuideFrame.ApplyTheme() end
+        if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+        if WF.GuideFrame and WF.GuideFrame.UpdateXpStrip then WF.GuideFrame.UpdateXpStrip() end
+        RF.Refresh()
     end
-    if WF.GuideFrame and WF.GuideFrame.ApplyTheme then WF.GuideFrame.ApplyTheme() end
-    if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
-    if WF.GuideFrame and WF.GuideFrame.UpdateXpStrip then WF.GuideFrame.UpdateXpStrip() end
-    RF.Refresh()
 end)
 btnContBoth:SetScript("OnClick", function() if WF.Orchestrator then WF.Orchestrator.SetContinents("both") end; RF.Refresh() end)
 btnContEK:SetScript("OnClick",   function() if WF.Orchestrator then WF.Orchestrator.SetContinents("ek") end; RF.Refresh() end)

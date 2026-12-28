@@ -41,14 +41,13 @@ etaBadge:SetPoint("LEFT", eyebrow, "RIGHT", 8, 0)
 
 local activeMode = "toast" -- "toast" | "advice"
 
-local btnClose = WF.Theme.CreateButton(toast, 18, 18, "x")
-btnClose:SetPoint("TOPRIGHT", toast, "TOPRIGHT", -8, -7)
-btnClose:SetScript("OnClick", function()
+local btnClose = WF.Theme.CreateCloseButton(toast, 20, function()
     toast:Hide()
     if activeMode == "advice" and WF.Orchestrator and WF.Orchestrator.DeclineCrossAdvice then
         WF.Orchestrator.DeclineCrossAdvice()
     end
 end)
+btnClose:SetPoint("TOPRIGHT", toast, "TOPRIGHT", -8, -7)
 
 local titleLbl = toast:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(titleLbl, 13)

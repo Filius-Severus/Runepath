@@ -60,7 +60,20 @@ local function ExpectedQuestXP(playerLvl)
 end
 
 function Orch.IsEnabled()
+    if WF.GetGuideMode then
+        return WF.GetGuideMode() == "orch"
+    end
     return (not WF.db) or (WF.db.orchestrator ~= false)
+end
+
+function Orch.ClearTransientState()
+    Orch.suggestion     = nil
+    Orch.lastTransition = nil
+    Orch.pendingAdvice  = nil
+    Orch.windingDown    = nil
+    if WF.OrchestratorPopup and WF.OrchestratorPopup.Hide then
+        WF.OrchestratorPopup.Hide()
+    end
 end
 
 function Orch.GetContinents()
@@ -759,6 +772,8 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
         shouldJump = true
     elseif (cur.ready or 0) == 0
         and (cur.comfyAvail ~= nil) and cur.comfyAvail == 0
+        and ((cur.activeLocal or cur.active or 0) <= (cur.activeTough or 0))
+        and ((cur.activeLocal or cur.active or 0) <= 2)
         and ((cur.toughAvail or 0) > 0 or (cur.activeTough or 0) > 0)
         and (bestAlt.comfyAvail or 0) >= 5 then
         shouldJump = true
@@ -816,6 +831,7 @@ local function ComputeWindingDown(sorted, activeZoneMap, blocks, pCont, contFilt
     if WF.db and WF.db.guideMode == "manual" then return nil end
     if WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive() then return nil end
     if not activeZoneMap then return nil end
+    if WF.char and WF.char.orchPinnedMap == activeZoneMap then return nil end
     local cur = Orch.byMap[activeZoneMap]
     if not (cur and IsActionableZone(cur)) then return nil end
 
@@ -845,7 +861,7 @@ local function ComputeWindingDown(sorted, activeZoneMap, blocks, pCont, contFilt
     local show = (rem <= WIND_DOWN_MAX)
         or (ready > 0 and rem <= (WIND_DOWN_MAX + 1))
         or (nearTitle ~= nil and rem <= (WIND_DOWN_MAX + 1))
-        or ((cur.comfyAvail or 0) <= 2 and (nextZone.comfyAvail or 0) >= 6 and altAhead)
+        or (act <= 2 and (cur.comfyAvail or 0) <= 2 and (nextZone.comfyAvail or 0) >= 6 and altAhead)
     if not show then return nil end
 
     local title
@@ -858,8 +874,8 @@ local function ComputeWindingDown(sorted, activeZoneMap, blocks, pCont, contFilt
         title = WF.L("Almost done with this zone", "Recta final de este mapa")
     else
         title = string.format(
-            WF.L("Winding down: %d quest%s left", "Recta final: %d %s"),
-            rem, (rem == 1) and "misión" or "misiones"
+            WF.L("Winding down: %d %s left", "Recta final: %d %s"),
+            rem, (rem == 1) and WF.L("quest", "misión") or WF.L("quests", "misiones")
         )
     end
     local travelTxt = (nextZone.travelLabel and nextZone.travelLabel ~= "") and (" (" .. nextZone.travelLabel .. ")") or ""
@@ -903,9 +919,11 @@ local function EvaluateCrossContAdvice(sorted, curMapID, blocks, contFilter, pla
         isDryOrTough = true
     elseif (cur.ready or 0) == 0 then
         local isMostlyGrey = ((cur.yellow or 0) + (cur.orange or 0) + (cur.active or 0)) == 0 and (cur.grey or 0) > 0
-        local isStuckTough = (cur.comfyAvail ~= nil) and cur.comfyAvail == 0
-            and ((cur.toughAvail or 0) > 0 or (cur.activeTough or 0) > 0)
         local locAct = cur.activeLocal or cur.active or 0
+        local isStuckTough = (cur.comfyAvail ~= nil) and cur.comfyAvail == 0
+            and locAct <= (cur.activeTough or 0)
+            and locAct <= 2
+            and ((cur.toughAvail or 0) > 0 or (cur.activeTough or 0) > 0)
         local isDepleted = locAct <= 2 and ((cur.availNow or cur.avail or 0) + locAct) <= MAX_LEFTOVER
         if isMostlyGrey or isStuckTough or isDepleted then
             isDryOrTough = true
@@ -1200,19 +1218,23 @@ function Orch.UnpinCurrentZone()
     Orch.Recalculate(true)
 end
 
-function Orch.SetEnabled(on)
+function Orch.SetEnabled(on, opts)
     if not WF.db then return end
+    opts = opts or {}
     local enable = on and true or false
     WF.db.orchestrator = enable
     if enable then
         WF.db.guideMode = "auto"
-        if WF.char then WF.char.orchPinnedMap = nil end
-        if WF.Router and WF.Router.ResetDecisionState then WF.Router.ResetDecisionState() end
-        if WF.Router and WF.Router.Rebuild then WF.Router.Rebuild() end
-        Orch.Recalculate(true)
+        if (not opts.preservePin) and WF.char then
+            WF.char.orchPinnedMap = nil
+        end
+        if not opts.skipRebuild then
+            if WF.Router and WF.Router.ResetDecisionState then WF.Router.ResetDecisionState() end
+            if WF.Router and WF.Router.Rebuild then WF.Router.Rebuild() end
+            Orch.Recalculate(true)
+        end
     else
-        Orch.suggestion = nil
-        Orch.lastTransition = nil
+        Orch.ClearTransientState()
         WF.Emit("ORCH_UPDATED", nil)
     end
 end
@@ -1246,7 +1268,7 @@ WF.On("INDEX_READY", function()
 end)
 
 WF.On("OPTIONS_CHANGED", function()
-    if WF.ZoneIndex and WF.ZoneIndex.ready then Orch.Recalculate(true) end
+    if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then Orch.Recalculate(true) end
 end)
 
 WF.On("ROUTE_UPDATED", function()

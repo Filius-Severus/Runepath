@@ -57,9 +57,8 @@ local function BuildCard()
     titleLbl:SetPoint("TOPRIGHT", card, "TOPRIGHT", -28, -10)
     titleLbl:SetJustifyH("LEFT")
 
-    local closeBtn = WF.Theme.CreateButton(card, 18, 18, "x")
-    closeBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -8)
-    closeBtn:SetScript("OnClick", function() card:Hide() end)
+    local closeBtn = WF.Theme.CreateCloseButton(card, 20, function() card:Hide() end)
+    closeBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -7)
     card._close = closeBtn
 
     subLbl = card:CreateFontString(nil, "OVERLAY")
