@@ -81,7 +81,7 @@ btnAccept:SetPoint("RIGHT", btnStay, "LEFT", -6, 0)
 btnAccept:Hide()
 btnAccept:SetScript("OnClick", function()
     toast:Hide()
-    if WF.Orchestrator and WF.Orchestrator.AcceptCrossAdvice then
+    if activeMode == "advice" and WF.Orchestrator and WF.Orchestrator.AcceptCrossAdvice then
         WF.Orchestrator.AcceptCrossAdvice()
     end
 end)
@@ -117,9 +117,6 @@ local hovered = false
 toast:SetScript("OnEnter", function() hovered = true end)
 toast:SetScript("OnLeave", function()
     hovered = false
-    if activeMode == "toast" then
-        hideAt = ((GetTime and GetTime()) or 0) + 4.0
-    end
 end)
 toast:SetScript("OnUpdate", function()
     if activeMode == "toast" and not hovered and hideAt > 0 and ((GetTime and GetTime()) or 0) >= hideAt then
@@ -142,15 +139,20 @@ function OP.Refresh(tr)
     end
 
     activeMode = "toast"
-    toast:SetSize(432, 72)
-    eyebrow:SetText("ORCHESTRATOR")
+    hideAt = 0
+    toast:SetSize(468, 86)
+    eyebrow:SetText(WF.L("ORCHESTRATOR • ZONE SWITCHED", "ORCHESTRATOR • CAMBIO DE ZONA"))
     btnStay:SetText(WF.L("Stay Here", "Quedarme aquí"))
-    btnStay:SetWidth(120)
+    btnStay:SetWidth(116)
     btnStay:ClearAllPoints()
-    btnStay:SetPoint("RIGHT", toast, "RIGHT", -12, -5)
-    btnAccept:Hide()
-    titleLbl:SetPoint("RIGHT", toast, "RIGHT", -136, 0)
-    reasonLbl:SetPoint("RIGHT", toast, "RIGHT", -136, 0)
+    btnStay:SetPoint("BOTTOMRIGHT", toast, "BOTTOMRIGHT", -12, 10)
+    btnAccept:SetText(WF.L("OK, Go", "Vale, ir"))
+    btnAccept:SetWidth(94)
+    btnAccept:ClearAllPoints()
+    btnAccept:SetPoint("RIGHT", btnStay, "LEFT", -6, 0)
+    btnAccept:Show()
+    titleLbl:SetPoint("RIGHT", toast, "RIGHT", -34, 0)
+    reasonLbl:SetPoint("RIGHT", toast, "RIGHT", -232, 0)
 
     ApplyTheme()
     local t = tr.target
@@ -158,7 +160,6 @@ function OP.Refresh(tr)
     titleLbl:SetText(WF.Theme.TintInline(string.format("%s  »  |cFFFFE066%s|r", tostring(tr.fromName or "?"), tostring(t.name or "?"))))
     reasonLbl:SetText(tr.blockSummary or tr.reason or "")
 
-    hideAt = ((GetTime and GetTime()) or 0) + 11.0
     if WF.Theme and WF.Theme.Anim then
         WF.Theme.Anim.Show(toast, "pop")
     else

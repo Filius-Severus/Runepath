@@ -145,7 +145,10 @@ function Index.BuildAsync()
                 local qType = q.type or 0
                 local sideOk  = (q.side == nil or q.side == 0 or q.side == sideNum)
                 local raceOk  = WF.HasBit(q.races, raceID)
-                local classOk = WF.HasBit(q.classes, classID)
+                local qClasses = (q.classes and q.classes ~= 0) and q.classes
+                    or (WF.RunepathFixes and WF.RunepathFixes.questClasses and WF.RunepathFixes.questClasses[qId])
+                    or 0
+                local classOk = WF.HasBit(qClasses, classID)
                 if sideOk and raceOk and classOk and not DB.EXCLUDED_QUEST_TYPES[qType] then
                     -- Detect item-only starter quests (e.g. Collector's Edition "Welcome!" or random bag drops):
                     -- they cannot be accepted by talking to an NPC!

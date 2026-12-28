@@ -2064,9 +2064,9 @@ function GF.Refresh()
         if wd and wd.target and wd.target.mapID then
             actions[#actions + 1] = {
                 kind   = "winddown",
-                title  = wd.title or WF.L("Winding down", "Recta final"),
+                title  = wd.title or WF.L("Heads up: finishing zone", "Aviso: acabando zona"),
                 sub    = wd.sub or (wd.target.name or ""),
-                btnLbl = WF.L("Go Now", "Ir ya"),
+                btnLbl = WF.L("Go Early", "Ir antes"),
                 accent = { 0.96, 0.78, 0.30, 1.0 },
                 data   = wd,
             }
@@ -2092,7 +2092,7 @@ function GF.Refresh()
         if #actions == 1 and actions[1].kind == "winddown" and actions[1].data and actions[1].data.target then
             nearText:SetText(WF.Theme.TintInline(string.format(
                 "|cFFFFDF6B%s|r -> |cFFFFFFFF%s|r",
-                WF.L("Ending zone", "Recta final"),
+                WF.L("Next zone", "Siguiente zona"),
                 actions[1].data.target.name or ""
             )))
         else
@@ -3357,9 +3357,26 @@ for i = 1, MAX_SHOP_ROWS do
                 WF.Services.Go(act.data.service, act.data.label)
             end
         elseif act.kind == "winddown" and act.data and act.data.target and act.data.target.mapID then
-            if WF.Orchestrator and WF.Orchestrator.JumpToZone then
-                WF.Orchestrator.JumpToZone(act.data.target.mapID)
+            local wd = act.data
+            local targetName = wd.target.name or "?"
+            local rem = tonumber(wd.rem) or 0
+            local msg
+            if rem == 1 then
+                msg = string.format(
+                    WF.L("Leave early and switch to |cFFE0B450%s|r?\n\nYou still have 1 quest left in this zone.",
+                         "¿Salir antes de tiempo e ir a |cFFE0B450%s|r?\n\nAún te queda 1 misión en esta zona."),
+                    targetName
+                )
+            else
+                msg = string.format(
+                    WF.L("Leave early and switch to |cFFE0B450%s|r?\n\nYou still have %d quests left in this zone.",
+                         "¿Salir antes de tiempo e ir a |cFFE0B450%s|r?\n\nAún te quedan %d misiones en esta zona."),
+                    targetName,
+                    rem
+                )
             end
+            local dlg = StaticPopup_Show("RUNEPATH_WINDDOWN_CONFIRM", msg)
+            if dlg then dlg.data = { mapID = wd.target.mapID } end
         elseif act.kind == "shop" and act.data then
             local it = act.data
             if it.sourceKind == "vendor" and it.vendor then
@@ -3397,6 +3414,21 @@ for i = 1, MAX_SHOP_ROWS do
     shopRows[i] = row
 end
 
+StaticPopupDialogs["RUNEPATH_WINDDOWN_CONFIRM"] = {
+    text = "%s",
+    button1 = WF.L("Switch now", "Ir ahora"),
+    button2 = WF.L("Stay & finish", "Quedarme"),
+    OnAccept = function(_, data)
+        if data and data.mapID and WF.Orchestrator and WF.Orchestrator.JumpToZone then
+            WF.Orchestrator.JumpToZone(data.mapID)
+        end
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
 local function PopulateShoppingPopup(list)
     if not list or #list == 0 then
         shopPopup:Hide()
@@ -3409,7 +3441,11 @@ local function PopulateShoppingPopup(list)
     WF.Theme.ApplyGlassSheen(shopPopup, p.accent, 0.20)
     shopHeader:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
     WF.Theme.ApplyFontShadow(shopHeader, p.isLight)
-    shopHeader:SetText(string.format("%s (%d)", WF.L("Action Needed", "Acción necesaria"), #list))
+    if #list == 1 and list[1].kind == "winddown" then
+        shopHeader:SetText(WF.L("Next Zone Preview", "Próxima zona"))
+    else
+        shopHeader:SetText(string.format("%s (%d)", WF.L("Action Needed", "Acción necesaria"), #list))
+    end
     shopClose:ApplyTheme()
 
     local shown = math.min(#list, MAX_SHOP_ROWS)

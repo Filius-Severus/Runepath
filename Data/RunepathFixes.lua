@@ -16,6 +16,13 @@ WF.RunepathFixes = {
         [1282] = { 1302 },
     },
 
+    -- questID -> requiredClasses bitmask (fill-gaps-only when upstream DB has classes = 0)
+    -- Bitmask matches WoW classID: 2^(classID-1) (e.g. Shaman classID=7 -> 64)
+    questClasses = {
+        -- [95753] Challenge of the Desert Wolf (Odd Totem, Tanaris) — Shaman only
+        [95753] = 64,
+    },
+
     -- itemID -> { vendors = { npcID, ... }, npcDrops = { npcID, ... }, objectDrops = { objID, ... } }
     -- All entity IDs verified directly against spawned WoW Forever Riverglades (map 2548) records.
     itemSources = {
@@ -256,6 +263,10 @@ WF.RunepathFixes = {
 
     -- Short contextual tips shown in the Guide HUD for special-mechanic quests
     questNotes = {
+        [3520] = {
+            en = "Use Yeh'kinya's Bramble on Vale Screecher corpses in Feralas (approx. 46,40–58,58) to summon and speak with 3 Screecher Spirits, then turn in at Yeh'kinya in Tanaris.",
+            es = "Usa Zarza de Yeh'kinya sobre cadáveres de Aulladores del valle en Feralas (aprox. 46,40–58,58) para invocar y hablar con 3 espíritus, y entrega luego en Yeh'kinya (Tanaris).",
+        },
         [95988] = {
             en = "Buy Fresh Chum (Gritta Chumwater), Goblin Degreaser (Kor'gar) and Expired Poison (Krikshank) in Powderfuse Port.",
             es = "Compra Carnaza fresca (Gritta Chumwater), Desengrasante goblin (Kor'gar) y Veneno caducado (Gritopincho) en Puerto Polvofusil.",

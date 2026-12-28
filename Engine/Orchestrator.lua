@@ -867,21 +867,21 @@ local function ComputeWindingDown(sorted, activeZoneMap, blocks, pCont, contFilt
     local title
     if ready > 0 then
         title = string.format(
-            WF.L("Wrap up: %d turn-in%s left", "Cierre: %d entrega%s y salimos"),
+            WF.L("Heads up: %d turn-in%s left here", "Aviso: quedan %d entrega%s aquí"),
             ready, (ready == 1) and "" or "s"
         )
     elseif nearTitle then
-        title = WF.L("Almost done with this zone", "Recta final de este mapa")
+        title = WF.L("Almost done with this zone", "Casi terminas este mapa")
     else
         title = string.format(
-            WF.L("Winding down: %d %s left", "Recta final: %d %s"),
+            WF.L("Heads up: %d %s left here", "Aviso: quedan %d %s aquí"),
             rem, (rem == 1) and WF.L("quest", "misión") or WF.L("quests", "misiones")
         )
     end
     local travelTxt = (nextZone.travelLabel and nextZone.travelLabel ~= "") and (" (" .. nextZone.travelLabel .. ")") or ""
-    local sub = string.format(WF.L("Next: %s%s", "Siguiente: %s%s"), nextZone.name or "?", travelTxt)
+    local sub = string.format(WF.L("Finish calmly — next: %s%s", "Termina tranquilo — luego: %s%s"), nextZone.name or "?", travelTxt)
     if nearTitle then
-        sub = string.format(WF.L("Finish %s -> Next: %s", "Remata %s -> luego %s"), nearTitle, nextZone.name or "?")
+        sub = string.format(WF.L("Finish %s — next: %s", "Remata %s — luego: %s"), nearTitle, nextZone.name or "?")
     end
 
     return {
