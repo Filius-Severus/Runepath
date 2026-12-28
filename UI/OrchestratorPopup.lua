@@ -101,10 +101,13 @@ local function ApplyTheme()
     WF.Theme.ApplyArt(bgArt, op)
     WF.Theme.ApplyGlassSheen(toast, acc, 0.30)
     crownLine:SetColorTexture(acc[1], acc[2], acc[3], 0.92)
-    eyebrow:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+    eyebrow:SetTextColor(p.isLight and p.accent[1] or GOLD[1], p.isLight and p.accent[2] or GOLD[2], p.isLight and p.accent[3] or GOLD[3])
     etaBadge:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     titleLbl:SetTextColor(p.text[1], p.text[2], p.text[3])
     reasonLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    for _, fs in ipairs({ eyebrow, etaBadge, titleLbl, reasonLbl }) do
+        WF.Theme.ApplyFontShadow(fs, p.isLight)
+    end
     btnClose:ApplyTheme()
     btnStay:ApplyTheme()
     btnAccept:ApplyTheme()
@@ -153,7 +156,7 @@ function OP.Refresh(tr)
     ApplyTheme()
     local t = tr.target
     etaBadge:SetText("•  " .. tostring(t.travelLabel or ""))
-    titleLbl:SetText(string.format("%s  »  |cFFFFE066%s|r", tostring(tr.fromName or "?"), tostring(t.name or "?")))
+    titleLbl:SetText(WF.Theme.TintInline(string.format("%s  »  |cFFFFE066%s|r", tostring(tr.fromName or "?"), tostring(t.name or "?"))))
     reasonLbl:SetText(tr.blockSummary or tr.reason or "")
 
     hideAt = ((GetTime and GetTime()) or 0) + 11.0
@@ -196,7 +199,7 @@ function OP.ShowCrossAdvice(adv)
     ApplyTheme()
     local t = adv.target
     etaBadge:SetText("•  " .. tostring(t.travelLabel or ""))
-    titleLbl:SetText(string.format("%s  |cFFFFE066%s|r?", WF.L("Cross to", "¿Cruzar a"), tostring(t.name or "?")))
+    titleLbl:SetText(WF.Theme.TintInline(string.format("%s  |cFFFFE066%s|r?", WF.L("Cross to", "¿Cruzar a"), tostring(t.name or "?"))))
     reasonLbl:SetText(adv.blockSummary or adv.reason or "")
 
     if WF.Theme and WF.Theme.Anim then

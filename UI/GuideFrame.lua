@@ -295,7 +295,7 @@ end)
 
 -- Sleek 1-Click Wowhead Forever URL Copy Popup (pre-selected for instant Ctrl+C)
 local whPopup = CreateFrame("Frame", "RunepathWowheadPopup", UIParent, "BackdropTemplate")
-whPopup:SetSize(370, 96)
+whPopup:SetSize(412, 106)
 whPopup:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
 whPopup:SetFrameStrata("DIALOG")
 whPopup:SetFrameLevel(140)
@@ -333,8 +333,11 @@ whEdit:SetScript("OnEnterPressed", function() whPopup:Hide() end)
 whEdit:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
 
 local whHint = whPopup:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(whHint, 10.5)
+WF.Theme.SetFont(whHint, 10)
 whHint:SetPoint("BOTTOMLEFT", whPopup, "BOTTOMLEFT", 12, 10)
+whHint:SetPoint("BOTTOMRIGHT", whPopup, "BOTTOMRIGHT", -12, 10)
+whHint:SetJustifyH("LEFT")
+whHint:SetWordWrap(true)
 whHint:SetText(WF.L("Press Ctrl+C to copy and paste in your browser (Esc to close).",
                     "Pulsa Ctrl+C para copiar y pégalo en tu navegador (Esc para cerrar)."))
 
@@ -357,9 +360,14 @@ function WF.ShowWowheadPopup(tgt)
     whTitle:SetText("Wowhead Forever  •  " .. tostring(tgt.title or tgt.npcName or ""))
     whEdit:SetTextColor(p.text[1], p.text[2], p.text[3])
     whHint:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    WF.Theme.ApplyFontShadow(whTitle, p.isLight)
+    WF.Theme.ApplyFontShadow(whEdit, p.isLight)
+    WF.Theme.ApplyFontShadow(whHint, p.isLight)
     whClose:ApplyTheme()
     whEdit:SetText(url)
     whPopup:Show()
+    local hintH = math.max(14, whHint:GetStringHeight() or 14)
+    whPopup:SetHeight(math.max(106, 82 + hintH))
     whEdit:SetFocus()
     whEdit:HighlightText()
 end
@@ -369,8 +377,13 @@ local btnWowhead = CreateFrame("Button", nil, frame, "BackdropTemplate")
 btnWowhead:SetSize(20, 20)
 btnWowhead:SetPoint("TOP", btnExpand, "BOTTOM", 0, -4)
 local whBtnLbl = btnWowhead:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(whBtnLbl, 11, "OUTLINE")
-whBtnLbl:SetPoint("CENTER", 0, 0)
+WF.Theme.SetFont(whBtnLbl, 10)
+whBtnLbl:SetAllPoints(btnWowhead)
+whBtnLbl:SetJustifyH("CENTER")
+whBtnLbl:SetJustifyV("MIDDLE")
+whBtnLbl:SetWordWrap(false)
+whBtnLbl:SetShadowColor(0, 0, 0, 0)
+whBtnLbl:SetShadowOffset(0, 0)
 whBtnLbl:SetText("W")
 btnWowhead.lbl = whBtnLbl
 btnWowhead.ApplyTheme = function(self)
@@ -379,11 +392,12 @@ btnWowhead.ApplyTheme = function(self)
     if p.isLight then
         WF.Theme.StyleBox(self, { 0.36, 0.23, 0.11, 0.96 }, { 0.78, 0.57, 0.22, 0.96 }, 0.96)
         self.lbl:SetTextColor(0.99, 0.91, 0.68)
-        WF.Theme.ApplyFontShadow(self.lbl, false)
     else
         WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
         self.lbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     end
+    self.lbl:SetShadowColor(0, 0, 0, 0)
+    self.lbl:SetShadowOffset(0, 0)
 end
 btnWowhead:SetScript("OnEnter", function(self)
     local p = WF.Theme.Get()
@@ -500,7 +514,7 @@ if UISpecialFrames then
 end
 
 local hpTitle = helpPopup:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(hpTitle, 11, "OUTLINE")
+WF.Theme.SetFont(hpTitle, 11.5)
 hpTitle:SetPoint("TOPLEFT", helpPopup, "TOPLEFT", 10, -8)
 hpTitle:SetText(WF.L("Ask for help in /1", "Pedir ayuda en /1"))
 
@@ -515,7 +529,7 @@ local hpClose = CreateFrame("Button", nil, helpPopup, "BackdropTemplate")
 hpClose:SetSize(18, 18)
 hpClose:SetPoint("TOPRIGHT", helpPopup, "TOPRIGHT", -7, -6)
 local hpCloseLbl = hpClose:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(hpCloseLbl, 10, "OUTLINE")
+WF.Theme.SetFont(hpCloseLbl, 10)
 hpCloseLbl:SetPoint("CENTER", 0, 0)
 hpCloseLbl:SetText("X")
 hpClose:SetScript("OnClick", function() helpPopup:Hide() end)
@@ -528,7 +542,7 @@ for i, def in ipairs(HELP_LANGS) do
     b:SetSize(88, 24)
     b:SetPoint("TOPLEFT", helpPopup, "TOPLEFT", 10 + col * 94, -44 - row * 29)
     local lbl = b:CreateFontString(nil, "OVERLAY")
-    WF.Theme.SetFont(lbl, 9.5, "OUTLINE")
+    WF.Theme.SetFont(lbl, 9.5)
     lbl:SetPoint("LEFT", b, "LEFT", 4, 0)
     lbl:SetPoint("RIGHT", b, "RIGHT", -4, 0)
     lbl:SetJustifyH("CENTER")
@@ -538,14 +552,27 @@ for i, def in ipairs(HELP_LANGS) do
     b.def = def
     b:SetScript("OnEnter", function(self)
         local p = WF.Theme.Get()
-        WF.Theme.StyleBox(self, p.cardHover, p.ok, 0.96)
-        self.lbl:SetTextColor(p.ok[1], p.ok[2], p.ok[3])
+        if p.isLight then
+            WF.Theme.StyleBox(self, { 0.43, 0.28, 0.13, 0.96 }, { 0.86, 0.66, 0.28, 1.0 }, 0.98)
+            self.lbl:SetTextColor(1.00, 0.95, 0.78)
+            WF.Theme.ApplyFontShadow(self.lbl, false)
+        else
+            WF.Theme.StyleBox(self, p.cardHover, p.ok, 0.96)
+            self.lbl:SetTextColor(p.ok[1], p.ok[2], p.ok[3])
+        end
     end)
     b:SetScript("OnLeave", function(self)
         local p = WF.Theme.Get()
         local isDef = (self.def.code == DetectClientHelpLang())
-        WF.Theme.StyleBox(self, p.card, isDef and p.accent or p.border, 0.94)
-        self.lbl:SetTextColor(isDef and p.accent[1] or p.text[1], isDef and p.accent[2] or p.text[2], isDef and p.accent[3] or p.text[3])
+        if p.isLight and isDef then
+            WF.Theme.StyleBox(self, { 0.43, 0.28, 0.13, 0.96 }, { 0.86, 0.66, 0.28, 1.0 }, 0.98)
+            self.lbl:SetTextColor(1.00, 0.95, 0.78)
+            WF.Theme.ApplyFontShadow(self.lbl, false)
+        else
+            WF.Theme.StyleBox(self, p.card, isDef and p.accent or p.border, 0.94)
+            self.lbl:SetTextColor(isDef and p.accent[1] or p.text[1], isDef and p.accent[2] or p.text[2], isDef and p.accent[3] or p.text[3])
+            WF.Theme.ApplyFontShadow(self.lbl, p.isLight)
+        end
     end)
     b:SetScript("OnClick", function(self)
         helpPopup:Hide()
@@ -560,13 +587,23 @@ local function ApplyHelpPopupTheme()
     WF.Theme.StyleBox(helpPopup, p.bg, p.border, op)
     hpTitle:SetTextColor(p.text[1], p.text[2], p.text[3])
     hpSub:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
-    WF.Theme.StyleBox(hpClose, p.card, p.border, 0.92)
-    hpCloseLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    WF.Theme.ApplyFontShadow(hpTitle, p.isLight)
+    WF.Theme.ApplyFontShadow(hpSub, p.isLight)
+    WF.Theme.StyleBox(hpClose, p.isLight and { 0.54, 0.14, 0.12, 0.96 } or p.card, p.isLight and { 0.86, 0.38, 0.32, 0.98 } or p.border, 0.95)
+    hpCloseLbl:SetTextColor(p.isLight and 1.0 or p.textDim[1], p.isLight and 0.90 or p.textDim[2], p.isLight and 0.86 or p.textDim[3])
+    WF.Theme.ApplyFontShadow(hpCloseLbl, false)
     local cliLang = DetectClientHelpLang()
     for _, b in ipairs(helpLangBtns) do
         local isDef = (b.def.code == cliLang)
-        WF.Theme.StyleBox(b, p.card, isDef and p.accent or p.border, 0.94)
-        b.lbl:SetTextColor(isDef and p.accent[1] or p.text[1], isDef and p.accent[2] or p.text[2], isDef and p.accent[3] or p.text[3])
+        if p.isLight and isDef then
+            WF.Theme.StyleBox(b, { 0.43, 0.28, 0.13, 0.96 }, { 0.86, 0.66, 0.28, 1.0 }, 0.98)
+            b.lbl:SetTextColor(1.00, 0.95, 0.78)
+            WF.Theme.ApplyFontShadow(b.lbl, false)
+        else
+            WF.Theme.StyleBox(b, p.card, isDef and p.accent or p.border, 0.94)
+            b.lbl:SetTextColor(isDef and p.accent[1] or p.text[1], isDef and p.accent[2] or p.text[2], isDef and p.accent[3] or p.text[3])
+            WF.Theme.ApplyFontShadow(b.lbl, p.isLight)
+        end
     end
 end
 
@@ -575,11 +612,13 @@ btnHelp:SetSize(20, 16)
 btnHelp:SetPoint("TOP", btnWowhead, "BOTTOM", 0, -4)
 btnHelp:SetFrameLevel((frame:GetFrameLevel() or 5) + 4)
 local helpBtnLbl = btnHelp:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(helpBtnLbl, 10.5, "OUTLINE")
-helpBtnLbl:SetSize(20, 16)
-helpBtnLbl:SetPoint("CENTER", btnHelp, "CENTER", 0.5, -0.5)
+WF.Theme.SetFont(helpBtnLbl, 11)
+helpBtnLbl:SetAllPoints(btnHelp)
 helpBtnLbl:SetJustifyH("CENTER")
 helpBtnLbl:SetJustifyV("MIDDLE")
+helpBtnLbl:SetWordWrap(false)
+helpBtnLbl:SetShadowColor(0, 0, 0, 0)
+helpBtnLbl:SetShadowOffset(0, 0)
 helpBtnLbl:SetText("?")
 btnHelp.lbl = helpBtnLbl
 btnHelp.ApplyTheme = function(self)
@@ -588,11 +627,12 @@ btnHelp.ApplyTheme = function(self)
     if p.isLight then
         WF.Theme.StyleBox(self, { 0.36, 0.23, 0.11, 0.96 }, { 0.78, 0.57, 0.22, 0.96 }, 0.96)
         self.lbl:SetTextColor(0.99, 0.91, 0.68)
-        WF.Theme.ApplyFontShadow(self.lbl, false)
     else
         WF.Theme.StyleBox(self, p.card, p.border, op * 0.90)
         self.lbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     end
+    self.lbl:SetShadowColor(0, 0, 0, 0)
+    self.lbl:SetShadowOffset(0, 0)
     if helpPopup:IsShown() then ApplyHelpPopupTheme() end
 end
 btnHelp:SetScript("OnEnter", function(self)
@@ -1317,7 +1357,7 @@ frame:SetScript("OnUpdate", function(_, dt)
             txt = WF.L("HERE", "AQUÍ")
         elseif dz and math.abs(dz) >= 6 and N.distance <= 28 then
             local dir = (dz > 0) and WF.L("UP", "SUBE") or WF.L("DN", "BAJA")
-            txt = string.format("|cFFFFD666%s %dy|r", dir, math.floor(math.abs(dz) + 0.5))
+            txt = WF.Theme.TintInline(string.format("|cFFFFD666%s %dy|r", dir, math.floor(math.abs(dz) + 0.5)))
         else
             txt = string.format("%dy", math.floor(N.distance + 0.5))
         end
@@ -1562,9 +1602,9 @@ function GF.Refresh()
             if N and N.distance and N.distance > 0 then
                 dStr = string.format(" · %dy", math.floor(N.distance + 0.5))
             end
-            zoneMeta:SetText(string.format("|cFF66D8FF%s%s|r", tTitle, dStr))
+            zoneMeta:SetText(WF.Theme.TintInline(string.format("|cFF66D8FF%s%s|r", tTitle, dStr)))
         else
-            zoneMeta:SetText(string.format("|cFFFFCF5C%s|r", WF.L("ROUTE PAUSED", "RUTA PAUSADA")))
+            zoneMeta:SetText(WF.Theme.TintInline(string.format("|cFFFFCF5C%s|r", WF.L("ROUTE PAUSED", "RUTA PAUSADA"))))
         end
         local txtW = math.ceil(zoneMeta:GetStringWidth() or 92)
         local extraW = tempActive and 138 or 116
@@ -2011,27 +2051,30 @@ function GF.Refresh()
     if GF.UpdateShoppingPopupIfShown then GF.UpdateShoppingPopupIfShown(actions) end
 
     if #actions > 0 then
-        local gold = { 0.96, 0.78, 0.30, 1.0 }
-        local goldBg = {
-            p.bg[1] * 0.70 + gold[1] * 0.16,
-            p.bg[2] * 0.70 + gold[2] * 0.16,
-            p.bg[3] * 0.70 + gold[3] * 0.16,
-            0.95,
-        }
+        local gold = p.isLight and p.accent or { 0.96, 0.78, 0.30, 1.0 }
+        local goldBg = p.isLight
+            and { 0.86, 0.74, 0.50, 0.96 }
+            or {
+                p.bg[1] * 0.70 + gold[1] * 0.16,
+                p.bg[2] * 0.70 + gold[2] * 0.16,
+                p.bg[3] * 0.70 + gold[3] * 0.16,
+                0.95,
+            }
         WF.Theme.StyleBox(nearPill, goldBg, gold, pillOp)
-        nearText:SetTextColor(1.0, 0.87, 0.44)
+        nearText:SetTextColor(p.isLight and p.text[1] or 1.0, p.isLight and p.text[2] or 0.87, p.isLight and p.text[3] or 0.44)
+        WF.Theme.ApplyFontShadow(nearText, p.isLight)
         if #actions == 1 and actions[1].kind == "winddown" and actions[1].data and actions[1].data.target then
-            nearText:SetText(string.format(
+            nearText:SetText(WF.Theme.TintInline(string.format(
                 "|cFFFFDF6B%s|r -> |cFFFFFFFF%s|r",
                 WF.L("Ending zone", "Recta final"),
                 actions[1].data.target.name or ""
-            ))
+            )))
         else
-            nearText:SetText(string.format(
+            nearText:SetText(WF.Theme.TintInline(string.format(
                 "|cFFFFDF6B%s|r  •  |cFFFFFFFF%d|r",
                 WF.L("Action Needed", "Acción necesaria"),
                 #actions
-            ))
+            )))
         end
         local wasHidden = not nearPill:IsShown()
         if wasHidden and WF.Theme and WF.Theme.Anim then
@@ -2098,8 +2141,10 @@ function GF.Refresh()
         offGuideBtn:Show()
     elseif outside and #outside > 0 then
         local op = math.max(0.55, WF.Theme.GetOpacity())
-        WF.Theme.StyleBox(offGuideBtn, { p.bg[1] * 0.65 + 0.16, p.bg[2] * 0.65 + 0.03, p.bg[3] * 0.65 + 0.04, 0.92 }, p.danger, op)
-        offGuideTxt:SetTextColor(1.0, 0.70, 0.68)
+        local offBg = p.isLight and { 0.90, 0.78, 0.74, 0.95 } or { p.bg[1] * 0.65 + 0.16, p.bg[2] * 0.65 + 0.03, p.bg[3] * 0.65 + 0.04, 0.92 }
+        WF.Theme.StyleBox(offGuideBtn, offBg, p.danger, op)
+        offGuideTxt:SetTextColor(p.isLight and p.danger[1] or 1.0, p.isLight and p.danger[2] or 0.70, p.isLight and p.danger[3] or 0.68)
+        WF.Theme.ApplyFontShadow(offGuideTxt, p.isLight)
         offGuideTxt:SetText(string.format(
             WF.L("Drop %d off-guide %s", "Limpiar %d %s fuera de guía"),
             #outside,
@@ -2465,7 +2510,7 @@ plUI.subBack:SetScript("OnClick", function()
 end)
 
 plUI.subTitle = plUI.subMenu:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(plUI.subTitle, 11, "OUTLINE")
+WF.Theme.SetFont(plUI.subTitle, 11)
 plUI.subTitle:SetPoint("LEFT", plUI.subBack, "RIGHT", 8, 0)
 plUI.subTitle:SetJustifyH("LEFT")
 
@@ -2522,7 +2567,7 @@ local function GetOrCreateSubRow(i)
     end)
     row:SetScript("OnLeave", function(self)
         local p = WF.Theme.Get()
-        WF.Theme.StyleBox(self, p.header, p.border, 0.88)
+        WF.Theme.StyleBox(self, p.surface or p.header, p.border, 0.88)
     end)
     row:SetScript("OnClick", function(self)
         if not self._item then return end
@@ -2606,7 +2651,7 @@ local function OpenPlacesSubMenu(catId, catTitle)
             local it = items[i]
             local row = GetOrCreateSubRow(i)
             row._item = it
-            WF.Theme.StyleBox(row, p.header, p.border, 0.88)
+            WF.Theme.StyleBox(row, p.surface or p.header, p.border, 0.88)
             if it.isAlly then
                 local cHex = "E8ECF5"
                 local cc = it.classFile and _G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[it.classFile]
@@ -2628,8 +2673,8 @@ local function OpenPlacesSubMenu(catId, catTitle)
                 local name = WF.L(it.en or it.title or "?", it.es or it.title or "?")
                 local tag = it.isNew and (" |cFFFFD166" .. WF.L("[New]", "[Nueva]") .. "|r") or ""
                 local lvl = it.lvl and ("|cFF8E96A4[" .. it.lvl .. "]|r ") or ""
-                row.left:SetText(lvl .. "|cFFFFFFFF" .. name .. "|r" .. tag)
-                row.right:SetText("|cFF8E96A4" .. tostring(it.cont or "") .. "|r")
+                row.left:SetText(WF.Theme.TintInline(lvl .. "|cFFFFFFFF" .. name .. "|r" .. tag))
+                row.right:SetText(WF.Theme.TintInline("|cFF8E96A4" .. tostring(it.cont or "") .. "|r"))
             end
             row:Show()
         end
@@ -2764,7 +2809,7 @@ function GF.AttachPausedPlacesDock(pauseBtn, zMeta, tempActive)
         plUI.pausedCancelBtn:Hide()
         plUI.pausedPlacesBtn:SetPoint("RIGHT", pauseBtn, "LEFT", -4, 0)
     end
-    WF.Theme.StyleBox(plUI.pausedPlacesBtn, p.header, p.border, 0.90)
+    WF.Theme.StyleBox(plUI.pausedPlacesBtn, p.surface or p.header, p.border, 0.90)
     plUI.pausedPlacesTxt:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
     plUI.pausedPlacesBtn:Show()
     zMeta:SetPoint("RIGHT", plUI.pausedPlacesBtn, "LEFT", -6, 0)
@@ -2968,7 +3013,7 @@ celebTop:SetPoint("TOP", celebFrame, "TOP", 0, -12)
 celebTop:SetText(WF.L("ZONE MASTERED", "¡MAPA COMPLETADO!"))
 
 local celebTitle = celebFrame:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(celebTitle, 17, "OUTLINE")
+WF.Theme.SetFont(celebTitle, 17)
 celebTitle:SetPoint("TOP", celebTop, "BOTTOM", 0, -4)
 
 local celebSub = celebFrame:CreateFontString(nil, "OVERLAY")
@@ -3044,7 +3089,7 @@ local function CheckZoneCelebration()
             end
         end
         if #notes > 0 then
-            celebNotes:SetText(table.concat(notes, "\n"))
+            celebNotes:SetText(WF.Theme.TintInline(table.concat(notes, "\n")))
             celebNotes:Show()
             celebFrame:SetHeight(124 + (#notes * 20))
         else
@@ -3089,7 +3134,7 @@ WF.Theme.SetFont(zsTop, 10)
 zsTop:SetPoint("TOP", zoneSuggestFrame, "TOP", 0, -12)
 
 local zsTitle = zoneSuggestFrame:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(zsTitle, 15, "OUTLINE")
+WF.Theme.SetFont(zsTitle, 15)
 zsTitle:SetPoint("TOP", zsTop, "BOTTOM", 0, -3)
 zsTitle:SetText(WF.L("Where to next?", "¿A qué zona vamos?"))
 
@@ -3127,7 +3172,7 @@ for i = 1, 3 do
     end)
     b:SetScript("OnLeave", function(self)
         local p = WF.Theme.Get()
-        WF.Theme.StyleBox(self, p.header, p.border, 0.90)
+        WF.Theme.StyleBox(self, p.surface or p.header, p.border, 0.90)
     end)
     b:Hide()
     zsRows[i] = b
@@ -3159,7 +3204,7 @@ local function StyleZoneSuggestPopup()
     zsSub:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     for i = 1, 3 do
         local b = zsRows[i]
-        WF.Theme.StyleBox(b, p.header, p.border, 0.90)
+        WF.Theme.StyleBox(b, p.surface or p.header, p.border, 0.90)
         b.nameLbl:SetTextColor(p.text[1], p.text[2], p.text[3])
     end
     zsBtnManual:ApplyTheme()
@@ -3211,7 +3256,7 @@ local function MaybeShowCapitalSuggest()
             if rec.avail and rec.avail > 0 then
                 metaParts[#metaParts + 1] = string.format("|cFFE0B450%d %s|r", rec.avail, WF.L("left", "disp."))
             end
-            b.metaLbl:SetText(table.concat(metaParts, " · "))
+            b.metaLbl:SetText(WF.Theme.TintInline(table.concat(metaParts, " · ")))
             b:Show()
         else
             b._mapID = nil
@@ -3245,7 +3290,7 @@ shopArt:SetPoint("BOTTOMRIGHT", shopPopup, "BOTTOMRIGHT", -3, 3)
 shopArt:SetTexCoord(0, 1, 0.15, 0.85)
 
 local shopHeader = shopPopup:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(shopHeader, 12, "OUTLINE")
+WF.Theme.SetFont(shopHeader, 12)
 shopHeader:SetPoint("TOPLEFT", shopPopup, "TOPLEFT", 12, -10)
 shopHeader:SetText(WF.L("Action Needed", "Acción necesaria"))
 
@@ -3349,10 +3394,11 @@ local function PopulateShoppingPopup(list)
     end
     local p = WF.Theme.Get()
     local op = math.max(0.86, WF.Theme.GetOpacity())
-    WF.Theme.StyleBox(shopPopup, p.bg, { 0.96, 0.78, 0.30, 1.0 }, op)
+    WF.Theme.StyleBox(shopPopup, p.bg, p.isLight and p.accent or { 0.96, 0.78, 0.30, 1.0 }, op)
     WF.Theme.ApplyArt(shopArt, op * 0.92)
     WF.Theme.ApplyGlassSheen(shopPopup, p.accent, 0.20)
-    shopHeader:SetTextColor(1.0, 0.86, 0.42)
+    shopHeader:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    WF.Theme.ApplyFontShadow(shopHeader, p.isLight)
     shopHeader:SetText(string.format("%s (%d)", WF.L("Action Needed", "Acción necesaria"), #list))
     shopClose:ApplyTheme()
 
@@ -3362,9 +3408,13 @@ local function PopulateShoppingPopup(list)
         local act = list[i]
         if act then
             row._action = act
-            WF.Theme.StyleBox(row, p.header, p.border, 0.90)
-            row.lbl:SetText("|cFFFFFFFF" .. tostring(act.title or "") .. "|r")
-            row.sub:SetText(tostring(act.sub or ""))
+            WF.Theme.StyleBox(row, p.surface or p.header, p.border, 0.92)
+            row.lbl:SetText(tostring(act.title or ""))
+            row.lbl:SetTextColor(p.text[1], p.text[2], p.text[3])
+            row.sub:SetText(WF.Theme.TintInline(tostring(act.sub or "")))
+            row.sub:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+            WF.Theme.ApplyFontShadow(row.lbl, p.isLight)
+            WF.Theme.ApplyFontShadow(row.sub, p.isLight)
             row.goBtn.label:SetText(act.btnLbl or WF.L("Go", "Ir"))
             row.goBtn:SetActive(true, act.accent or p.accent)
             row:Show()

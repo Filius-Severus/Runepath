@@ -332,7 +332,7 @@ function Theme.ApplyFontShadow(fs, isLight)
     end
 end
 
--- Convert inline bright WoW color tags to rich espresso/sepia ink on light parchment themes
+-- Convert inline bright WoW color tags to rich espresso/sepia/bronze/forest ink on light parchment themes
 function Theme.TintInline(text)
     if type(text) ~= "string" then return text end
     local p = Theme.Get()
@@ -340,9 +340,31 @@ function Theme.TintInline(text)
     return text
         :gsub("|c[fF][fF][fF][fF][fF][fF][fF][fF]", "|cFF261408")
         :gsub("|c[fF][fF][eE]4[eE]8[fF]2", "|cFF2A180A")
+        :gsub("|c[fF][fF][eE]6[eE][cC][fF]5", "|cFF2A180A")
+        :gsub("|c[fF][fF][eE]8[eE][cC][fF]5", "|cFF2A180A")
         :gsub("|c[fF][fF][aA][aA][bB]8[cC][cC]", "|cFF563C23")
+        :gsub("|c[fF][fF][aA]8[bB]2[cC]2", "|cFF563C23")
         :gsub("|c[fF][fF]8[eE]96[aA]4", "|cFF684A2A")
-        :gsub("|c[fF][fF]55[dD]882", "|cFF1D7434")
+        :gsub("|c[fF][fF]8[aA]94[aA]6", "|cFF684A2A")
+        :gsub("|c[fF][fF]8892[aA]0", "|cFF684A2A")
+        :gsub("|c[fF][fF]9[aA][aA]0[aA][aA]", "|cFF684A2A")
+        :gsub("|c[fF][fF][fF][fF][dD][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]", "|cFF8A4E08")
+        :gsub("|c[fF][fF][fF][fF][eE][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]", "|cFF8A4E08")
+        :gsub("|c[fF][fF][fF][fF][cC][fF]5[cC]", "|cFF8A4E08")
+        :gsub("|c[fF][fF][fF][fF][bB]844", "|cFF9A4D06")
+        :gsub("|c[fF][fF][eE]8[cC][aA]78", "|cFF6E4A10")
+        :gsub("|c[fF][fF][eE]8[bB]85[cC]", "|cFF8A4E08")
+        :gsub("|c[fF][fF][eE]0[bB]450", "|cFF8A4E08")
+        :gsub("|c[fF][fF]55[dD]882", "|cFF1D6E32")
+        :gsub("|c[fF][fF]44[eE][eE]88", "|cFF1D6E32")
+        :gsub("|c[fF][fF]52[eE]57[aA]", "|cFF1D6E32")
+        :gsub("|c[fF][fF]46[dD][cC][cC]8", "|cFF135E66")
+        :gsub("|c[fF][fF]45[eE]6[cC]8", "|cFF135E66")
+        :gsub("|c[fF][fF]66[dD]8[fF][fF]", "|cFF135E66")
+        :gsub("|c[fF][fF][fF][fF]9238", "|cFFA64B0C")
+        :gsub("|c[fF][fF][aA]6[bB]0[cC]2", "|cFF563C23")
+        :gsub("|c[fF][fF]969[cC][aA]6", "|cFF684A2A")
+        :gsub("|c[fF][fF]7[aA]8290", "|cFF684A2A")
 end
 
 function Theme.SetFont(fs, size, flags)

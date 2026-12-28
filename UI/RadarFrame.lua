@@ -1428,16 +1428,19 @@ function RF.Refresh()
 
     if isOrch then
         local cId = (WF.Orchestrator and WF.Orchestrator.GetContinents and WF.Orchestrator.GetContinents()) or "both"
-        local gAcc = OrchBlendGold(p.accent, 0.58)
+        local gAcc = p.isLight and p.accent or OrchBlendGold(p.accent, 0.58)
+        local orchInk = p.isLight and p.accent or ORCH_GOLD
         orchUI.btnToggle.label:SetText(orchOn and "Orchestrator: ON" or "Orchestrator: OFF")
         orchUI.btnToggle:SetActive(orchOn, orchOn and ORCH_GOLD or p.accent)
         orchUI.btnContBoth:SetActive(cId == "both", gAcc)
         orchUI.btnContEK:SetActive(cId == "ek", gAcc)
         orchUI.btnContKal:SetActive(cId == "kal", gAcc)
 
+        local surf = p.surface or p.header
         local op = math.max(0.76, WF.Theme.GetOpacity())
-        WF.Theme.StyleBox(orchUI.panel, orchOn and OrchBlendGold(p.header, 0.08) or p.header, orchOn and OrchBlendGold(p.border, 0.45) or p.border, op)
-        orchUI.subLbl:SetTextColor(orchOn and 0.94 or p.textDim[1], orchOn and 0.85 or p.textDim[2], orchOn and 0.62 or p.textDim[3])
+        WF.Theme.StyleBox(orchUI.panel, orchOn and OrchBlendGold(surf, 0.08) or surf, orchOn and OrchBlendGold(p.border, 0.45) or p.border, p.isLight and 0.74 or op)
+        orchUI.subLbl:SetTextColor(p.isLight and p.textDim[1] or (orchOn and 0.94 or p.textDim[1]), p.isLight and p.textDim[2] or (orchOn and 0.85 or p.textDim[2]), p.isLight and p.textDim[3] or (orchOn and 0.62 or p.textDim[3]))
+        WF.Theme.ApplyFontShadow(orchUI.subLbl, p.isLight)
         orchUI.spine:SetColorTexture(gAcc[1], gAcc[2], gAcc[3], orchOn and 0.55 or 0.20)
 
         local rm = (WF.Orchestrator and WF.Orchestrator.GetRoadmap and WF.Orchestrator.GetRoadmap()) or {}
@@ -1455,17 +1458,31 @@ function RF.Refresh()
                     isNow and OrchBlendGold(p.border, 0.62) or p.border,
                     0.94
                 )
-                card.orb:SetVertexColor(isNow and ORCH_GOLD[1] or vc[1], isNow and ORCH_GOLD[2] or vc[2], isNow and ORCH_GOLD[3] or vc[3], orchOn and 1.0 or 0.5)
-                card.tagLbl:SetTextColor(isNow and ORCH_GOLD[1] or p.textDim[1], isNow and ORCH_GOLD[2] or p.textDim[2], isNow and ORCH_GOLD[3] or p.textDim[3])
+                local orbCol = isNow and orchInk or (p.isLight and { vc[1] * 0.68, vc[2] * 0.68, vc[3] * 0.68 } or vc)
+                card.orb:SetVertexColor(orbCol[1], orbCol[2], orbCol[3], orchOn and 1.0 or 0.5)
+                card.tagLbl:SetTextColor(isNow and orchInk[1] or p.textDim[1], isNow and orchInk[2] or p.textDim[2], isNow and orchInk[3] or p.textDim[3])
                 card.etaLbl:SetText(tostring(e.travelLabel or ""))
                 card.etaLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
 
-                WF.Theme.StyleBox(card.vPill, { vc[1] * 0.16, vc[2] * 0.16, vc[3] * 0.16, 0.95 }, vc, 0.95)
-                card.vPill.txt:SetText(tostring(e.verdictLabel or ""))
-                card.vPill.txt:SetTextColor(vc[1], vc[2], vc[3])
+                if p.isLight then
+                    local pillBdr = { vc[1] * 0.72, vc[2] * 0.72, vc[3] * 0.72, 0.95 }
+                    WF.Theme.StyleBox(card.vPill, { vc[1] * 0.22, vc[2] * 0.22, vc[3] * 0.22, 0.96 }, pillBdr, 0.96)
+                    card.vPill.txt:SetText(tostring(e.verdictLabel or ""))
+                    card.vPill.txt:SetTextColor(math.min(1, vc[1] * 0.85 + 0.18), math.min(1, vc[2] * 0.85 + 0.18), math.min(1, vc[3] * 0.85 + 0.18))
+                    WF.Theme.ApplyFontShadow(card.vPill.txt, false)
+                else
+                    WF.Theme.StyleBox(card.vPill, { vc[1] * 0.16, vc[2] * 0.16, vc[3] * 0.16, 0.95 }, vc, 0.95)
+                    card.vPill.txt:SetText(tostring(e.verdictLabel or ""))
+                    card.vPill.txt:SetTextColor(vc[1], vc[2], vc[3])
+                    WF.Theme.ApplyFontShadow(card.vPill.txt, false)
+                end
 
-                card.nameLbl:SetText(string.format("%s |cFF8A94A6[%d-%d]|r", tostring(e.name or "?"), e.minLevel or 1, e.maxLevel or 60))
+                card.nameLbl:SetText(WF.Theme.TintInline(string.format("%s |cFF8A94A6[%d-%d]|r", tostring(e.name or "?"), e.minLevel or 1, e.maxLevel or 60)))
                 card.nameLbl:SetTextColor(p.text[1], p.text[2], p.text[3])
+                WF.Theme.ApplyFontShadow(card.nameLbl, p.isLight)
+                WF.Theme.ApplyFontShadow(card.tagLbl, p.isLight)
+                WF.Theme.ApplyFontShadow(card.etaLbl, p.isLight)
+                WF.Theme.ApplyFontShadow(card.metaLbl, p.isLight)
 
                 local parts = {}
                 if (e.ready or 0) > 0 then parts[#parts + 1] = string.format("|cFF44EE88%d %s|r", e.ready, WF.L("ready", "listas")) end
@@ -1485,7 +1502,7 @@ function RF.Refresh()
                 if e.avgSpread and e.avgSpread > 0 then
                     parts[#parts + 1] = string.format("%dy", e.avgSpread)
                 end
-                card.metaLbl:SetText(table.concat(parts, "  •  "))
+                card.metaLbl:SetText(WF.Theme.TintInline(table.concat(parts, "  •  ")))
 
                 if isNow and card.pBg and card.pFill then
                     local pct = (e.total and e.total > 0) and math.min(1, (e.done or 0) / e.total) or 0
@@ -1495,7 +1512,7 @@ function RF.Refresh()
                     local isPinned = (pinnedMap ~= nil and pinnedMap == e.mapID)
                     if isPinned then
                         card.footLbl:SetText(WF.L("Pinned — finishing this zone before jumping.", "Fijada — terminando esta zona antes de saltar."))
-                        card.footLbl:SetTextColor(ORCH_GOLD[1], ORCH_GOLD[2], ORCH_GOLD[3])
+                        card.footLbl:SetTextColor(orchInk[1], orchInk[2], orchInk[3])
                         card.btnUnpin:Show()
                         card.btnUnpin:ApplyTheme()
                     else
@@ -1519,12 +1536,13 @@ function RF.Refresh()
         local ekB = WF.Orchestrator and WF.Orchestrator.GetContinentBlock and WF.Orchestrator.GetContinentBlock("EK")
         local kalB = WF.Orchestrator and WF.Orchestrator.GetContinentBlock and WF.Orchestrator.GetContinentBlock("KAL")
         WF.Theme.StyleBox(orchUI.blockFooter, p.bg, OrchBlendGold(p.border, 0.35), 0.90)
-        orchUI.blockTxt:SetText(string.format(
+        orchUI.blockTxt:SetText(WF.Theme.TintInline(string.format(
             "|cFFFFD86B%s:|r %d %s (%d)    •    |cFFFFD86B%s:|r %d %s (%d)",
             WF.L("EK", "RE"), ekB and ekB.goodZones or 0, WF.L("zones", "zonas"), ekB and ekB.totalRem or 0,
             WF.L("KAL", "KAL"), kalB and kalB.goodZones or 0, WF.L("zones", "zonas"), kalB and kalB.totalRem or 0
-        ))
+        )))
         orchUI.blockTxt:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+        WF.Theme.ApplyFontShadow(orchUI.blockTxt, p.isLight)
     end
 
     local hasManual = WF.Nav and WF.Nav.manualTarget ~= nil
@@ -1586,11 +1604,15 @@ function RF.Refresh()
             row.pFill:SetColorTexture(p.accent[1], p.accent[2], p.accent[3], ev.isSelected and 0.90 or 0.55)
 
             local cTag = WF.Data.FormatContinentTag(ev.zone.continent)
-            row.tag:SetText(ev.sameContinent and ("|cFF" .. WF.Theme.RgbToHex(p.accent) .. cTag .. "|r") or ("|cFF7A8290" .. cTag .. "|r"))
+            row.tag:SetText(WF.Theme.TintInline(ev.sameContinent and ("|cFF" .. WF.Theme.RgbToHex(p.accent) .. cTag .. "|r") or ("|cFF7A8290" .. cTag .. "|r")))
 
             local pre = ev.isCurrentMap and ("|cFF" .. WF.Theme.RgbToHex(p.ok) .. "• |r") or ""
             row.name:SetText(pre .. ev.zone.name)
             row.name:SetTextColor(p.text[1], p.text[2], p.text[3])
+            WF.Theme.ApplyFontShadow(row.tag, p.isLight)
+            WF.Theme.ApplyFontShadow(row.name, p.isLight)
+            WF.Theme.ApplyFontShadow(row.mid, p.isLight)
+            WF.Theme.ApplyFontShadow(row.rightLbl, p.isLight)
 
             row.mid:SetText(string.format("%d-%d", ev.zone.minLevel, ev.zone.maxLevel))
             row.mid:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
@@ -1607,7 +1629,7 @@ function RF.Refresh()
             if ev.yellow > 0 then parts[#parts + 1] = DOT_YELLOW .. " |cFFFFDE58" .. ev.yellow .. "|r" end
             if ev.green > 0  then parts[#parts + 1] = DOT_GREEN  .. " |cFF52E57A" .. ev.green  .. "|r" end
             if ev.grey > 0   then parts[#parts + 1] = DOT_GREY   .. " |cFF969CA6" .. ev.grey   .. "|r" end
-            row.rightLbl:SetText(#parts > 0 and table.concat(parts, "  ") or "|cFF5A606A—|r")
+            row.rightLbl:SetText(WF.Theme.TintInline(#parts > 0 and table.concat(parts, "  ") or "|cFF5A606A—|r"))
 
             row.actBtn.label:SetText(WF.L("Open", "Abrir"))
             row.actBtn:SetActive(ev.isSelected, p.accent)

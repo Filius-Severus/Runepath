@@ -214,20 +214,25 @@ function Welcome.ApplyTheme()
     local op = math.max(0.84, WF.Theme.GetOpacity())
     WF.Theme.StyleBox(frame, p.bg, p.accent, op)
     WF.Theme.ApplyArt(bgArt, op)
-    WF.Theme.StyleBox(introCard, p.header, p.border, op * 0.78)
-    WF.Theme.StyleBox(setupCard, p.header, p.border, op * 0.78)
+    local surf = p.surface or p.header
+    WF.Theme.StyleBox(introCard, surf, p.border, p.isLight and 0.72 or (op * 0.78))
+    WF.Theme.StyleBox(setupCard, surf, p.border, p.isLight and 0.72 or (op * 0.78))
 
     verLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     thankLbl:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
     subLbl:SetTextColor(p.text[1], p.text[2], p.text[3])
     for _, fs in ipairs(featLabels) do
         fs:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+        WF.Theme.ApplyFontShadow(fs, p.isLight)
     end
 
     setupHdr:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
     qLbl:SetTextColor(p.text[1], p.text[2], p.text[3])
     tLbl:SetTextColor(p.text[1], p.text[2], p.text[3])
     remLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    for _, fs in ipairs({ verLbl, thankLbl, subLbl, setupHdr, qLbl, tLbl, remLbl }) do
+        WF.Theme.ApplyFontShadow(fs, p.isLight)
+    end
 
     btnClose:ApplyTheme()
     btnStart:SetActive(true, p.accent)

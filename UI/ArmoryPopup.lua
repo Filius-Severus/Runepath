@@ -41,7 +41,7 @@ hdrLbl:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -8)
 hdrLbl:SetText(WF.L("ARMORY LENS  •  UPGRADE", "ARMORY LENS  •  MEJORA"))
 
 local pctLbl = frame:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(pctLbl, 10, "OUTLINE")
+WF.Theme.SetFont(pctLbl, 10.5)
 pctLbl:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -7)
 
 -- Item icon button (hover shows full WoW item + comparison tooltip)
@@ -144,13 +144,22 @@ function Popup.ShowEntry(entry, queueCount)
     end
     WF.Theme.StyleBox(iconBtn, { 0.04, 0.05, 0.07, 0.95 }, { r, g, b, 0.95 }, 0.98)
 
+    local p = WF.Theme.Get()
     nameLbl:SetText(entry.name or "")
-    nameLbl:SetTextColor(r, g, b)
+    if p and p.isLight and (not entry.quality or entry.quality == 1) then
+        nameLbl:SetTextColor(p.text[1], p.text[2], p.text[3])
+    else
+        nameLbl:SetTextColor(r, g, b)
+    end
+    WF.Theme.ApplyFontShadow(hdrLbl, p and p.isLight)
+    WF.Theme.ApplyFontShadow(pctLbl, p and p.isLight)
+    WF.Theme.ApplyFontShadow(nameLbl, p and p.isLight)
+    WF.Theme.ApplyFontShadow(subLbl, p and p.isLight)
 
     local slotTxt = (entry.equipLoc and _G[entry.equipLoc]) or ""
     local boeTxt = entry.isBoE and ("  •  |cFFFFB844" .. WF.L("Binds on Equip", "Se liga al equipar") .. "|r") or ""
     local qTxt = (queueCount and queueCount > 1) and string.format("  (1/%d)", queueCount) or ""
-    subLbl:SetText(slotTxt .. boeTxt .. qTxt)
+    subLbl:SetText(WF.Theme.TintInline(slotTxt .. boeTxt .. qTxt))
 
     pctLbl:SetText(entry.pct and entry.pct >= 100 and WF.L("NEW", "NUEVO") or string.format("+%d%%", entry.pct or 0))
     if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(frame, "pop") else frame:Show() end
