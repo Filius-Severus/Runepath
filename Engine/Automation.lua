@@ -1182,6 +1182,48 @@ end
 -- =============================================================================
 local neededItemsCache = {} -- [itemID] = { quest, need, have, isPreFarm }
 
+-- Always prefer WoW's live quest-log objective counts (numRequired / numFulfilled) over DB obj.count,
+-- because custom WoW Forever quests can carry placeholder count=1 in upstream datasets (e.g. 95261 It Takes Guts).
+local function FindLiveItemObjective(liveObjs, objIdx, itemID)
+    if type(liveObjs) ~= "table" or #liveObjs == 0 then return nil end
+    local itRec = WF.Data and WF.Data.GetItem and WF.Data.GetItem(itemID)
+    local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID))
+        or (itRec and itRec.name) or nil
+    if type(name) == "string" and name ~= "" and not WF.IsSecret(name) then
+        local needle = name:lower()
+        for _, cand in ipairs(liveObjs) do
+            if cand and type(cand.text) == "string" and not WF.IsSecret(cand.text)
+                and cand.text:lower():find(needle, 1, true) then
+                return cand
+            end
+        end
+    end
+    local lo = objIdx and liveObjs[objIdx] or nil
+    if lo and (lo.type == "item" or lo.type == "object" or lo.type == nil) then
+        return lo
+    end
+    return nil
+end
+
+local function ResolveLiveItemCounts(qId, objIdx, itemID, fallbackNeed)
+    local need = tonumber(fallbackNeed) or 1
+    local have = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID, true))
+        or (GetItemCount and GetItemCount(itemID, true)) or 0
+    local finished = false
+    if qId and WF.Data and WF.Data.GetLiveObjectives then
+        local liveObjs = WF.Data.GetLiveObjectives(qId)
+        local lo = FindLiveItemObjective(liveObjs, objIdx, itemID)
+        if lo then
+            local lReq = tonumber(lo.numRequired)
+            local lFul = tonumber(lo.numFulfilled)
+            if lReq and lReq > 0 then need = lReq end
+            if lFul and lFul >= 0 then have = lFul end
+            if lo.finished == true then finished = true end
+        end
+    end
+    return have, need, finished
+end
+
 local function RebuildNeededItemsCache()
     wipe(neededItemsCache)
     local R = WF.Router
@@ -1191,14 +1233,26 @@ local function RebuildNeededItemsCache()
         local q = WF.Data.GetQuest(qId)
         if not (q and type(q.objectives) == "table") then return end
         local qTitle = WF.Data.GetQuestTitle(qId)
-        for _, obj in ipairs(q.objectives) do
+        for idx, obj in ipairs(q.objectives) do
             if obj.kind == "item" and obj.target and obj.target > 0 then
                 local itemID = obj.target
-                local need = tonumber(obj.count) or 1
-                local have = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID, true))
-                    or (GetItemCount and GetItemCount(itemID, true)) or 0
+                local have, need
+                if not isPreFarm then
+                    have, need = ResolveLiveItemCounts(qId, idx, itemID, obj.count)
+                else
+                    need = tonumber(obj.count) or 1
+                    have = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID, true))
+                        or (GetItemCount and GetItemCount(itemID, true)) or 0
+                end
                 if not neededItemsCache[itemID] then
-                    neededItemsCache[itemID] = { quest = qTitle, need = need, have = have, isPreFarm = isPreFarm }
+                    neededItemsCache[itemID] = {
+                        quest     = qTitle,
+                        questID   = qId,
+                        objIdx    = idx,
+                        need      = need,
+                        have      = have,
+                        isPreFarm = isPreFarm,
+                    }
                 end
             end
         end
@@ -1279,16 +1333,17 @@ local function AppendItemTooltip(tooltip, data)
             tooltip:AddLine(WF.L("  Keep it in your bags — do not sell or delete it!",
                                  "  ¡Guárdalo en tu mochila — no lo vendas ni lo tires!"), 1.0, 0.72, 0.30, true)
         else
+            local liveHave, liveNeed, liveDone = ResolveLiveItemCounts(info.questID, info.objIdx, itemID, info.need)
             tooltip:AddLine(string.format(
                 WF.L("|cFF46DCC8[Runepath]|r Active quest: |cFFFFFFFF%s|r (%d/%d)",
                      "|cFF46DCC8[Runepath]|r Misión activa: |cFFFFFFFF%s|r (%d/%d)"),
-                info.quest, info.have, info.need
+                info.quest, liveHave, liveNeed
             ))
-            if (info.have or 0) >= (info.need or 1) then
+            if liveDone or liveHave >= liveNeed then
                 tooltip:AddLine(WF.L("  You already have enough — ready to turn in!",
                                      "  ¡Ya tienes suficientes para entregar la misión!"), 0.40, 0.95, 0.56, true)
             else
-                local left = (info.need or 1) - (info.have or 0)
+                local left = liveNeed - liveHave
                 tooltip:AddLine(string.format(
                     WF.L("  Keep it in your bags — you still need %d more.",
                          "  Guárdalo en tu mochila — aún te faltan %d más."),
@@ -1830,14 +1885,23 @@ function Auto.GuideToQuestGiver(questID)
     return true
 end
 
+local function IsAlertQuestResolved(qId)
+    if not (qId and WF.Engine) then return false end
+    if WF.Engine.IsCompleted and WF.Engine.IsCompleted(qId) then return true end
+    if WF.Engine.IsOnQuest and not WF.Engine.IsOnQuest(qId) then return true end
+    if WF.Engine.IsQuestReadyToTurnIn and WF.Engine.IsQuestReadyToTurnIn(qId) then return true end
+    return false
+end
+
 local lastMissingAlertAt = 0
 local missingItemFrame = CreateFrame("Frame")
 missingItemFrame:RegisterEvent("QUEST_ACCEPTED")
+missingItemFrame:RegisterEvent("QUEST_LOG_UPDATE")
 missingItemFrame:RegisterEvent("UI_ERROR_MESSAGE")
 missingItemFrame:RegisterEvent("BAG_UPDATE_DELAYED")
 missingItemFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
-    if event == "BAG_UPDATE_DELAYED" then
-        if Auto.missingItemAlert and Auto.missingItemAlert.questID and not WF.Engine.IsOnQuest(Auto.missingItemAlert.questID) then
+    if event == "BAG_UPDATE_DELAYED" or event == "QUEST_LOG_UPDATE" then
+        if Auto.missingItemAlert and Auto.missingItemAlert.questID and IsAlertQuestResolved(Auto.missingItemAlert.questID) then
             Auto.missingItemAlert = nil
             if WF.GuideFrame then WF.GuideFrame.Refresh() end
         end
@@ -1854,57 +1918,77 @@ missingItemFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if not itemName or itemName == "" then return end
         local now = GetTime and GetTime() or 0
         if (now - lastMissingAlertAt) < 8 then return end
-        lastMissingAlertAt = now
 
         local t = WF.Nav and WF.Nav.target
-        local giverPt, giverName, questTitle, questHint = nil, nil, nil, nil
-        if t and t.questID and WF.Data then
-            questTitle = t.title or WF.Data.GetQuestTitle(t.questID)
-            if WF.Data.GetQuestSummary then
-                questHint = WF.Data.GetQuestSummary(t.questID)
+        local capQID = t and t.questID or nil
+        local capMapID = t and t.mapID or nil
+        local capTitle = t and t.title or nil
+        local capKind = t and t.kind or nil
+        if capQID and (capKind == "turnin" or IsAlertQuestResolved(capQID)) then
+            return
+        end
+        lastMissingAlertAt = now
+
+        local function EmitMissingAlert()
+            -- Re-check after a short delay so consuming a starter item (e.g. Empty Phial -> Filled Phial)
+            -- never triggers a false "Missing Item" alert right as the quest becomes ready to turn in.
+            if capQID and IsAlertQuestResolved(capQID) then return end
+
+            local giverPt, giverName, questTitle, questHint = nil, nil, nil, nil
+            if capQID and WF.Data then
+                questTitle = capTitle or WF.Data.GetQuestTitle(capQID)
+                if WF.Data.GetQuestSummary then
+                    questHint = WF.Data.GetQuestSummary(capQID)
+                end
+                local q = WF.Data.GetQuest and WF.Data.GetQuest(capQID)
+                if q and q.start and WF.Data.ResolveEntityPoint then
+                    giverPt = WF.Data.ResolveEntityPoint(q.start, capMapID)
+                    if giverPt and giverPt.name then giverName = giverPt.name end
+                end
             end
-            local q = WF.Data.GetQuest and WF.Data.GetQuest(t.questID)
-            if q and q.start and WF.Data.ResolveEntityPoint then
-                giverPt = WF.Data.ResolveEntityPoint(q.start, t.mapID)
-                if giverPt and giverPt.name then giverName = giverPt.name end
+
+            if giverName and questTitle then
+                WF.Print(string.format(
+                    WF.L(
+                        "Missing required item \"|cFFFFD100%s|r\". Talk to |cFFFFFFFF%s|r (or abandon & re-accept \"|cFFFFFFFF%s|r\" with free bag space).",
+                        "Te falta el objeto \"|cFFFFD100%s|r\". Habla con |cFFFFFFFF%s|r (o abandona y vuelve a aceptar \"|cFFFFFFFF%s|r\" con espacio libre en las bolsas)."
+                    ),
+                    itemName, giverName, questTitle
+                ))
+                if questHint then
+                    WF.Print("|cFFB8C4D4" .. questHint .. "|r")
+                end
+                if giverPt and giverPt.mapID and giverPt.x and giverPt.y then
+                    Auto.missingItemAlert = {
+                        itemName   = itemName,
+                        questID    = capQID,
+                        questTitle = questTitle,
+                        npcName    = giverName,
+                        hint       = questHint,
+                        mapID      = giverPt.mapID,
+                        x          = giverPt.x,
+                        y          = giverPt.y,
+                    }
+                    if WF.GuideFrame then WF.GuideFrame.Refresh() end
+                end
+            else
+                WF.Print(string.format(
+                    WF.L(
+                        "Missing required item \"|cFFFFD100%s|r\". Check your bags or abandon & re-accept this quest with free bag space.",
+                        "Te falta el objeto \"|cFFFFD100%s|r\". Revisa tus bolsas o abandona y vuelve a aceptar esta misión con espacio libre."
+                    ),
+                    itemName
+                ))
+                if questHint then
+                    WF.Print("|cFFB8C4D4" .. questHint .. "|r")
+                end
             end
         end
 
-        if giverName and questTitle then
-            WF.Print(string.format(
-                WF.L(
-                    "Missing required item \"|cFFFFD100%s|r\". Talk to |cFFFFFFFF%s|r (or abandon & re-accept \"|cFFFFFFFF%s|r\" with free bag space).",
-                    "Te falta el objeto \"|cFFFFD100%s|r\". Habla con |cFFFFFFFF%s|r (o abandona y vuelve a aceptar \"|cFFFFFFFF%s|r\" con espacio libre en las bolsas)."
-                ),
-                itemName, giverName, questTitle
-            ))
-            if questHint then
-                WF.Print("|cFFB8C4D4" .. questHint .. "|r")
-            end
-            if giverPt and giverPt.mapID and giverPt.x and giverPt.y then
-                Auto.missingItemAlert = {
-                    itemName   = itemName,
-                    questID    = t.questID,
-                    questTitle = questTitle,
-                    npcName    = giverName,
-                    hint       = questHint,
-                    mapID      = giverPt.mapID,
-                    x          = giverPt.x,
-                    y          = giverPt.y,
-                }
-                if WF.GuideFrame then WF.GuideFrame.Refresh() end
-            end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.35, EmitMissingAlert)
         else
-            WF.Print(string.format(
-                WF.L(
-                    "Missing required item \"|cFFFFD100%s|r\". Check your bags or abandon & re-accept this quest with free bag space.",
-                    "Te falta el objeto \"|cFFFFD100%s|r\". Revisa tus bolsas o abandona y vuelve a aceptar esta misión con espacio libre."
-                ),
-                itemName
-            ))
-            if questHint then
-                WF.Print("|cFFB8C4D4" .. questHint .. "|r")
-            end
+            EmitMissingAlert()
         end
     end
 end)
@@ -1917,13 +2001,12 @@ end)
 -- =============================================================================
 local function IsItemNeededByMyActiveQuests(itemID)
     if not (itemID and itemID > 0) then return false end
-    local have = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID, true))
-        or (GetItemCount and GetItemCount(itemID, true)) or 0
 
-    -- Fast path: cached active-zone quest items
+    -- Fast path: cached active-zone quest items (always re-checked against live quest-log counts)
     local cached = neededItemsCache[itemID]
     if cached and not cached.isPreFarm then
-        return have < (tonumber(cached.need) or 1)
+        local have, need, done = ResolveLiveItemCounts(cached.questID, cached.objIdx, itemID, cached.need)
+        return (not done) and (have < need)
     end
 
     -- Full personal quest log check (covers cross-zone & dungeon quests too)
@@ -1934,10 +2017,10 @@ local function IsItemNeededByMyActiveQuests(itemID)
             if info and not info.isHeader and info.questID and info.questID > 0 then
                 local q = WF.Data.GetQuest(info.questID)
                 if q and type(q.objectives) == "table" then
-                    for _, obj in ipairs(q.objectives) do
+                    for idx, obj in ipairs(q.objectives) do
                         if obj.kind == "item" and obj.target == itemID then
-                            local need = tonumber(obj.count) or 1
-                            if have < need then return true end
+                            local have, need, done = ResolveLiveItemCounts(info.questID, idx, itemID, obj.count)
+                            if (not done) and (have < need) then return true end
                         end
                     end
                 end

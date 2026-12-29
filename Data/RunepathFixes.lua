@@ -258,6 +258,7 @@ WF.RunepathFixes = {
     -- Exact use-item / summon coordinates for quests whose trigger point is a specific spot
     questPoints = {
         [95986] = { mapID = 2548, x = 59.5, y = 53.8, name = "Ombassa (Tallstrider Call)" },
+        [96067] = { mapID = 2548, x = 68.2, y = 48.6, name = "G45-B4G (Sleebo Fizzlespout)" },
         [96105] = { mapID = 2548, x = 59.5, y = 53.8, name = "Ombassa (Tallstrider Call)" },
     },
 

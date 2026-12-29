@@ -1975,6 +1975,15 @@ function GF.Refresh()
     local pillManual = (WF.db and WF.db.guideMode == "manual")
     local curQId = cur and cur.questID
     local missAlert = WF.Auto and WF.Auto.missingItemAlert
+    if missAlert and missAlert.questID and WF.Engine then
+        local resolved = (WF.Engine.IsCompleted and WF.Engine.IsCompleted(missAlert.questID))
+            or (WF.Engine.IsOnQuest and not WF.Engine.IsOnQuest(missAlert.questID))
+            or (WF.Engine.IsQuestReadyToTurnIn and WF.Engine.IsQuestReadyToTurnIn(missAlert.questID))
+        if resolved then
+            WF.Auto.missingItemAlert = nil
+            missAlert = nil
+        end
+    end
     local shopList = (WF.Router and WF.Router.GetShoppingList) and WF.Router.GetShoppingList() or nil
     local actions = {}
 
