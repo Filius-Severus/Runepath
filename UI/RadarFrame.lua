@@ -177,11 +177,11 @@ AttachTip(tabRadar,
     "Browse all leveling zones sorted by available quests so you always know where to level next.",
     "Explora todas las zonas ordenadas por misiones disponibles para saber siempre dónde subir.")
 
-local tabOrch = CreateNavTab(navRail, 106, 26, "Orchestrator")
+local tabOrch = CreateNavTab(navRail, 106, 26, "Wayfinder")
 WF.Theme.SetFont(tabOrch.label, 10.5)
 tabOrch:SetPoint("LEFT", tabRadar, "RIGHT", 3, 0)
 AttachTip(tabOrch,
-    "Runepath Orchestrator", "Runepath Orchestrator",
+    "Runepath Wayfinder", "Runepath Wayfinder",
     "Smart cross-zone director: ranks zones by real profitability (XP, density, chains, flight cost) and tells you when to jump.",
     "Director inteligente entre zonas: ordena mapas por rentabilidad real (XP, densidad, cadenas y viaje) y te avisa cuándo saltar.")
 
@@ -264,11 +264,11 @@ orchBar:SetAllPoints(actionBar)
 orchBar:Hide()
 orchUI.bar = orchBar
 
-local btnOrchToggle = WF.Theme.CreateButton(orchBar, 158, 24, "Orchestrator: ON")
+local btnOrchToggle = WF.Theme.CreateButton(orchBar, 158, 24, "Wayfinder: ON")
 btnOrchToggle:SetPoint("LEFT", orchBar, "LEFT", 0, 0)
 orchUI.btnToggle = btnOrchToggle
 AttachTip(btnOrchToggle,
-    "Orchestrator Autopilot", "Autopiloto Orchestrator",
+    "Wayfinder Autopilot", "Autopiloto Wayfinder",
     "Always AUTO at a balanced pace. Picks the best zone, flies you there, and advances automatically when a block is done.",
     "Siempre en AUTO con ritmo equilibrado. Elige el mejor mapa, te lleva y salta solo al completar cada bloque.")
 
@@ -277,16 +277,16 @@ btnContKal:SetPoint("RIGHT", orchBar, "RIGHT", 0, 0)
 orchUI.btnContKal = btnContKal
 AttachTip(btnContKal,
     "Kalimdor Only", "Solo Kalimdor",
-    "Orchestrator plans your automatic route strictly inside Kalimdor.",
-    "Orchestrator planifica tu ruta automática solo en Kalimdor.")
+    "Wayfinder plans your automatic route strictly inside Kalimdor.",
+    "Wayfinder planifica tu ruta automática solo en Kalimdor.")
 
 local btnContEK = WF.Theme.CreateButton(orchBar, 82, 24, WF.L("EK Only", "Solo RE"))
 btnContEK:SetPoint("RIGHT", btnContKal, "LEFT", -4, 0)
 orchUI.btnContEK = btnContEK
 AttachTip(btnContEK,
     "Eastern Kingdoms Only", "Solo Reinos del Este",
-    "Orchestrator plans your automatic route strictly inside Eastern Kingdoms.",
-    "Orchestrator planifica tu ruta automática solo en Reinos del Este.")
+    "Wayfinder plans your automatic route strictly inside Eastern Kingdoms.",
+    "Wayfinder planifica tu ruta automática solo en Reinos del Este.")
 
 local btnContBoth = WF.Theme.CreateButton(orchBar, 66, 24, WF.L("Both", "Ambos"))
 btnContBoth:SetPoint("RIGHT", btnContEK, "LEFT", -4, 0)
@@ -1088,7 +1088,7 @@ local function GetRow(idx)
                 GameTooltip:AddLine(WF.L("Contains follow-up quest chains.", "Incluye cadenas de misiones."), 0.72, 0.92, 0.76)
             end
             if WF.char and WF.char.orchPinnedMap == o.mapID then
-                GameTooltip:AddLine(WF.L("Pinned: Orchestrator will let you finish this zone.", "Fijada: Orchestrator te dejará terminarla."), 1.0, 0.84, 0.36, true)
+                GameTooltip:AddLine(WF.L("Pinned: Wayfinder will let you finish this zone.", "Fijada: Wayfinder te dejará terminarla."), 1.0, 0.84, 0.36, true)
             end
             GameTooltip:AddLine(WF.L("Click to route straight to this zone.", "Clic para ir directo a esta zona."), 0.68, 0.74, 0.82)
             GameTooltip:Show()
@@ -1528,7 +1528,7 @@ function RF.Refresh()
     -- Update 5 Nav Tabs
     local orchOn = WF.Orchestrator and WF.Orchestrator.IsEnabled()
     tabRadar.label:SetText(string.format("%s (%d)", WF.L("Zones", "Zonas"), #ranked))
-    tabOrch.label:SetText(orchOn and "Orchestrator •" or "Orchestrator")
+    tabOrch.label:SetText(orchOn and "Wayfinder •" or "Wayfinder")
     if readyCount > 0 then
         tabActive.label:SetText(string.format("%s (%d | |cFF44FF66%d!|r)", WF.L("Active", "Activas"), #activeSteps, readyCount))
     else
@@ -1556,7 +1556,7 @@ function RF.Refresh()
         local cId = (WF.Orchestrator and WF.Orchestrator.GetContinents and WF.Orchestrator.GetContinents()) or "both"
         local gAcc = p.isLight and p.accent or OrchBlendGold(p.accent, 0.58)
         local orchInk = p.isLight and p.accent or ORCH_GOLD
-        orchUI.btnToggle.label:SetText(orchOn and "Orchestrator: ON" or "Orchestrator: OFF")
+        orchUI.btnToggle.label:SetText(orchOn and "Wayfinder: ON" or "Wayfinder: OFF")
         orchUI.btnToggle:SetActive(orchOn, orchOn and ORCH_GOLD or p.accent)
         orchUI.btnContBoth:SetActive(cId == "both", gAcc)
         orchUI.btnContEK:SetActive(cId == "ek", gAcc)

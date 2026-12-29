@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "2.2.0"
+WF.Version = "2.2.1"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -320,13 +320,13 @@ SlashCmdList["RUNEPATH"] = function(msg)
         end
         if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
         if WF.RadarFrame and WF.RadarFrame.Refresh then WF.RadarFrame.Refresh() end
-    elseif cmd:sub(1, 4) == "orch" then
+    elseif cmd:sub(1, 4) == "orch" or cmd:sub(1, 9) == "wayfinder" or cmd:sub(1, 2) == "wf" then
         local O = WF.Orchestrator
         if not O then
-            WF.Print("Orchestrator module not loaded.")
+            WF.Print("Wayfinder module not loaded.")
             return
         end
-        local sub = (cmd:match("^orch%s+(.+)$") or ""):lower()
+        local sub = (cmd:match("^%S+%s+(.+)$") or ""):lower()
         if sub == "on" then
             if WF.SetGuideMode then WF.SetGuideMode("orch") else O.SetEnabled(true) end
         elseif sub == "off" then
@@ -337,7 +337,7 @@ SlashCmdList["RUNEPATH"] = function(msg)
             local lbl = (c == "ek" and WF.L("Eastern Kingdoms only", "Solo Reinos del Este"))
                 or (c == "kal" and WF.L("Kalimdor only", "Solo Kalimdor"))
                 or WF.L("Both continents", "Ambos continentes")
-            WF.Print(string.format(WF.L("Orchestrator continents: %s", "Continentes de Orchestrator: %s"), lbl))
+            WF.Print(string.format(WF.L("Wayfinder continents: %s", "Continentes de Wayfinder: %s"), lbl))
         elseif sub == "stay" then
             if O.UndoLastTransition and not O.UndoLastTransition() then
                 if WF.Router and WF.Router.activeMapID and WF.char then
@@ -400,8 +400,8 @@ SlashCmdList["RUNEPATH"] = function(msg)
         end
     elseif cmd == "help" then
         WF.Print(WF.L(
-            "Commands: /rp (Map Radar), /rp orch (Orchestrator tab), /rp setup (Setup Wizard), /rp unskip (restore skipped quests), /rp pause (Pause/Play), /rp guide (toggle HUD), /rp reset (reset positions)",
-            "Comandos: /rp (Radar de Mapas), /rp orch (pestaña Orchestrator), /rp setup (Asistente inicial), /rp unskip (restaurar omitidas), /rp pause (Pausa/Play), /rp guide (mostrar/ocultar HUD), /rp reset (restablecer posiciones)"
+            "Commands: /rp (Map Radar), /rp wayfinder (Wayfinder tab), /rp setup (Setup Wizard), /rp unskip (restore skipped quests), /rp pause (Pause/Play), /rp guide (toggle HUD), /rp reset (reset positions)",
+            "Comandos: /rp (Radar de Mapas), /rp wayfinder (pestaña Wayfinder), /rp setup (Asistente inicial), /rp unskip (restaurar omitidas), /rp pause (Pausa/Play), /rp guide (mostrar/ocultar HUD), /rp reset (restablecer posiciones)"
         ))
     else
         if WF.RadarFrame then WF.RadarFrame.Toggle() end
@@ -749,8 +749,8 @@ function WF.SetGuideMode(newMode, opts)
             WF.Print(WF.L("Zones mode: you pick the map, Runepath routes inside it.",
                           "Modo Zonas: tú eliges el mapa y Runepath hace la ruta dentro."))
         else
-            WF.Print(WF.L("Orchestrator ON: full autopilot across your chosen continents.",
-                          "Orchestrator ACTIVO: autopiloto total en los continentes elegidos."))
+            WF.Print(WF.L("Wayfinder ON: full autopilot across your chosen continents.",
+                          "Wayfinder ACTIVO: autopiloto total en los continentes elegidos."))
         end
     end
 end

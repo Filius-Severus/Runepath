@@ -154,10 +154,14 @@ f:SetScript("OnUpdate", function(_, dt)
             local diff = ang - dispAngle
             while diff > math.pi do diff = diff - math.pi * 2 end
             while diff < -math.pi do diff = diff + math.pi * 2 end
-            local k = 1 - math.exp(-14 * stepDt)
-            dispAngle = dispAngle + diff * k
+            -- Gentle GPS-like smoothing with deadzone (~1.8 deg) and soft damping on sudden route flips
+            if math.abs(diff) >= 0.031 then
+                local rate = (math.abs(diff) > 1.05) and 4.2 or 7.0
+                local k = 1 - math.exp(-rate * stepDt)
+                dispAngle = dispAngle + diff * k
+            end
         end
-        if lastAppliedRot == nil or math.abs(dispAngle - lastAppliedRot) >= 0.004 then
+        if lastAppliedRot == nil or math.abs(dispAngle - lastAppliedRot) >= 0.008 then
             lastAppliedRot = dispAngle
             ptr:SetRotation(dispAngle)
         end

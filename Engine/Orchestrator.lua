@@ -33,7 +33,7 @@ local WALK_WEIGHT    = 1.65  -- travel seconds weighted slightly heavier than co
 local HOLD_RATIO     = 1.20  -- current healthy zone holds unless rival beats by >= 20%
 local MAX_LEFTOVER   = 4     -- zone counts as winding down at <= 4 remaining quests
 local HARD_LEFTOVER  = 2     -- always eligible to leave at <= 2 remaining quests
-local WIND_DOWN_MAX  = 5     -- show discreet "Winding down -> NextZone" pre-notice at <= 5 remaining quests
+local WIND_DOWN_MAX  = 2     -- show discreet "NextZone" pre-notice only when <= 2 total local quests/turn-ins remain
 local NEAR_DONE_PCT  = 0.70  -- hold off jumping if an active field quest is >= 70% complete
 local SPREAD_YD      = 780   -- avg centroid spread above which leftovers are scattered
 local READY_EFFORT_S = 10    -- seconds per ready turn-in stop
@@ -864,28 +864,30 @@ local function ComputeWindingDown(sorted, activeZoneMap, blocks, pCont, contFilt
     local ready = cur.ready or 0
     local act = cur.activeLocal or cur.active or 0
     local avail = cur.avail or 0
-    local rem = avail + act
+    local otherRem = avail + act
+    local rem = ready + otherRem
     local nearTitle = HasNearlyDoneQuest(activeZoneMap)
-    local curScore = math.max(1, cur.score or 1)
-    local altAhead = (nextZone.score or 0) >= (curScore * 1.15)
     local show = (rem <= WIND_DOWN_MAX)
-        or (ready > 0 and rem <= (WIND_DOWN_MAX + 1))
         or (nearTitle ~= nil and rem <= (WIND_DOWN_MAX + 1))
-        or (act <= 2 and (cur.comfyAvail or 0) <= 2 and (nextZone.comfyAvail or 0) >= 6 and altAhead)
     if not show then return nil end
 
     local title
-    if ready > 0 then
+    if ready > 0 and otherRem > 0 then
         title = string.format(
-            WF.L("Heads up: %d turn-in%s left here", "Aviso: quedan %d entrega%s aquí"),
-            ready, (ready == 1) and "" or "s"
+            WF.L("Almost done: %d turn-in%s + %d left", "Casi listo: %d entrega%s + %d más"),
+            ready, (ready == 1) and "" or "s", otherRem
+        )
+    elseif ready > 0 then
+        title = string.format(
+            WF.L("Almost done: %d turn-in%s left", "Casi listo: queda%s %d entrega%s"),
+            (ready == 1) and "" or "n", ready, (ready == 1) and "" or "s"
         )
     elseif nearTitle then
         title = WF.L("Almost done with this zone", "Casi terminas este mapa")
     else
         title = string.format(
-            WF.L("Heads up: %d %s left here", "Aviso: quedan %d %s aquí"),
-            rem, (rem == 1) and WF.L("quest", "misión") or WF.L("quests", "misiones")
+            WF.L("Almost done: %d %s left", "Casi listo: %d %s"),
+            rem, (rem == 1) and WF.L("quest left", "misión restante") or WF.L("quests left", "misiones restantes")
         )
     end
     local travelTxt = (nextZone.travelLabel and nextZone.travelLabel ~= "") and (" (" .. nextZone.travelLabel .. ")") or ""
@@ -1127,7 +1129,7 @@ function Orch.Recalculate(force)
         }
         ApplyZoneSwitch(tr.target.mapID, true)
         WF.Print(string.format(
-            WF.L("Orchestrator -> |cFFFFE04A%s|r (%s)", "Orchestrator -> |cFFFFE04A%s|r (%s)"),
+            WF.L("Wayfinder -> |cFFFFE04A%s|r (%s)", "Wayfinder -> |cFFFFE04A%s|r (%s)"),
             tr.target.name or "?", tr.target.travelLabel or ""
         ))
         Orch.roadmap = BuildTimeline(scored, tr.target.mapID, blocks, pCont, contFilter)
@@ -1169,8 +1171,8 @@ function Orch.UndoLastTransition()
     Orch.suggestion = nil
     ApplyZoneSwitch(prevMap, true)
     WF.Print(string.format(
-        WF.L("Orchestrator pinned |cFFFFFFFF%s|r until you finish it.",
-             "Orchestrator fijó |cFFFFFFFF%s|r hasta que la termines."),
+        WF.L("Wayfinder pinned |cFFFFFFFF%s|r until you finish it.",
+             "Wayfinder fijó |cFFFFFFFF%s|r hasta que la termines."),
         (tr and tr.fromName) or tostring(prevMap)
     ))
     Orch.Recalculate(true)
@@ -1194,8 +1196,8 @@ function Orch.AcceptCrossAdvice()
     }
     ApplyZoneSwitch(adv.target.mapID, true)
     WF.Print(string.format(
-        WF.L("Orchestrator enabled both continents -> |cFFFFE04A%s|r (%s)",
-             "Orchestrator activó ambos continentes -> |cFFFFE04A%s|r (%s)"),
+        WF.L("Wayfinder enabled both continents -> |cFFFFE04A%s|r (%s)",
+             "Wayfinder activó ambos continentes -> |cFFFFE04A%s|r (%s)"),
         adv.target.name or "?", adv.target.travelLabel or ""
     ))
     Orch.Recalculate(true)

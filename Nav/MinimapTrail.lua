@@ -18,16 +18,16 @@ local TEX_DIAMOND = "Interface\\AddOns\\Runepath\\Media\\trail_diamond.png"
 local TEX_DASH    = "Interface\\AddOns\\Runepath\\Media\\trail_dash.png"
 local TEX_ORB     = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask"
 local TEX_RING    = "Interface\\AddOns\\Runepath\\Media\\lens_zone_border.png"
-local PIN_ACCEPT  = "Interface\\AddOns\\Runepath\\Media\\pin_accept.png"
-local PIN_TURNIN  = "Interface\\AddOns\\Runepath\\Media\\pin_turnin.png"
-local PIN_CORPSE  = "Interface\\AddOns\\Runepath\\Media\\pin_corpse.png"
-local PIN_GEM     = "Interface\\AddOns\\Runepath\\Media\\pin_gem.png"
-local PING_RING   = "Interface\\Minimap\\Ping\\ping2"
-local LENS_KILL   = PIN_GEM
-local LENS_LOOT   = PIN_GEM
-local LENS_OBJECT = PIN_GEM
-local LENS_TALK   = PIN_GEM
-local MM_KILL     = PIN_GEM
+local PIN_ACCEPT  = "Interface\\AddOns\\Runepath\\Media\\rp_pin_accept.png"
+local PIN_TURNIN  = "Interface\\AddOns\\Runepath\\Media\\rp_pin_turnin.png"
+local PIN_CORPSE  = "Interface\\AddOns\\Runepath\\Media\\rp_pin_corpse.png"
+local PIN_DANGER  = "Interface\\AddOns\\Runepath\\Media\\rp_pin_danger.png"
+local HALO_PRIME  = "Interface\\AddOns\\Runepath\\Media\\rp_halo_prime.png"
+local LENS_KILL   = "Interface\\AddOns\\Runepath\\Media\\rp_pin_kill.png"
+local LENS_LOOT   = "Interface\\AddOns\\Runepath\\Media\\rp_pin_loot.png"
+local LENS_OBJECT = "Interface\\AddOns\\Runepath\\Media\\rp_pin_object.png"
+local LENS_TALK   = "Interface\\AddOns\\Runepath\\Media\\rp_pin_talk.png"
+local MM_KILL     = LENS_KILL
 
 local LENS_ICON_BY_KIND = {
     kill   = LENS_KILL,
@@ -118,14 +118,10 @@ pulseCore:SetTexture(TEX_ORB)
 pulseCore:SetVertexColor(1, 1, 1, 0.98)
 pulseCore:Hide()
 
--- Tooltip + click handler for Minimap Atlas Lens & primary target pins
-local function ShowMinimapPinTooltip(anchor, step)
-    if not step then return end
-    local p = WF.Theme.Get()
-    GameTooltip:SetOwner(anchor, "ANCHOR_LEFT")
-
+-- Tooltip + click handler for Minimap Atlas Lens & primary target pins (with combined nearby quests)
+local function AppendMinimapTooltipBlock(step, p)
     local lvlStr = step.level and ("  |cFF9AA0AA[" .. step.level .. "]|r") or ""
-    GameTooltip:SetText((step.title or WF.L("Quest", "Misión")) .. lvlStr, 1, 1, 1)
+    GameTooltip:AddLine((step.title or WF.L("Quest", "Misión")) .. lvlStr, 1, 1, 1)
 
     if step.kind == "turnin" then
         GameTooltip:AddLine(WF.L("Ready to Turn In", "Lista para entregar"), p.ok[1], p.ok[2], p.ok[3])
@@ -183,6 +179,40 @@ local function ShowMinimapPinTooltip(anchor, step)
             GameTooltip:AddLine(warnTxt, p.danger[1], p.danger[2], p.danger[3])
         end
     end
+end
+
+local mmPins -- forward ref for combined hover tooltip
+
+local function ShowMinimapPinTooltip(anchor, step)
+    if not step then return end
+    local p = WF.Theme.Get()
+    GameTooltip:SetOwner(anchor, "ANCHOR_LEFT")
+
+    local entries = { step }
+    local seenKey = { [tostring(step.questID) .. ":" .. tostring(step.kind) .. ":" .. tostring(step.objText or "")] = true }
+    if mmPins and anchor and anchor._mx and anchor._my then
+        for i = 1, #mmPins do
+            local sl = mmPins[i]
+            local other = sl and sl.btn and sl.btn._step
+            if other and sl.btn:IsShown() and sl.btn._mx and sl.btn._my then
+                local dx = sl.btn._mx - anchor._mx
+                local dy = sl.btn._my - anchor._my
+                if (dx * dx + dy * dy) <= (14 * 14) then
+                    local ok = tostring(other.questID) .. ":" .. tostring(other.kind) .. ":" .. tostring(other.objText or "")
+                    if not seenKey[ok] then
+                        seenKey[ok] = true
+                        entries[#entries + 1] = other
+                        if #entries >= 5 then break end
+                    end
+                end
+            end
+        end
+    end
+
+    for i = 1, #entries do
+        if i > 1 then GameTooltip:AddLine(" ") end
+        AppendMinimapTooltipBlock(entries[i], p)
+    end
     GameTooltip:AddLine(WF.L("Left-click: Guide me here", "Clic izq: Llévame aquí"), 0.45, 0.92, 0.58)
     GameTooltip:Show()
 end
@@ -228,7 +258,7 @@ end
 
 -- Minimap Atlas Lens interactive pins pool
 local MAX_MM_PINS = 26
-local mmPins = {}
+mmPins = {}
 for i = 1, MAX_MM_PINS do
     local btn = CreateFrame("Frame", nil, overlay)
     btn:SetSize(13, 13)
@@ -282,7 +312,7 @@ radarRing:Hide()
 local endBtn = CreateFrame("Frame", nil, overlay)
 endBtn:SetSize(18, 18)
 endBtn:EnableMouse(true)
-endBtn:SetFrameLevel(overlay:GetFrameLevel() + 14)
+endBtn:SetFrameLevel(overlay:GetFrameLevel() + 28)
 endBtn:SetScript("OnEnter", function(self)
     if self._step then ShowMinimapPinTooltip(self, self._step) end
 end)
@@ -476,24 +506,7 @@ end
 
 local LIGHT_MAP_ACCENT = { 0.88, 0.72, 0.46, 1.00 }
 local LIGHT_MAP_OK     = { 0.36, 0.90, 0.56, 1.00 }
-local LIGHT_MAP_WARN   = { 0.98, 0.76, 0.30, 1.00 }
 local LIGHT_MAP_DANGER = { 0.96, 0.40, 0.36, 1.00 }
-
-local function GetPinColor(step, p)
-    local isLight = p and p.isLight
-    local cAcc = isLight and LIGHT_MAP_ACCENT or p.accent
-    local cOk  = isLight and LIGHT_MAP_OK     or p.ok
-    local cWrn = isLight and LIGHT_MAP_WARN   or p.warn
-    local cDng = isLight and LIGHT_MAP_DANGER or p.danger
-    if step.kind == "turnin" then return cOk end
-    if step.kind == "corpse" then return cDng end
-    if step.kind == "accept" then return cAcc end
-    if step.isHighLevel then return cDng end
-    if step.isPreFarm then return { 1.00, 0.82, 0.28 } end
-    if step.objKind == "kill" then return cWrn end
-    if step.objKind == "talk" then return cOk end
-    return cAcc
-end
 
 local flowPhase = 0
 local waveT = 0
@@ -584,9 +597,89 @@ overlay:SetScript("OnUpdate", function(_, dt)
             RebuildMinimapLensCache(curMap, pInst)
         end
 
-        -- 1A. Real Spawn Micro-Icons (crisp skull / loot / object / talk icons inside minimap)
+        -- 1B. Compact Atlas Lens Quest Pins (!, ?, kill, loot, object, talk, danger) with strict Z-order
+        local pIdx = 0
+        local placedMain = {}
+        local baseMM = overlay:GetFrameLevel() or 5
+        for i = 1, #cachedPins do
+            if pIdx >= MAX_MM_PINS then break end
+            local cp = cachedPins[i]
+            local st = cp.step
+            local isSameAsTarget = (t and t.questID == st.questID and t.kind == st.kind and st.kind ~= "objective")
+            if not isSameAsTarget then
+                local px, py = WorldToPx(cp.wx, cp.wy)
+                if IsInsideMinimap(px, py, halfW, halfH, isSq) then
+                    pIdx = pIdx + 1
+                    local slot = mmPins[pIdx]
+                    slot.btn._step = st
+                    slot.btn._mx = px
+                    slot.btn._my = py
+                    slot.btn:ClearAllPoints()
+                    slot.btn:SetPoint("CENTER", overlay, "CENTER", px, py)
+
+                    if st.kind == "objective" then
+                        local isPrime = (st.isComboSpot == true) or (st.farmTier == "best")
+                        local isDanger = (st.isHighLevel == true)
+                        local tex = isDanger and PIN_DANGER or (LENS_ICON_BY_KIND[st.objKind] or MM_KILL)
+                        local sz = isPrime and 14 or (isDanger and 14.5 or 13)
+                        slot.btn:SetFrameLevel(baseMM + ((isPrime or isDanger) and 4 or 2))
+
+                        if isPrime then
+                            slot.btn:SetSize(22, 22)
+                            slot.ring:SetBlendMode("BLEND")
+                            slot.ring:SetTexture(HALO_PRIME)
+                            slot.ring:SetSize(22, 22)
+                            slot.ring:SetVertexColor(1.0, 1.0, 1.0, 0.95)
+                            slot.ring:Show()
+                        elseif isDanger then
+                            slot.btn:SetSize(18, 18)
+                            slot.ring:SetBlendMode("ADD")
+                            slot.ring:SetTexture(TEX_ORB)
+                            slot.ring:SetSize(18, 18)
+                            slot.ring:SetVertexColor(0.98, 0.24, 0.20, 0.36)
+                            slot.ring:Show()
+                        else
+                            slot.btn:SetSize(sz + 2, sz + 2)
+                            slot.ring:Hide()
+                        end
+
+                        slot.bg:Hide()
+                        slot.icon:SetTexture(tex)
+                        slot.icon:SetSize(sz, sz)
+                        slot.icon:SetVertexColor(1.0, 1.0, 1.0, st.isPreFarm and 0.92 or 1.0)
+                        slot.icon:Show()
+                        placedMain[#placedMain + 1] = { x = px, y = py, r = 13 }
+                    else
+                        local isTurnIn = (st.kind == "turnin")
+                        local tex = isTurnIn and PIN_TURNIN or PIN_ACCEPT
+                        local sz = isTurnIn and 16.5 or 15.5
+                        slot.btn:SetFrameLevel(baseMM + (isTurnIn and 8 or 6))
+                        slot.btn:SetSize(sz + 2, sz + 2)
+                        slot.ring:SetBlendMode("BLEND")
+                        slot.ring:SetTexture(tex)
+                        slot.ring:SetSize(sz, sz)
+                        slot.ring:SetVertexColor(1.0, 1.0, 1.0, 1.0)
+                        slot.ring:Show()
+                        slot.bg:Hide()
+                        slot.icon:Hide()
+                        placedMain[#placedMain + 1] = { x = px, y = py, r = 15 }
+                    end
+                    slot.btn:Show()
+                end
+            end
+        end
+        for i = pIdx + 1, MAX_MM_PINS do
+            mmPins[i].btn._step = nil
+            mmPins[i].btn._mx = nil
+            mmPins[i].btn._my = nil
+            mmPins[i].btn:Hide()
+        end
+
+        -- 1A. Real Spawn Micro-Icons (crisp HD action icons with anti-overlap spacing!)
         local sIdx = 0
         local maxSpawnRangeSq = (mmRadiusYd * 1.15) ^ 2
+        local placedSpawns = {}
+        local SPAWN_MIN_SQ = 14 * 14
         for i = 1, #cachedSpawns do
             if sIdx >= MAX_MM_SPAWNS then break end
             local sp = cachedSpawns[i]
@@ -595,121 +688,55 @@ overlay:SetScript("OnUpdate", function(_, dt)
             if (dwx * dwx + dwy * dwy) <= maxSpawnRangeSq then
                 local sx, sy = WorldToPx(sp.wx, sp.wy)
                 if IsInsideMinimap(sx, sy, halfW, halfH, isSq) then
-                    sIdx = sIdx + 1
-                    local slot = mmSpawns[sIdx]
-                    local isObj = (sp.objKind == "object")
-                    local isTgt = (t and t.questID == sp.questID)
-                    local iconSz = isTgt and 9.5 or 8.2
-                    local shSz   = iconSz + 2.6
-                    local sc = { 0.94, 0.96, 1.00 }
-                    if sp.isHighLevel then
-                        sc = p.danger
-                    elseif sp.isPreFarm then
-                        sc = { 1.00, 0.84, 0.28 }
-                    elseif isObj then
-                        sc = { 0.40, 0.96, 1.00 }
-                    elseif sp.objKind == "kill" then
-                        sc = p.warn
-                    elseif sp.objKind == "talk" then
-                        sc = p.ok
+                    local collides = false
+                    for m = 1, #placedMain do
+                        local pm = placedMain[m]
+                        local dx, dy = sx - pm.x, sy - pm.y
+                        if (dx * dx + dy * dy) < (pm.r * pm.r) then
+                            collides = true
+                            break
+                        end
                     end
+                    if not collides then
+                        for m = 1, #placedSpawns do
+                            local ps = placedSpawns[m]
+                            local dx, dy = sx - ps.x, sy - ps.y
+                            if (dx * dx + dy * dy) < SPAWN_MIN_SQ then
+                                collides = true
+                                break
+                            end
+                        end
+                    end
+                    if not collides then
+                        sIdx = sIdx + 1
+                        placedSpawns[sIdx] = { x = sx, y = sy }
+                        local slot = mmSpawns[sIdx]
+                        local isTgt = (t and t.questID == sp.questID)
+                        local iconSz = isTgt and 12.5 or 11.0
+                        local sTex = sp.isHighLevel and PIN_DANGER or (SPAWN_ICON_BY_KIND[sp.objKind] or MM_KILL)
 
-                    slot.btn._step = sp.step
-                    slot.btn:SetSize(shSz, shSz)
-                    slot.btn:ClearAllPoints()
-                    slot.btn:SetPoint("CENTER", overlay, "CENTER", sx, sy)
+                        slot.btn._step = sp.step
+                        slot.btn._mx = sx
+                        slot.btn._my = sy
+                        slot.btn:SetSize(iconSz + 2, iconSz + 2)
+                        slot.btn:ClearAllPoints()
+                        slot.btn:SetPoint("CENTER", overlay, "CENTER", sx, sy)
 
-                    slot.sh:SetSize(shSz, shSz)
-                    slot.sh:Show()
-
-                    local sTex = SPAWN_ICON_BY_KIND[sp.objKind] or MM_KILL
-                    slot.icon:SetTexture(sTex)
-                    slot.icon:SetSize(iconSz, iconSz)
-                    slot.icon:SetVertexColor(sc[1], sc[2], sc[3], isTgt and 0.96 or 0.80)
-                    slot.icon:Show()
-                    slot.btn:Show()
+                        slot.sh:Hide()
+                        slot.icon:SetTexture(sTex)
+                        slot.icon:SetSize(iconSz, iconSz)
+                        slot.icon:SetVertexColor(1.0, 1.0, 1.0, isTgt and 0.98 or 0.86)
+                        slot.icon:Show()
+                        slot.btn:Show()
+                    end
                 end
             end
         end
         for i = sIdx + 1, MAX_MM_SPAWNS do
             mmSpawns[i].btn._step = nil
+            mmSpawns[i].btn._mx = nil
+            mmSpawns[i].btn._my = nil
             mmSpawns[i].btn:Hide()
-        end
-
-        -- 1B. Compact Atlas Lens Quest Pins (!, ?, kill, loot, object, talk)
-        local pIdx = 0
-        for i = 1, #cachedPins do
-            if pIdx >= MAX_MM_PINS then break end
-            local cp = cachedPins[i]
-            local st = cp.step
-            -- Skip primary target duplicate so the radar-pulsed main badge shines cleanly
-            local isSameAsTarget = (t and t.questID == st.questID and t.kind == st.kind and st.kind ~= "objective")
-            if not isSameAsTarget then
-                local px, py = WorldToPx(cp.wx, cp.wy)
-                if IsInsideMinimap(px, py, halfW, halfH, isSq) then
-                    pIdx = pIdx + 1
-                    local slot = mmPins[pIdx]
-                    slot.btn._step = st
-                    slot.btn:ClearAllPoints()
-                    slot.btn:SetPoint("CENTER", overlay, "CENTER", px, py)
-
-                    local c = GetPinColor(st, p)
-                    if st.kind == "objective" and st.objKind and LENS_ICON_BY_KIND[st.objKind] then
-                        local isPrime = (st.isComboSpot == true) or (st.farmTier == "best")
-                        if isPrime and not st.isHighLevel then
-                            c = { 1.00, 0.84, 0.24 }
-                        end
-                        if isPrime then
-                            slot.btn:SetSize(18, 18)
-                            slot.ring:SetTexture(PING_RING)
-                            slot.ring:SetBlendMode("ADD")
-                            slot.ring:SetSize(18, 18)
-                            slot.ring:SetVertexColor(c[1], c[2], c[3], 0.95)
-                            slot.ring:Show()
-
-                            slot.bg:SetSize(11, 11)
-                            slot.bg:SetVertexColor(0.04, 0.05, 0.08, 0.94)
-                            slot.bg:Show()
-
-                            slot.icon:SetTexture(PIN_GEM)
-                            slot.icon:SetSize(7.5, 7.5)
-                            slot.icon:SetVertexColor(1.0, 0.94, 0.72, 1.0)
-                            slot.icon:Show()
-                        else
-                            slot.btn:SetSize(12, 12)
-                            slot.ring:SetBlendMode("BLEND")
-                            slot.ring:SetTexture(TEX_ORB)
-                            slot.ring:SetSize(12, 12)
-                            slot.ring:SetVertexColor(c[1], c[2], c[3], 0.58)
-                            slot.ring:Show()
-
-                            slot.bg:SetSize(9.5, 9.5)
-                            slot.bg:SetVertexColor(0.04, 0.05, 0.08, 0.94)
-                            slot.bg:Show()
-
-                            slot.icon:SetTexture(PIN_GEM)
-                            slot.icon:SetSize(6.5, 6.5)
-                            slot.icon:SetVertexColor(c[1] * 0.45 + 0.55, c[2] * 0.45 + 0.55, c[3] * 0.45 + 0.55, 1.0)
-                            slot.icon:Show()
-                        end
-                    else
-                        local tex = (st.kind == "turnin") and PIN_TURNIN or PIN_ACCEPT
-                        slot.btn:SetSize(13, 13)
-                        slot.ring:SetBlendMode("BLEND")
-                        slot.ring:SetTexture(tex)
-                        slot.ring:SetSize(13, 13)
-                        slot.ring:SetVertexColor(c[1], c[2], c[3], 0.96)
-                        slot.ring:Show()
-                        slot.bg:Hide()
-                        slot.icon:Hide()
-                    end
-                    slot.btn:Show()
-                end
-            end
-        end
-        for i = pIdx + 1, MAX_MM_PINS do
-            mmPins[i].btn._step = nil
-            mmPins[i].btn:Hide()
         end
     else
         HideLens()
@@ -922,26 +949,30 @@ overlay:SetScript("OnUpdate", function(_, dt)
 
         -- Interactive primary target badge (replaces Blizzard's generic 'Map Pin' tooltip!)
         endBtn._step = t
+        endBtn._mx = gx
+        endBtn._my = gy
         endBtn:ClearAllPoints()
         endBtn:SetPoint("CENTER", overlay, "CENTER", gx, gy)
 
         if t.kind == "objective" then
-            endRing:SetTexture(TEX_ORB)
-            endRing:SetSize(16, 16)
-            endRing:SetVertexColor(col[1], col[2], col[3], 0.90)
+            endRing:SetBlendMode("BLEND")
+            endRing:SetTexture(HALO_PRIME)
+            endRing:SetSize(22, 22)
+            endRing:SetVertexColor(1.0, 1.0, 1.0, 0.95)
             endRing:Show()
-            endBg:Show()
+            endBg:Hide()
 
-            local oTex = (t.objKind and SPAWN_ICON_BY_KIND[t.objKind]) or MM_KILL
+            local oTex = t.isHighLevel and PIN_DANGER or ((t.objKind and SPAWN_ICON_BY_KIND[t.objKind]) or MM_KILL)
             endIcon:SetTexture(oTex)
-            endIcon:SetSize(10.5, 10.5)
-            endIcon:SetVertexColor(col[1], col[2], col[3], 1.0)
+            endIcon:SetSize(15, 15)
+            endIcon:SetVertexColor(1.0, 1.0, 1.0, 1.0)
             endIcon:Show()
         else
             local bTex = (t.kind == "turnin") and PIN_TURNIN or ((t.kind == "corpse") and PIN_CORPSE or PIN_ACCEPT)
+            endRing:SetBlendMode("BLEND")
             endRing:SetTexture(bTex)
-            endRing:SetSize(16, 16)
-            endRing:SetVertexColor(col[1], col[2], col[3], 1.0)
+            endRing:SetSize(18, 18)
+            endRing:SetVertexColor(1.0, 1.0, 1.0, 1.0)
             endRing:Show()
             endBg:Hide()
             endIcon:Hide()

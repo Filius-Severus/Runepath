@@ -2296,20 +2296,20 @@ end
 
 -- Sleek Services Dock Button anchored right beside the XP/h strip (always 1 click away!)
 local svcDockBtn = CreateFrame("Button", "RunepathServicesDockButton", frame, "BackdropTemplate")
-svcDockBtn:SetSize(74, 19)
+svcDockBtn:SetSize(64, 19)
 svcDockBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
 local svcDockTxt = svcDockBtn:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(svcDockTxt, 10)
+WF.Theme.SetFont(svcDockTxt, 9.5)
 svcDockTxt:SetPoint("CENTER", 0, 0)
 svcDockTxt:SetText(WF.L("Services", "Servicios"))
 
--- Sleek 3-Mode Segmented Pill (Manual | Zones | Orch) docked directly beside Services!
+-- Sleek 3-Mode Segmented Pill (Manual | Zones | Wayfinder) docked directly beside Services!
 local modePill = CreateFrame("Frame", "RunepathModePill", frame, "BackdropTemplate")
-modePill:SetSize(144, 19)
+modePill:SetSize(154, 19)
 
 local modeBtnManual = CreateFrame("Button", nil, modePill, "BackdropTemplate")
-modeBtnManual:SetSize(46, 15)
+modeBtnManual:SetSize(42, 15)
 modeBtnManual:SetPoint("LEFT", modePill, "LEFT", 2, 0)
 local modeTxtManual = modeBtnManual:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(modeTxtManual, 9.0)
@@ -2317,7 +2317,7 @@ modeTxtManual:SetPoint("CENTER", 0, 0)
 modeTxtManual:SetText(WF.L("Man", "Manual"))
 
 local modeBtnAuto = CreateFrame("Button", nil, modePill, "BackdropTemplate")
-modeBtnAuto:SetSize(46, 15)
+modeBtnAuto:SetSize(42, 15)
 modeBtnAuto:SetPoint("LEFT", modeBtnManual, "RIGHT", 1, 0)
 local modeTxtAuto = modeBtnAuto:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(modeTxtAuto, 9.0)
@@ -2325,12 +2325,12 @@ modeTxtAuto:SetPoint("CENTER", 0, 0)
 modeTxtAuto:SetText(WF.L("Zones", "Zonas"))
 
 local modeBtnOrch = CreateFrame("Button", nil, modePill, "BackdropTemplate")
-modeBtnOrch:SetSize(46, 15)
+modeBtnOrch:SetSize(64, 15)
 modeBtnOrch:SetPoint("RIGHT", modePill, "RIGHT", -2, 0)
 local modeTxtOrch = modeBtnOrch:CreateFontString(nil, "OVERLAY")
-WF.Theme.SetFont(modeTxtOrch, 9.0)
+WF.Theme.SetFont(modeTxtOrch, 8.8)
 modeTxtOrch:SetPoint("CENTER", 0, 0)
-modeTxtOrch:SetText("Orch")
+modeTxtOrch:SetText("Wayfinder")
 
 local function GetActiveModeId()
     if WF.GetGuideMode then return WF.GetGuideMode() end
@@ -2420,8 +2420,8 @@ local function ShowModeTooltip(anchor)
     )
     GameTooltip:AddLine(
         (cur == "orch" and "|cFFFFD86B> " or "|cFF8892A0  ")
-        .. WF.L("Orchestrator:|r Full autopilot (always AUTO). Picks zones, jumps when done, uses your continent filter.",
-                "Orchestrator:|r Autopiloto total (siempre AUTO). Elige zonas, salta al acabar y respeta tus continentes."),
+        .. WF.L("Wayfinder:|r Full autopilot (always AUTO). Picks zones, jumps when done, uses your continent filter.",
+                "Wayfinder:|r Autopiloto total (siempre AUTO). Elige zonas, salta al acabar y respeta tus continentes."),
         0.92, 0.93, 0.96, true
     )
     GameTooltip:Show()

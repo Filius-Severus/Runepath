@@ -20,9 +20,10 @@ local currentParent = nil
 local areaShadow, areaFill, areaRing = nil, nil, nil
 local targetBtn, targetBg, targetRing, targetGlyph = nil, nil, nil, nil
 
-local MAX_PINS = 90
+local MAX_PINS = 140
 local pins = {}
 local lensToggle = nil
+local renderedPinCount = 0
 
 local MAX_ZONES = 84
 local zoneBlobs = {}
@@ -38,19 +39,29 @@ local trailLines = {}
 
 local CIRCLE_TEX       = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask"
 local TEX_CHEVRON      = "Interface\\AddOns\\Runepath\\Media\\trail_chevron.png"
-local TEX_DIAMOND = "Interface\\AddOns\\Runepath\\Media\\trail_diamond.png"
-local TEX_DASH    = "Interface\\AddOns\\Runepath\\Media\\trail_dash.png"
-local PIN_ACCEPT  = "Interface\\AddOns\\Runepath\\Media\\pin_accept.png"
-local PIN_TURNIN  = "Interface\\AddOns\\Runepath\\Media\\pin_turnin.png"
-local PIN_CORPSE  = "Interface\\AddOns\\Runepath\\Media\\pin_corpse.png"
-local PIN_GEM          = "Interface\\AddOns\\Runepath\\Media\\pin_gem.png"
-local PING_RING_TEX    = "Interface\\Minimap\\Ping\\ping2"
-local LENS_KILL        = PIN_GEM
-local LENS_LOOT        = PIN_GEM
-local LENS_OBJECT      = PIN_GEM
-local LENS_TALK        = PIN_GEM
+local TEX_DIAMOND      = "Interface\\AddOns\\Runepath\\Media\\trail_diamond.png"
+local TEX_DASH         = "Interface\\AddOns\\Runepath\\Media\\trail_dash.png"
+local PIN_ACCEPT       = "Interface\\AddOns\\Runepath\\Media\\rp_pin_accept.png"
+local PIN_TURNIN       = "Interface\\AddOns\\Runepath\\Media\\rp_pin_turnin.png"
+local PIN_CORPSE       = "Interface\\AddOns\\Runepath\\Media\\rp_pin_corpse.png"
+local PIN_DANGER       = "Interface\\AddOns\\Runepath\\Media\\rp_pin_danger.png"
+local HALO_PRIME       = "Interface\\AddOns\\Runepath\\Media\\rp_halo_prime.png"
+local LENS_KILL        = "Interface\\AddOns\\Runepath\\Media\\rp_pin_kill.png"
+local LENS_LOOT        = "Interface\\AddOns\\Runepath\\Media\\rp_pin_loot.png"
+local LENS_OBJECT      = "Interface\\AddOns\\Runepath\\Media\\rp_pin_object.png"
+local LENS_TALK        = "Interface\\AddOns\\Runepath\\Media\\rp_pin_talk.png"
 local LENS_ZONE_FILL   = "Interface\\AddOns\\Runepath\\Media\\lens_zone_fill.png"
 local LENS_ZONE_BORDER = "Interface\\AddOns\\Runepath\\Media\\lens_zone_border.png"
+
+-- Soft distinct territory colors so overlapping active quests are easy to tell apart on M
+local QUEST_ZONE_PALETTE = {
+    { 0.96, 0.78, 0.24 }, -- warm gold
+    { 0.34, 0.80, 0.98 }, -- sky azure
+    { 0.76, 0.50, 0.98 }, -- arcane violet
+    { 0.36, 0.92, 0.62 }, -- emerald mint
+    { 0.98, 0.58, 0.30 }, -- sunset amber
+    { 0.96, 0.48, 0.76 }, -- rose quartz
+}
 
 local LENS_ICON_BY_KIND = {
     kill   = LENS_KILL,
@@ -59,11 +70,7 @@ local LENS_ICON_BY_KIND = {
     talk   = LENS_TALK,
 }
 
-local function ShowPinTooltip(anchor, step)
-    if not step then return end
-    local p = WF.Theme.Get()
-    GameTooltip:SetOwner(anchor, "ANCHOR_RIGHT")
-
+local function AppendStepTooltipBlock(step, p)
     local lvlStr = step.level and ("  |cFF9AA0AA[" .. step.level .. "]|r") or ""
     GameTooltip:AddLine((step.title or "") .. lvlStr, p.accent[1], p.accent[2], p.accent[3])
 
@@ -77,6 +84,8 @@ local function ShowPinTooltip(anchor, step)
         if step.npcName then
             GameTooltip:AddLine("NPC: |cFFFFFFFF" .. step.npcName .. "|r", 0.85, 0.85, 0.88)
         end
+    elseif step.kind == "corpse" then
+        GameTooltip:AddLine(WF.L("Your Corpse", "Tu cadáver"), p.danger[1], p.danger[2], p.danger[3])
     elseif step.kind == "objective" then
         if step.isPreFarm then
             GameTooltip:AddLine(WF.L("Pre-farmable Drop", "Botín Pre-farmeable"), 1.00, 0.82, 0.28)
@@ -141,6 +150,39 @@ local function ShowPinTooltip(anchor, step)
                 GameTooltip:AddLine(string.format(WF.L("%d spawns in this camp", "%d apariciones en esta zona"), step.spawnCount), 0.58, 0.62, 0.68)
             end
         end
+    end
+end
+
+local function ShowPinTooltip(anchor, step)
+    if not step then return end
+    local p = WF.Theme.Get()
+    GameTooltip:SetOwner(anchor, "ANCHOR_RIGHT")
+
+    -- Combined tooltip: gather nearby distinct quests stacked within ~18 screen-space px
+    local entries = { step }
+    local seenKey = { [tostring(step.questID) .. ":" .. tostring(step.kind) .. ":" .. tostring(step.objText or "")] = true }
+    if anchor and anchor._cx and anchor._cy then
+        for i = 1, renderedPinCount do
+            local sl = pins[i]
+            local other = sl and sl.hit and sl.hit._step
+            if other and sl.hit:IsShown() and sl.hit._cx and sl.hit._cy then
+                local dx = sl.hit._cx - anchor._cx
+                local dy = sl.hit._cy - anchor._cy
+                if (dx * dx + dy * dy) <= (18 * 18) then
+                    local ok = tostring(other.questID) .. ":" .. tostring(other.kind) .. ":" .. tostring(other.objText or "")
+                    if not seenKey[ok] then
+                        seenKey[ok] = true
+                        entries[#entries + 1] = other
+                        if #entries >= 6 then break end
+                    end
+                end
+            end
+        end
+    end
+
+    for i = 1, #entries do
+        if i > 1 then GameTooltip:AddLine(" ") end
+        AppendStepTooltipBlock(entries[i], p)
     end
 
     GameTooltip:AddLine(" ")
@@ -395,15 +437,15 @@ local function EnsureOverlay()
 
         -- Primary active target interactive badge
         targetBtn = CreateInteractivePin(overlay)
-        targetRing = targetBtn:CreateTexture(nil, "ARTWORK")
+        targetRing = targetBtn:CreateTexture(nil, "OVERLAY", nil, 1)
         targetRing:SetTexture(CIRCLE_TEX)
         targetRing:SetPoint("CENTER")
 
-        targetBg = targetBtn:CreateTexture(nil, "ARTWORK", nil, 1)
+        targetBg = targetBtn:CreateTexture(nil, "OVERLAY", nil, 2)
         targetBg:SetTexture(CIRCLE_TEX)
         targetBg:SetPoint("CENTER")
 
-        targetGlyph = targetBtn:CreateFontString(nil, "OVERLAY")
+        targetGlyph = targetBtn:CreateFontString(nil, "OVERLAY", nil, 3)
         WF.Theme.SetFont(targetGlyph, 14, "OUTLINE")
         targetGlyph:SetPoint("CENTER", 0, 0)
     end
@@ -732,81 +774,67 @@ local function UpdateLensToggle()
     end
 end
 
-local function RenderSecondaryPin(slot, st, cx, cy, invScale, p)
+local function RenderSecondaryPin(slot, st, cx, cy, invScale, _, baseLvl, isSpread)
     slot.hit._step = st
+    slot.hit._cx = cx
+    slot.hit._cy = cy
     slot.hit:SetScale(invScale)
     slot.hit:ClearAllPoints()
     slot.hit:SetPoint("CENTER", overlay, "TOPLEFT", cx / invScale, cy / invScale)
     slot.glyph:Hide()
 
-    if st.kind == "objective" and st.objKind and LENS_ICON_BY_KIND[st.objKind] then
-        local isPrime = (st.isComboSpot == true) or (st.farmTier == "best")
-        local c = p.isLight and { 0.88, 0.72, 0.46, 1.00 } or p.accent
-        if st.isHighLevel then
-            c = p.isLight and { 0.96, 0.40, 0.36, 1.00 } or p.danger
-        elseif isPrime or st.isPreFarm then
-            c = { 1.00, 0.84, 0.24 }
-        elseif st.objKind == "kill" then
-            c = p.isLight and { 0.98, 0.76, 0.30, 1.00 } or p.warn
-        elseif st.objKind == "talk" then
-            c = p.isLight and { 0.36, 0.90, 0.56, 1.00 } or p.ok
+    local bLvl = baseLvl or math.max((overlay:GetFrameLevel() or 50) + 120, 2320)
+
+    if st.kind == "objective" then
+        local isPrime = (not isSpread) and ((st.isComboSpot == true) or (st.farmTier == "best"))
+        local isDanger = (st.isHighLevel == true)
+        local tex = isDanger and PIN_DANGER or (LENS_ICON_BY_KIND[st.objKind] or LENS_KILL)
+        local sz = isSpread and 14 or (isPrime and 18 or (isDanger and 18 or 16))
+        local alpha = isSpread and 0.90 or (st.isPreFarm and 0.92 or 1.0)
+
+        if isDanger then
+            slot.hit:SetFrameLevel(bLvl + (isSpread and 30 or 85))
+        elseif isPrime then
+            slot.hit:SetFrameLevel(bLvl + 90)
+        elseif isSpread then
+            slot.hit:SetFrameLevel(bLvl + 20)
+        else
+            slot.hit:SetFrameLevel(bLvl + 50)
         end
 
         if isPrime then
             slot.hit:SetSize(28, 28)
-            slot.ring:SetTexture(PING_RING_TEX)
-            slot.ring:SetBlendMode("ADD")
-            slot.ring:SetSize(28, 28)
-            slot.ring:SetVertexColor(c[1], c[2], c[3], 0.96)
-            slot.ring:Show()
-
-            slot.bg:SetTexture(CIRCLE_TEX)
-            slot.bg:SetSize(16, 16)
-            slot.bg:SetVertexColor(0.04, 0.05, 0.08, 0.94)
-            slot.bg:Show()
-
-            slot.icon:SetTexture(PIN_GEM)
-            slot.icon:SetSize(11, 11)
-            slot.icon:SetVertexColor(1.0, 0.94, 0.72, 1.0)
-            slot.icon:Show()
-        else
-            slot.hit:SetSize(16, 16)
             slot.ring:SetBlendMode("BLEND")
-            slot.ring:SetTexture(CIRCLE_TEX)
-            slot.ring:SetSize(16, 16)
-            slot.ring:SetVertexColor(c[1], c[2], c[3], 0.60)
+            slot.ring:SetTexture(HALO_PRIME)
+            slot.ring:SetSize(28, 28)
+            slot.ring:SetVertexColor(1.0, 1.0, 1.0, 0.96)
             slot.ring:Show()
-
-            slot.bg:SetTexture(CIRCLE_TEX)
-            slot.bg:SetSize(13, 13)
-            slot.bg:SetVertexColor(0.04, 0.05, 0.08, 0.94)
-            slot.bg:Show()
-
-            slot.icon:SetTexture(PIN_GEM)
-            slot.icon:SetSize(8.5, 8.5)
-            slot.icon:SetVertexColor(c[1] * 0.45 + 0.55, c[2] * 0.45 + 0.55, c[3] * 0.45 + 0.55, 1.0)
-            slot.icon:Show()
+        elseif isDanger and not isSpread then
+            slot.hit:SetSize(24, 24)
+            slot.ring:SetBlendMode("ADD")
+            slot.ring:SetTexture(CIRCLE_TEX)
+            slot.ring:SetSize(23, 23)
+            slot.ring:SetVertexColor(0.98, 0.24, 0.20, 0.40)
+            slot.ring:Show()
+        else
+            slot.hit:SetSize(sz + 4, sz + 4)
+            slot.ring:Hide()
         end
-    elseif st.kind == "objective" then
-        slot.hit:SetSize(26, 26)
-        slot.ring:SetTexture(CIRCLE_TEX)
-        slot.ring:SetSize(26, 26)
-        slot.ring:SetVertexColor(p.warn[1], p.warn[2], p.warn[3], 0.34)
-        slot.ring:Show()
 
-        slot.bg:SetTexture(CIRCLE_TEX)
-        slot.bg:SetSize(9, 9)
-        slot.bg:SetVertexColor(p.warn[1], p.warn[2], p.warn[3], 0.92)
-        slot.bg:Show()
-
-        slot.icon:Hide()
+        slot.bg:Hide()
+        slot.icon:SetTexture(tex)
+        slot.icon:SetSize(sz, sz)
+        slot.icon:SetVertexColor(1.0, 1.0, 1.0, alpha)
+        slot.icon:Show()
     else
-        local c = (st.kind == "turnin") and p.ok or p.accent
-        slot.hit:SetSize(20, 20)
+        local isTurnIn = (st.kind == "turnin")
+        slot.hit:SetFrameLevel(bLvl + (isTurnIn and 220 or 160))
+        local sz = isTurnIn and 21 or 20
+        slot.hit:SetSize(sz + 4, sz + 4)
         slot.ring:SetBlendMode("BLEND")
-        slot.ring:SetTexture((st.kind == "turnin") and PIN_TURNIN or PIN_ACCEPT)
-        slot.ring:SetSize(20, 20)
-        slot.ring:SetVertexColor(c[1], c[2], c[3], 0.96)
+        slot.ring:SetTexture(isTurnIn and PIN_TURNIN or PIN_ACCEPT)
+        slot.ring:SetSize(sz, sz)
+        slot.ring:SetVertexColor(1.0, 1.0, 1.0, 1.0)
         slot.ring:Show()
         slot.bg:Hide()
         slot.icon:Hide()
@@ -845,6 +873,7 @@ function WMT.Draw()
     local p = WF.Theme.Get()
     local N = WF.Nav
     local t = N and N.target
+    local pinBaseLvl = math.max((overlay:GetFrameLevel() or 50) + 100, 2300)
 
     -- 0. Draw curved Runepath Atlas route trail on the big map!
     if showTrail then
@@ -853,9 +882,34 @@ function WMT.Draw()
         HideTrail()
     end
 
-    -- 1. Secondary steps + Atlas Lens clustered objective pins
+    -- 1. Secondary steps + Atlas Lens clustered objective pins (with anti-overlap spacing)
     local pinIdx = 0
     local seenAT = {}
+    local placedPins = {}
+    local function CanPlacePin(cx, cy, questID, isSpread, minSamePx, minOtherPx)
+        local rSame = (minSamePx or 16) * invScale
+        local rOther = (minOtherPx or 9) * invScale
+        local rSameSq = rSame * rSame
+        local rOtherSq = rOther * rOther
+        for j = 1, #placedPins do
+            local pp = placedPins[j]
+            local dx = cx - pp.x
+            local dy = cy - pp.y
+            local dSq = dx * dx + dy * dy
+            if pp.qid == questID then
+                if dSq < rSameSq then return false end
+            elseif isSpread and dSq < rSameSq then
+                return false
+            elseif dSq < rOtherSq then
+                return false
+            end
+        end
+        return true
+    end
+    local function MarkPlacedPin(cx, cy, questID)
+        placedPins[#placedPins + 1] = { x = cx, y = cy, qid = questID }
+    end
+
     if showTrail and WF.Router and WF.Router.steps then
         for i = 1, #WF.Router.steps do
             local st = WF.Router.steps[i]
@@ -865,7 +919,8 @@ function WMT.Draw()
                 local cx, cy = ProjectStepToCanvas(st, w, h, isOpenMap, O, shownMapID, ProjectToCanvas)
                 if cx and cy then
                     pinIdx = pinIdx + 1
-                    RenderSecondaryPin(pins[pinIdx], st, cx, cy, invScale, p)
+                    RenderSecondaryPin(pins[pinIdx], st, cx, cy, invScale, p, pinBaseLvl, false)
+                    MarkPlacedPin(cx, cy, st.questID)
                     if st.questID and st.kind then
                         seenAT[st.questID .. ":" .. st.kind] = true
                     end
@@ -878,6 +933,7 @@ function WMT.Draw()
     local eIdx = 0
     local hasTargetHull = false
     local pulse = 0.5 + 0.5 * math.sin((GetTime and GetTime() or 0) * 2.6)
+    local spreadQueue = {}
 
     if showLens and WF.AtlasLens and shownMapID then
         local lens = WF.AtlasLens.GetMarkers(shownMapID)
@@ -901,23 +957,23 @@ function WMT.Draw()
                 cx, cy = ProjectStepToCanvas(m, w, h, isOpenMap, O, shownMapID, ProjectToCanvas)
             end
 
-            -- Draw sleek translucent territory wash only (no dotted perimeter clutter)
+            -- Draw sleek translucent territory wash (per-quest tinted when multiple quests overlap!)
             if cx and cy and m.kind == "objective" and (m.hull or m.radius) then
                 local isFocused = (t and t.questID == m.questID)
-                local zc = p.accent
-                local fa = 0.28
+                local zc = (m.questTint and QUEST_ZONE_PALETTE[m.questTint]) or p.accent
+                local fa = 0.24
                 if m.isHighLevel then
-                    zc = p.danger
-                    fa = 0.30
+                    zc = { 0.96, 0.26, 0.24 }
+                    fa = 0.28
                 elseif m.isPreFarm then
                     zc = { 1.00, 0.82, 0.28 }
-                    fa = 0.22
+                    fa = 0.19
                 elseif isFocused then
-                    zc = p.accent
-                    fa = 0.36 + 0.08 * pulse
+                    zc = p.isLight and { 0.96, 0.78, 0.24 } or p.accent
+                    fa = 0.30 + 0.08 * pulse
                 elseif m.objKind == "talk" then
-                    zc = p.ok
-                    fa = 0.26
+                    zc = { 0.38, 0.86, 0.98 }
+                    fa = 0.22
                 end
 
                 local fPts = m.fillPts
@@ -927,7 +983,7 @@ function WMT.Draw()
                     local fRad = rx and math.abs(rx - cx) or (2.25 / 100) * w
                     fRad = math.max(6.0 * invScale, math.min(w * 0.11, fRad))
                     local fDiam = fRad * 2
-                    local fAlpha = isFocused and (0.40 + 0.07 * pulse) or math.min(0.44, fa * 1.25)
+                    local fAlpha = isFocused and (0.34 + 0.07 * pulse) or math.min(0.36, fa * 1.18)
                     for fp = 1, #fPts - 1, 2 do
                         if zIdx >= MAX_ZONES then break end
                         local fx, fy = ProjectToCanvas(m.mapID, fPts[fp], fPts[fp + 1], w, h, isOpenMap, O, shownMapID)
@@ -943,7 +999,6 @@ function WMT.Draw()
                         end
                     end
                 elseif m.radius and zIdx < MAX_ZONES then
-                    -- Single isolated spawn: pure translucent glow
                     if isFocused then hasTargetHull = true end
                     local rx = ProjectToCanvas(m.mapID, m.x + 1.8, m.y, w, h, isOpenMap, O, shownMapID)
                     local pxRad = rx and math.abs(rx - cx) or (1.8 / 100) * w
@@ -955,18 +1010,44 @@ function WMT.Draw()
                     zb.fill:SetSize(diam, diam)
                     zb.fill:ClearAllPoints()
                     zb.fill:SetPoint("CENTER", overlay, "TOPLEFT", cx, cy)
-                    zb.fill:SetVertexColor(zc[1], zc[2], zc[3], math.min(0.46, fa * 1.30))
+                    zb.fill:SetVertexColor(zc[1], zc[2], zc[3], math.min(0.38, fa * 1.22))
                     zb.fill:Show()
                     zb.border:Hide()
                 end
             end
 
             if not dupTarget and not dupRoute and cx and cy then
+                if m.kind ~= "objective" or CanPlacePin(cx, cy, m.questID, false, 15, 7) then
+                    pinIdx = pinIdx + 1
+                    RenderSecondaryPin(pins[pinIdx], m, cx, cy, invScale, p, pinBaseLvl, false)
+                    MarkPlacedPin(cx, cy, m.questID)
+                end
+            end
+
+            -- Queue extra spaced spawn pins for broad camps so large zones read clearly like Questie
+            if m.kind == "objective" and m.spreadPts then
+                for sp = 1, #m.spreadPts - 1, 2 do
+                    local sx, sy = ProjectToCanvas(m.mapID, m.spreadPts[sp], m.spreadPts[sp + 1], w, h, isOpenMap, O, shownMapID)
+                    if sx and sy then
+                        spreadQueue[#spreadQueue + 1] = { m = m, x = sx, y = sy }
+                    end
+                end
+            end
+        end
+
+        -- Render spread icons last, only where there is clean breathing room
+        for i = 1, #spreadQueue do
+            if pinIdx >= MAX_PINS then break end
+            local sq = spreadQueue[i]
+            if CanPlacePin(sq.x, sq.y, sq.m.questID, true, 18, 16) then
                 pinIdx = pinIdx + 1
-                RenderSecondaryPin(pins[pinIdx], m, cx, cy, invScale, p)
+                RenderSecondaryPin(pins[pinIdx], sq.m, sq.x, sq.y, invScale, p, pinBaseLvl, true)
+                MarkPlacedPin(sq.x, sq.y, sq.m.questID)
             end
         end
     end
+
+    renderedPinCount = pinIdx
 
     for i = zIdx + 1, MAX_ZONES do
         zoneBlobs[i].fill:Hide()
@@ -978,6 +1059,8 @@ function WMT.Draw()
     end
     for i = pinIdx + 1, MAX_PINS do
         pins[i].hit._step = nil
+        pins[i].hit._cx = nil
+        pins[i].hit._cy = nil
         pins[i].hit:Hide()
     end
 
@@ -992,51 +1075,96 @@ function WMT.Draw()
         areaFill:Hide()
         areaRing:Hide()
         targetBtn._step = nil
+        targetBtn._cx = nil
+        targetBtn._cy = nil
         targetBtn:Hide()
         return
     end
 
-    targetBtn._step = t
-    targetBtn:SetScale(invScale)
-    targetBtn:ClearAllPoints()
-    targetBtn:SetPoint("CENTER", overlay, "TOPLEFT", tx / invScale, ty / invScale)
+    -- Anchor targetBtn directly to ScrollContainer at scale 1.0 on HIGH strata (clipped cleanly
+    -- to viewport bounds) so it is 100% immune to blizzCanvas 15x zoom scaling AND always renders
+    -- cleanly above BOTH Blizzard's WaypointLocationPinTemplate AND OpenMap's stitched wpSet diamond!
+    local sc = WorldMapFrame and WorldMapFrame.ScrollContainer
+    local inCombat = InCombatLockdown and InCombatLockdown()
+    if sc and overlay.GetLeft and overlay.GetTop and sc.GetLeft and sc.GetTop then
+        local ovLeft, ovTop = overlay:GetLeft(), overlay:GetTop()
+        local scLeft, scTop = sc:GetLeft(), sc:GetTop()
+        local ovEffNow = overlay:GetEffectiveScale() or 1
+        local scEffNow = sc:GetEffectiveScale() or 1
+        local scW, scH = sc:GetWidth() or 0, sc:GetHeight() or 0
+        if ovLeft and ovTop and scLeft and scTop and scEffNow > 0 then
+            local absX = (ovLeft + tx) * ovEffNow
+            local absY = (ovTop + ty) * ovEffNow
+            local lx = (absX / scEffNow) - scLeft
+            local ly = (absY / scEffNow) - scTop
+            if lx < -4 or lx > scW + 4 or ly > 4 or ly < -(scH + 4) then
+                targetBtn._step = nil
+                targetBtn._cx = nil
+                targetBtn._cy = nil
+                targetBtn:Hide()
+                return
+            end
+            targetBtn._step = t
+            targetBtn._cx = tx
+            targetBtn._cy = ty
+            if not inCombat then
+                if targetBtn:GetParent() ~= sc then targetBtn:SetParent(sc) end
+                if targetBtn:GetFrameStrata() ~= "HIGH" then targetBtn:SetFrameStrata("HIGH") end
+                if targetBtn:GetFrameLevel() ~= 50 then targetBtn:SetFrameLevel(50) end
+            end
+            targetBtn:SetScale(1.0)
+            targetBtn:ClearAllPoints()
+            targetBtn:SetPoint("CENTER", sc, "TOPLEFT", lx, ly)
+        end
+    else
+        targetBtn._step = t
+        targetBtn._cx = tx
+        targetBtn._cy = ty
+        if not inCombat then
+            if targetBtn:GetParent() ~= overlay then targetBtn:SetParent(overlay) end
+            if targetBtn:GetFrameStrata() ~= "HIGH" then targetBtn:SetFrameStrata("HIGH") end
+            if targetBtn:GetFrameLevel() ~= 50 then targetBtn:SetFrameLevel(50) end
+        end
+        targetBtn:SetScale(invScale)
+        targetBtn:ClearAllPoints()
+        targetBtn:SetPoint("CENTER", overlay, "TOPLEFT", tx / invScale, ty / invScale)
+    end
 
     if t.kind == "objective" then
+        local pulseT = 0.5 + 0.5 * math.sin((GetTime and GetTime() or 0) * 3.0)
         if hasTargetHull then
-            -- Atlas Lens already rendered the real organic territory curve: hide redundant circle!
             areaShadow:Hide()
             areaFill:Hide()
             areaRing:Hide()
-            targetBtn:SetSize(28, 28)
         else
-            local pulseT = 0.5 + 0.5 * math.sin((GetTime and GetTime() or 0) * 3.0)
             local zoneSize = 48 * invScale
-
             areaShadow:SetSize(zoneSize + (5 * invScale), zoneSize + (5 * invScale))
             areaShadow:ClearAllPoints()
             areaShadow:SetPoint("CENTER", overlay, "TOPLEFT", tx, ty)
-            areaShadow:SetVertexColor(0.02, 0.03, 0.05, 0.35)
+            areaShadow:SetVertexColor(0.02, 0.03, 0.05, 0.30)
             areaShadow:Show()
 
             areaFill:SetSize(zoneSize, zoneSize)
             areaFill:ClearAllPoints()
             areaFill:SetPoint("CENTER", overlay, "TOPLEFT", tx, ty)
-            areaFill:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 0.30 + 0.10 * pulseT)
+            areaFill:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 0.24 + 0.08 * pulseT)
             areaFill:Show()
 
             areaRing:Hide()
-
-            targetBtn:SetSize(52, 52)
         end
-        targetBtn:SetFrameLevel(math.max((overlay:GetFrameLevel() or 50) + 450, 2650))
-        targetRing:SetTexture(CIRCLE_TEX)
-        targetRing:SetSize(14, 14)
-        targetRing:SetVertexColor(0.02, 0.03, 0.05, 0.85)
+
+        local mainTex = t.isHighLevel and PIN_DANGER or (LENS_ICON_BY_KIND[t.objKind] or LENS_KILL)
+        targetBtn:SetSize(32, 32)
+
+        targetRing:SetBlendMode("BLEND")
+        targetRing:SetTexture(HALO_PRIME)
+        targetRing:SetSize(28 + 4 * pulseT, 28 + 4 * pulseT)
+        targetRing:SetVertexColor(1.0, 1.0, 1.0, 0.85 + 0.15 * pulseT)
         targetRing:Show()
 
-        targetBg:SetTexture(CIRCLE_TEX)
-        targetBg:SetSize(9, 9)
-        targetBg:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 1.0)
+        targetBg:SetTexture(mainTex)
+        targetBg:SetSize(20, 20)
+        targetBg:SetVertexColor(1.0, 1.0, 1.0, 1.0)
         targetBg:Show()
         targetGlyph:Hide()
     else
@@ -1044,14 +1172,13 @@ function WMT.Draw()
         areaFill:Hide()
         areaRing:Hide()
 
-        local c = (t.kind == "turnin") and p.ok or ((t.kind == "corpse") and p.danger or p.accent)
         local tex = (t.kind == "turnin") and PIN_TURNIN or ((t.kind == "corpse") and PIN_CORPSE or PIN_ACCEPT)
 
         targetBtn:SetSize(28, 28)
-        targetBtn:SetFrameLevel(math.max((overlay:GetFrameLevel() or 50) + 450, 2650))
+        targetRing:SetBlendMode("BLEND")
         targetRing:SetTexture(tex)
-        targetRing:SetSize(26, 26)
-        targetRing:SetVertexColor(c[1], c[2], c[3], 1.0)
+        targetRing:SetSize(25, 25)
+        targetRing:SetVertexColor(1.0, 1.0, 1.0, 1.0)
         targetRing:Show()
 
         targetBg:Hide()
@@ -1107,7 +1234,54 @@ function WMT.DebugPinCheck()
     local O, stitched = GetOpenMapAPI()
     local cw = overlay and overlay:GetWidth() or 0
     local ch = overlay and overlay:GetHeight() or 0
+    local sc = WorldMapFrame and WorldMapFrame.ScrollContainer
+    local bc = WorldMapFrame and WorldMapFrame.GetCanvas and WorldMapFrame:GetCanvas()
     WF.Print(string.format("PinCheck: shownMap=%s stitched=%s canvas=%.1fx%.1f", tostring(shown), tostring(stitched), cw, ch))
+    WF.Print(string.format("  sc=%s/%s bc=%s/%s ov=%s/%s(show=%s) artTop=%s",
+        tostring(sc and sc:GetFrameStrata()), tostring(sc and sc:GetFrameLevel()),
+        tostring(bc and bc:GetFrameStrata()), tostring(bc and bc:GetFrameLevel()),
+        tostring(overlay and overlay:GetFrameStrata()), tostring(overlay and overlay:GetFrameLevel()), tostring(overlay and overlay:IsShown()),
+        tostring(O and O.ArtTopLevel and O.ArtTopLevel())))
+    local t = WF.Nav and WF.Nav.target
+    local bl, bt, bw, bh = 0, 0, 0, 0
+    if targetBtn and targetBtn.GetLeft then
+        bl, bt, bw, bh = targetBtn:GetLeft() or 0, targetBtn:GetTop() or 0, targetBtn:GetWidth() or 0, targetBtn:GetHeight() or 0
+    end
+    WF.Print(string.format("  target=%s kind=%s (%.1f,%.1f) btn=%s/%s(show=%s vis=%s ea=%.2f cx=%s cy=%s sc=%.3f rect=%.0f,%.0f %.0fx%.0f tex=%s/%s)",
+        tostring(t and t.title), tostring(t and t.kind), (t and t.x) or -1, (t and t.y) or -1,
+        tostring(targetBtn and targetBtn:GetFrameStrata()), tostring(targetBtn and targetBtn:GetFrameLevel()),
+        tostring(targetBtn and targetBtn:IsShown()), tostring(targetBtn and targetBtn:IsVisible()),
+        (targetBtn and targetBtn.GetEffectiveAlpha and targetBtn:GetEffectiveAlpha()) or -1,
+        tostring(targetBtn and targetBtn._cx and math.floor(targetBtn._cx)), tostring(targetBtn and targetBtn._cy and math.floor(targetBtn._cy)),
+        (targetBtn and targetBtn:GetScale()) or -1, bl, bt, bw, bh,
+        tostring(targetRing and targetRing:IsShown() and targetRing:GetTexture()),
+        tostring(targetBg and targetBg:IsShown() and targetBg:GetTexture())))
+    if targetBtn and targetBtn.GetCenter then
+        local bwx, bwy = targetBtn:GetCenter()
+        local bsc = targetBtn:GetEffectiveScale() or 1
+        local swx, swy
+        if sc and sc.GetCenter then swx, swy = sc:GetCenter() end
+        local ssc = sc and sc:GetEffectiveScale() or 1
+        WF.Print(string.format("  btnScreen=(%.0f,%.0f) scScreen=(%.0f,%.0f) ovAlpha=%.2f ovVis=%s",
+            (bwx or 0) * bsc, (bwy or 0) * bsc, (swx or 0) * ssc, (swy or 0) * ssc,
+            (overlay and overlay.GetEffectiveAlpha and overlay:GetEffectiveAlpha()) or -1,
+            tostring(overlay and overlay:IsVisible())))
+    end
+    if sc and sc.GetChildren then
+        for _, kid in ipairs({ sc:GetChildren() }) do
+            if kid:IsVisible() and (kid:GetFrameLevel() or 0) >= 2000 then
+                WF.Print(string.format("  scChild: %s %s/%d", tostring(kid:GetName() or "anon"), tostring(kid:GetFrameStrata()), kid:GetFrameLevel() or 0))
+            end
+        end
+    end
+    if WorldMapFrame and WorldMapFrame.EnumeratePinsByTemplate then
+        local okW, iterW = pcall(WorldMapFrame.EnumeratePinsByTemplate, WorldMapFrame, "WaypointLocationPinTemplate")
+        if okW and iterW then
+            for wp in iterW do
+                WF.Print(string.format("  WP pin: show=%s strata=%s lvl=%s", tostring(wp:IsShown()), tostring(wp:GetFrameStrata()), tostring(wp:GetFrameLevel())))
+            end
+        end
+    end
     livePoiTime = 0
     RefreshLivePinCache()
     for qid, bp in pairs(livePinCache) do

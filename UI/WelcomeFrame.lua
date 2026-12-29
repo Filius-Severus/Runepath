@@ -212,7 +212,7 @@ do
     local MODES = {
         {
             id    = "orch",
-            title = WF.L("Orchestrator", "Orchestrator"),
+            title = WF.L("Wayfinder", "Wayfinder"),
             badge = WF.L("RECOMMENDED", "RECOMENDADO"),
             desc  = WF.L(
                 "You just play; I handle the route. I pick the best zone for your level, guide every step, and tell you before switching when a map runs dry. Want to finish a zone? Just click Stay Here.",
@@ -295,7 +295,7 @@ do
     local contLbl = contRow:CreateFontString(nil, "OVERLAY")
     WF.Theme.SetFont(contLbl, 10)
     contLbl:SetPoint("LEFT", contRow, "LEFT", 2, 0)
-    contLbl:SetText(WF.L("Where should Orchestrator route you?", "¿Por dónde quieres que te lleve Orchestrator?"))
+    contLbl:SetText(WF.L("Where should Wayfinder route you?", "¿Por dónde quieres que te lleve Wayfinder?"))
     W.contLbl = contLbl
 
     W.contBtns = {}
@@ -760,7 +760,7 @@ local function BuildSummaryText()
         local cTxt = (c == "ek") and WF.L("EK Only", "Solo RE")
             or (c == "kal") and WF.L("Kalimdor", "Solo KAL")
             or WF.L("Both", "Ambos")
-        modeTxt = "Orchestrator  (" .. cTxt .. ")"
+        modeTxt = "Wayfinder  (" .. cTxt .. ")"
     elseif modeId == "manual" then
         modeTxt = WF.L("Manual", "Manual")
     else
@@ -825,7 +825,7 @@ function Welcome.Refresh()
     for _, c in ipairs(W.modeCards) do
         local sel = (c._modeId == activeMode)
         if c._modeId == "orch" then
-            c.title:SetText("Orchestrator")
+            c.title:SetText("Wayfinder")
         elseif c._modeId == "zones" then
             c.title:SetText(WF.L("Zones", "Zonas"))
         else

@@ -958,6 +958,22 @@ driver:SetScript("OnUpdate", function(_, dt)
 
     local steerX, steerY = twx, twy
     local activeAimZ = segFloorZ or trackedZ
+    local function PickForwardAim(poly, minDistYd)
+        if not (poly and #poly >= 2) then return nil, nil end
+        local walked = 0
+        for i = 2, #poly do
+            local a, b = poly[i - 1], poly[i]
+            local sdx, sdy = b.wx - a.wx, b.wy - a.wy
+            local sLen = math.sqrt(sdx * sdx + sdy * sdy)
+            if (walked + sLen) >= minDistYd and sLen > 0.001 then
+                local frac = (minDistYd - walked) / sLen
+                return a.wx + sdx * frac, a.wy + sdy * frac
+            end
+            walked = walked + sLen
+        end
+        return poly[#poly].wx, poly[#poly].wy
+    end
+
     if is3DPath and (not offMeshConn) and Nav.polyline and #Nav.polyline >= 2 then
         local nav3D = _G.RunepathNav3D
         local sx, sy
@@ -978,9 +994,18 @@ driver:SetScript("OnUpdate", function(_, dt)
         local sx, sy = WF.PathEngine.GetSteeringPoint(Nav.polyline)
         if sx and sy then steerX, steerY = sx, sy end
     end
-    -- Only pull steering straight back onto the corridor projection if genuinely >20 yd off;
-    -- within 20 yd, keep steering cleanly forward along the path ahead!
-    if fullRoute and curOffDistSq > 400 and curProjX and curProjY then
+    -- Keep the floating arrow aiming steadily forward (28 yd look-ahead like a car GPS)
+    -- instead of snapping to nearby vertices or yanking sideways when cutting a corner.
+    if (not offMeshConn) and Nav.polyline and #Nav.polyline >= 2 and directDist >= 28 then
+        local sDist = math.sqrt((steerX - pwx) ^ 2 + (steerY - pwy) ^ 2)
+        if sDist < 18 then
+            local fx, fy = PickForwardAim(Nav.polyline, 28)
+            if fx and fy then steerX, steerY = fx, fy end
+        end
+    end
+    -- Only pull the arrow sideways back onto the old corridor when genuinely far off (> 45 yd)
+    -- and without an active re-entry connector (keeps trail reactivity at 11 yd untouched!).
+    if fullRoute and (not offMeshConn) and curOffDistSq > 2025 and curProjX and curProjY then
         steerX, steerY = curProjX, curProjY
     end
 

@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-2.2.0-2ECC71?style=for-the-badge" alt="Version 2.2.0" />
+  <img src="https://img.shields.io/badge/Version-2.2.1-2ECC71?style=for-the-badge" alt="Version 2.2.1" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -31,6 +31,16 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
 <p align="center">
   <img src="assets/Runepath_04_Grimoire_Themes.png" alt="Grimoire and 13 Live Themes" width="900" />
 </p>
+
+---
+
+## What's New in Runepath 2.2.1
+
+- **Brand-New HD Map &amp; Minimap Icon Suite (9 Supersampled Icons):** Replaced the flat monochrome diamond with 9 razor-sharp `128x128` vector-rendered RGBA icons (`rp_pin_kill`, `rp_pin_loot`, `rp_pin_object`, `rp_pin_talk`, `rp_pin_danger`, `rp_pin_accept`, `rp_pin_turnin`, `rp_pin_corpse`, and `rp_halo_prime`). Bold silhouettes, dark outer contours, and rich gradients stay unmistakably readable down to `12 px` over forest, desert sand, and dark stone.
+- **Anti-Overlap Distribution, Z-Order &amp; Combined Tooltips:** Large farming camps now spread up to 3 extra well-separated action pins on the World Map with per-quest territory wash tints. Minimap spawns enforce `14 px` anti-overlap spacing. Strict draw order keeps `turnin (?)` &gt; `accept (!)` &gt; `prime/danger` &gt; objectives, and hovering clustered pins shows every nearby quest together in one tooltip.
+- **OpenMap &amp; Blizzard 3D Pin Layer Fix:** Anchored the active target pin directly to `ScrollContainer` at `scale = 1.0` (`HIGH` strata, clipped cleanly to viewport bounds) so it always renders crisp above both Blizzard's `WaypointLocationPinTemplate` and OpenMap's stitched waypoint diamond at any zoom level.
+- **Meet `Wayfinder` (Renamed from Orchestrator):** Full **Wayfinder** branding across the HUD mode pill (widened cleanly), Command Dashboard tab, onboarding wizard, toast banners, and all 8 built-in locales — plus `/rp wayfinder` and `/rp wf` aliases (keeping `/rp orch` and all `SavedVariables` keys 100% compatible).
+- **Tighter Wayfinder Pre-Notice &amp; Smoother Floating Arrow:** The soft *Almost done* toast now counts local turn-ins and only appears when `&lt;= 2` quests remain (`&lt;= 3` if nearly finished), clearly reporting e.g. `1 turn-in + 1 left`. Floating arrow steering now uses a steady `28 yd` forward look-ahead and GPS-like smoothing (`rate = 7.0`, damped on sharp flips, `~1.8°` deadzone) while keeping minimap trail reactivity at `11 yd`.
 
 ---
 
@@ -125,7 +135,7 @@ Starting with **Runepath 2.0**, everything you need is **bundled directly inside
 | :--- | :--- |
 | `/rp` | Open or close the **Runepath Command Dashboard** |
 | `/rp guide` | Show or hide the compact **Tactical HUD** |
-| `/rp orch` | Open the **Orchestrator** tab (`/rp orch on`, `off`, `stay`, `cont both/ek/kal`) |
+| `/rp wayfinder` | Open the **Wayfinder** tab (`/rp wayfinder on`, `off`, `stay`, `cont both/ek/kal`; alias `/rp orch`, `/rp wf`) |
 | `/rp db` | Show built-in **`Runepath_Data`** build &amp; hit statistics |
 | `/rp pause` | Pause or resume routing, arrows &amp; flight markers |
 | `/rp setup` | Reopen the 5-step interactive **Setup Wizard** |

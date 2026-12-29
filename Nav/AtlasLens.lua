@@ -384,6 +384,34 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
             end
         end
 
+        -- Pick up to 3 well-separated real spawns for broad farming camps so the World Map
+        -- shows Questie-like spatial spread inside large territories (never stacking at 1 dot).
+        local spreadPts = nil
+        if cl.count >= 5 and maxSpread >= 2.2 then
+            spreadPts = {}
+            local SPREAD_MIN_SQ = 3.2 * 3.2
+            for p = 1, #cl.pts - 1, 2 do
+                local sx, sy = cl.pts[p], cl.pts[p + 1]
+                local dxp, dyp = sx - pinX, sy - pinY
+                if (dxp * dxp + dyp * dyp) >= SPREAD_MIN_SQ then
+                    local ok = true
+                    for j = 1, #spreadPts - 1, 2 do
+                        local dx, dy = spreadPts[j] - sx, spreadPts[j + 1] - sy
+                        if (dx * dx + dy * dy) < SPREAD_MIN_SQ then
+                            ok = false
+                            break
+                        end
+                    end
+                    if ok then
+                        spreadPts[#spreadPts + 1] = sx
+                        spreadPts[#spreadPts + 1] = sy
+                        if #spreadPts >= 6 then break end -- up to 3 extra spread markers per camp
+                    end
+                end
+            end
+            if #spreadPts == 0 then spreadPts = nil end
+        end
+
         out[#out + 1] = {
             kind         = "objective",
             objKind      = objKind,
@@ -397,6 +425,7 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
             hull         = hullPts,
             fillPts      = fillPts,
             rawPts       = mmSpawns,
+            spreadPts    = spreadPts,
             npcName      = primaryName,
             objText      = objText,
             sources      = cl.sources,
@@ -619,6 +648,22 @@ function AL.GetMarkers(mapID, ignoreToggle)
                     end
                 end
             end
+        end
+    end
+
+    -- Assign deterministic palette index per active questID so overlapping farm areas stay visually distinct
+    local questTintMap = {}
+    local nextTint = 0
+    for i = 1, #markers do
+        local m = markers[i]
+        if m.kind == "objective" and not m.isPreFarm and m.questID then
+            local idx = questTintMap[m.questID]
+            if not idx then
+                nextTint = (nextTint % 6) + 1
+                idx = nextTint
+                questTintMap[m.questID] = idx
+            end
+            m.questTint = idx
         end
     end
 

@@ -33,7 +33,7 @@ crownLine:SetHeight(2)
 local eyebrow = toast:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(eyebrow, 9.5)
 eyebrow:SetPoint("TOPLEFT", toast, "TOPLEFT", 14, -9)
-eyebrow:SetText("ORCHESTRATOR")
+eyebrow:SetText("WAYFINDER")
 
 local etaBadge = toast:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(etaBadge, 9.5)
@@ -141,7 +141,7 @@ function OP.Refresh(tr)
     activeMode = "toast"
     hideAt = 0
     toast:SetSize(468, 86)
-    eyebrow:SetText(WF.L("ORCHESTRATOR • ZONE SWITCHED", "ORCHESTRATOR • CAMBIO DE ZONA"))
+    eyebrow:SetText(WF.L("WAYFINDER • ZONE SWITCHED", "WAYFINDER • CAMBIO DE ZONA"))
     btnStay:SetText(WF.L("Stay Here", "Quedarme aquí"))
     btnStay:SetWidth(116)
     btnStay:ClearAllPoints()
@@ -183,7 +183,7 @@ function OP.ShowCrossAdvice(adv)
     activeMode = "advice"
     hideAt = 0
     toast:SetSize(468, 86)
-    eyebrow:SetText(WF.L("ORCHESTRATOR • OTHER CONTINENT", "ORCHESTRATOR • OTRO CONTINENTE"))
+    eyebrow:SetText(WF.L("WAYFINDER • OTHER CONTINENT", "WAYFINDER • OTRO CONTINENTE"))
     btnStay:SetText(WF.L("Stay Here", "Seguir aquí"))
     btnStay:SetWidth(112)
     btnStay:ClearAllPoints()
