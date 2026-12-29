@@ -114,13 +114,42 @@ function Router.GetShoppingList()
     local seenItem = {}
     local seenQuest = {}
 
+    -- Skip event-only / seasonal vendors (Darkmoon Faire, holiday merchants) that aren't spawned most days!
+    local EVENT_ONLY_VENDORS = {
+        [14844] = true, -- Sylannia (Darkmoon Faire)
+        [14845] = true, -- Stamp Thunderhorn (Darkmoon Faire)
+        [14846] = true, -- Lhara (Darkmoon Faire - Thick Leather!)
+        [14847] = true, -- Professor Thaddeus Paleo (Darkmoon Faire)
+        [14828] = true, -- Gelvas Grimegate (Darkmoon Faire)
+        [14829] = true, -- Yebb Neblegear (Darkmoon Faire)
+        [14833] = true, -- Chronos (Darkmoon Faire)
+        [14841] = true, -- Rinling (Darkmoon Faire)
+        [14842] = true, -- Sayge (Darkmoon Faire)
+        [14860] = true, -- Flik (Darkmoon Faire)
+        [14864] = true, -- Kerri Hicks (Darkmoon Faire)
+        [14868] = true, -- Kruban Darkblade (Darkmoon Faire)
+    }
+    local function IsEventOnlyVendor(vId, npc)
+        if EVENT_ONLY_VENDORS[vId] then return true end
+        local nLow = type(npc.name) == "string" and npc.name:lower() or ""
+        local sLow = type(npc.subName) == "string" and npc.subName:lower() or ""
+        if nLow == "lhara" or sLow:find("darkmoon", 1, true) or nLow:find("darkmoon", 1, true)
+            or sLow:find("luna negra", 1, true) or sLow:find("midsummer", 1, true)
+            or sLow:find("brewfest", 1, true) or sLow:find("winter veil", 1, true)
+            or sLow:find("hallow's end", 1, true) or sLow:find("lunar festival", 1, true)
+            or sLow:find("noblegarden", 1, true) or sLow:find("love is in the air", 1, true) then
+            return true
+        end
+        return false
+    end
+
     local function FindBestVendor(itRec)
         local bestVendor = nil
         local bestScore = -1
         if itRec and type(itRec.vendors) == "table" and DB.GetNPC then
             for _, vId in ipairs(itRec.vendors) do
                 local npc = DB.GetNPC(vId)
-                if npc and type(npc.spawns) == "table" then
+                if npc and type(npc.spawns) == "table" and not IsEventOnlyVendor(vId, npc) then
                     local facOk = (not npc.faction) or npc.faction == "B" or npc.faction == pFacCode
                     if facOk then
                         for mId, coords in pairs(npc.spawns) do
@@ -585,6 +614,7 @@ local function MakeStep(kind, questID, level, mapID, pt, extra)
         isBreadcrumb     = extra and extra.isBreadcrumb or false,
         crossMapTurnIn   = extra and extra.crossMapTurnIn or false,
         turnInMapID      = extra and extra.turnInMapID or nil,
+        objOtherMapID    = extra and extra.objOtherMapID or nil,
         unlocksLocal     = extra and extra.unlocksLocal or false,
         isLowXpTurnIn    = extra and extra.isLowXpTurnIn or false,
         overlapsField    = extra and extra.overlapsField or false,
@@ -920,6 +950,8 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             -- (caused flip-flopping between #1 and highField every 60 seconds and on /reload!).
             local isHigh = isOverSafe or ((not isTalkOnly) and (not isHereNow) and qlvl and (qlvl > (playerLvl + 2)) and not WF.Engine.IsQuestInMode(qlvl, playerLvl, mode))
             local bucket = (isHigh or isPassiveGather) and highField or fieldWork
+            local otherObjMap = (isPassiveGather and WF.Engine and WF.Engine.GetObjectiveOtherMap)
+                and WF.Engine.GetObjectiveOtherMap(qId, mapID) or nil
             bucket[#bucket + 1] = MakeStep("objective", qId, aq.level, mapID, objPt, {
                 isGroup          = aq.entry and aq.entry.isGroup,
                 objs             = liveObjs,
@@ -929,6 +961,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                 isOverLevel      = isOverSafe and true or false,
                 crossMapTurnIn   = isCrossTurnIn,
                 turnInMapID      = isCrossTurnIn and fp.mapID or nil,
+                objOtherMapID    = otherObjMap,
             })
             end
         end
@@ -961,28 +994,37 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                         end
                         local qlvl = tonumber(entry.level)
                         local isHighAccept = qlvl and (qlvl >= (playerLvl + 2))
-                        local overlaps = false
-                        if not isBC and not isHighAccept and #fieldWork > 0 and dFromPlayer <= 160 then
-                            local candObj = WF.Engine.ResolveObjectivePoint(entry.id, mapID, playerLvl, mode, safeMobs)
-                            if candObj and candObj.mapID == mapID and candObj.x and candObj.y then
-                                for _, fw in ipairs(fieldWork) do
-                                    if (candObj.id and fw.npcId and candObj.id == fw.npcId)
-                                        or (fw.x and fw.y and DistYards(candObj.x, candObj.y, fw.x, fw.y) <= 140) then
-                                        overlaps = true
-                                        break
+                        local candObj = WF.Engine.ResolveObjectivePoint(entry.id, mapID, playerLvl, mode, safeMobs)
+                        local candMobMax = candObj and tonumber(candObj.maxLvl) or nil
+                        -- Don't ask the player to pick up quests whose real target mobs are +4 or higher
+                        -- in normal mode (prevents accepting e.g. Noxious Lair Lv50 mobs at Lv45 and deferring it!).
+                        local skipTooDangerous = (mode == "normal") and candMobMax and (candMobMax >= (playerLvl + 4))
+                        if not skipTooDangerous then
+                            local overlaps = false
+                            if not isBC and not isHighAccept and #fieldWork > 0 and dFromPlayer <= 160 then
+                                if candObj and candObj.mapID == mapID and candObj.x and candObj.y then
+                                    for _, fw in ipairs(fieldWork) do
+                                        if (candObj.id and fw.npcId and candObj.id == fw.npcId)
+                                            or (fw.x and fw.y and DistYards(candObj.x, candObj.y, fw.x, fw.y) <= 140) then
+                                            overlaps = true
+                                            break
+                                        end
                                     end
                                 end
                             end
+                            local otherObjMap = (not candObj and WF.Engine and WF.Engine.GetObjectiveOtherMap)
+                                and WF.Engine.GetObjectiveOtherMap(entry.id, mapID) or nil
+                            accepts[#accepts + 1] = MakeStep("accept", entry.id, entry.level, mapID, pt, {
+                                isGroup          = entry.isGroup,
+                                isBreadcrumb     = isBC,
+                                crossMapTurnIn   = false,
+                                turnInMapID      = nil,
+                                objOtherMapID    = otherObjMap,
+                                overlapsField    = overlaps,
+                                inCurrentSubZone = (not isBC) and (dFromPlayer <= 360),
+                                forceInZone      = entry.borderRehomed and true or false,
+                            })
                         end
-                        accepts[#accepts + 1] = MakeStep("accept", entry.id, entry.level, mapID, pt, {
-                            isGroup          = entry.isGroup,
-                            isBreadcrumb     = isBC,
-                            crossMapTurnIn   = false,
-                            turnInMapID      = nil,
-                            overlapsField    = overlaps,
-                            inCurrentSubZone = (not isBC) and (dFromPlayer <= 360),
-                            forceInZone      = entry.borderRehomed and true or false,
-                        })
                     end
                 end
             end

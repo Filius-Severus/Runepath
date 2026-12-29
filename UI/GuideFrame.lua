@@ -1926,6 +1926,10 @@ function GF.Refresh()
             local tZone = (WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(cur.turnInMapID)) or ("#" .. tostring(cur.turnInMapID))
             subLines[#subLines + 1] = "|cFFE8B85C" .. string.format(WF.L("Turn-in outside zone: %s", "Entrega fuera del mapa: %s"), tZone) .. "|r"
         end
+        if cur.objOtherMapID and cur.objOtherMapID ~= cur.mapID then
+            local oZone = (WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(cur.objOtherMapID)) or ("#" .. tostring(cur.objOtherMapID))
+            subLines[#subLines + 1] = "|cFFE8B85C" .. string.format(WF.L("Objective in another zone: %s", "Objetivo en otra zona: %s"), oZone) .. "|r"
+        end
         if cur.kind ~= "done" and WF.LocationNotes and WF.LocationNotes.GetForTarget then
             local loc = WF.LocationNotes.GetForTarget(cur)
             if loc and loc.hudLine then

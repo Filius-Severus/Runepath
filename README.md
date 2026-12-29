@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-2.2.3-2ECC71?style=for-the-badge" alt="Version 2.2.3" />
+  <img src="https://img.shields.io/badge/Version-2.2.4-2ECC71?style=for-the-badge" alt="Version 2.2.4" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -31,6 +31,14 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
 <p align="center">
   <img src="assets/Runepath_04_Grimoire_Themes.png" alt="Grimoire and 13 Live Themes" width="900" />
 </p>
+
+---
+
+## What's New in Runepath 2.2.4
+
+- **Smarter Pre-Accept Danger Check:** Before suggesting a quest pickup in normal mode, `Router` now checks the real target mob level (`maxLvl`). Quests whose mobs are **`>= +4` levels higher** (such as Level 50 *Centipaar* for *Noxious Lair Investigation* at Level 45) are skipped until you are ready, avoiding wasted pickups and quest-log clutter.
+- **Off-Zone Objective Detection &amp; Clear Notice:** Added `Engine.GetObjectiveOtherMap` to detect quests that start and turn in locally while their targets live exclusively in another map (such as *Screecher Spirits* -&gt; Feralas). The guide card now clearly shows `Objective in another zone: &lt;Zone&gt;`.
+- **Event-Only / Seasonal Vendor Filter:** Excluded Darkmoon Faire and holiday merchants (including `Lhara` in Elwynn Forest) from Shopping List vendor routing so limited event items like *Thick Leather* cleanly fall back to **Auction House / Craft** instead of sending you to an empty field.
 
 ---
 

@@ -790,6 +790,59 @@ function Engine.ResolveObjectivePoint(questID, targetMapID, playerLvl, mode, saf
     return nil
 end
 
+-- Returns another mapID if a quest has objective spawns ONLY outside localMapID (e.g. Screecher Spirits -> Feralas)
+function Engine.GetObjectiveOtherMap(questID, localMapID)
+    if not (questID and localMapID and WF.Data and WF.Data.GetQuest) then return nil end
+    local q = WF.Data.GetQuest(questID)
+    if not (q and type(q.objectives) == "table") then return nil end
+    local foundLocal = false
+    local otherCounts = {}
+    local function CheckEntity(ent)
+        if not (ent and type(ent.spawns) == "table") then return end
+        for mId, coords in pairs(ent.spawns) do
+            if type(coords) == "table" and #coords >= 2 and not (WF.Data.EXCLUDED_MAPS and WF.Data.EXCLUDED_MAPS[mId]) then
+                if mId == localMapID then
+                    foundLocal = true
+                    return
+                end
+                otherCounts[mId] = (otherCounts[mId] or 0) + 1
+            end
+        end
+    end
+    for _, obj in ipairs(q.objectives) do
+        if obj.target then
+            if obj.kind == "npc" and WF.Data.GetNPC then
+                CheckEntity(WF.Data.GetNPC(obj.target))
+            elseif obj.kind == "object" and WF.Data.GetObject then
+                CheckEntity(WF.Data.GetObject(obj.target))
+            elseif obj.kind == "item" and WF.Data.GetItem then
+                local it = WF.Data.GetItem(obj.target)
+                if it and type(it.sources) == "table" then
+                    local checked = 0
+                    for i = 1, #it.sources do
+                        local src = it.sources[i]
+                        if src and src.id and (src.kind == "npc" or src.kind == "object") then
+                            if src.kind == "npc" and WF.Data.GetNPC then
+                                CheckEntity(WF.Data.GetNPC(src.id))
+                            elseif src.kind == "object" and WF.Data.GetObject then
+                                CheckEntity(WF.Data.GetObject(src.id))
+                            end
+                            checked = checked + 1
+                            if foundLocal or checked >= 8 then break end
+                        end
+                    end
+                end
+            end
+            if foundLocal then return nil end
+        end
+    end
+    local bestMap, bestN = nil, 0
+    for mId, n in pairs(otherCounts) do
+        if n > bestN then bestMap, bestN = mId, n end
+    end
+    return bestMap
+end
+
 -- Scan player's Quest Log for ANY active quests on `mapID` (including newly patched quests not in DB!)
 function Engine.GetActiveQuestsForMap(mapID)
     local result = {}
