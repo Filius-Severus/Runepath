@@ -101,12 +101,50 @@ local function TryAcceptQuestSafe(expectedQuestID)
     end
 end
 
+-- Per-quest decline cooldown so clicking Decline (on either Runepath's popup or Blizzard's
+-- Decline button) NEVER loops back through GOSSIP_SHOW / QUEST_GREETING and re-opens the quest!
+local declinedQuestAt = {}
+local lastGuardWarnAt = {}
+
+local function MarkQuestDeclined(qId)
+    if qId and not WF.IsSecret(qId) then
+        declinedQuestAt[qId] = GetTime and GetTime() or 0
+    end
+end
+
+local function IsQuestDeclinedRecently(qId)
+    if not (qId and not WF.IsSecret(qId)) then return false end
+    local at = declinedQuestAt[qId]
+    if not at then return false end
+    local now = GetTime and GetTime() or 0
+    if (now - at) < 120 then return true end
+    declinedQuestAt[qId] = nil
+    return false
+end
+
+local function ShouldPrintGuardWarn(qId)
+    if not (qId and not WF.IsSecret(qId)) then return true end
+    local now = GetTime and GetTime() or 0
+    local prev = lastGuardWarnAt[qId]
+    if prev and (now - prev) < 1.5 then return false end
+    lastGuardWarnAt[qId] = now
+    return true
+end
+
+if _G.QuestFrameDeclineButton and _G.QuestFrameDeclineButton.HookScript then
+    _G.QuestFrameDeclineButton:HookScript("OnClick", function()
+        local qId = GetQuestID and GetQuestID()
+        MarkQuestDeclined(qId)
+    end)
+end
+
 StaticPopupDialogs["RUNEPATH_HIGH_LEVEL_CONFIRM"] = {
     text = "%s",
     button1 = WF.L("Accept anyway", "Aceptar igual"),
     button2 = WF.L("Decline", "No, rechazar"),
     OnAccept = function(self, data)
         if not (data and data.questID) then return end
+        declinedQuestAt[data.questID] = nil
         if QuestFrame and QuestFrame:IsShown() then
             local curId = GetQuestID and GetQuestID()
             if (not curId) or WF.IsSecret(curId) or curId == data.questID then
@@ -114,7 +152,9 @@ StaticPopupDialogs["RUNEPATH_HIGH_LEVEL_CONFIRM"] = {
             end
         end
     end,
-    OnCancel = function()
+    OnCancel = function(self, data)
+        local qId = (data and data.questID) or (GetQuestID and GetQuestID())
+        MarkQuestDeclined(qId)
         if QuestFrame and QuestFrame:IsShown() then
             if DeclineQuest then pcall(DeclineQuest) end
         end
@@ -131,6 +171,7 @@ StaticPopupDialogs["RUNEPATH_CROSS_ZONE_CONFIRM"] = {
     button2 = WF.L("Decline", "No, rechazar"),
     OnAccept = function(self, data)
         if not (data and data.questID) then return end
+        declinedQuestAt[data.questID] = nil
         if QuestFrame and QuestFrame:IsShown() then
             local curId = GetQuestID and GetQuestID()
             if (not curId) or WF.IsSecret(curId) or curId == data.questID then
@@ -138,7 +179,9 @@ StaticPopupDialogs["RUNEPATH_CROSS_ZONE_CONFIRM"] = {
             end
         end
     end,
-    OnCancel = function()
+    OnCancel = function(self, data)
+        local qId = (data and data.questID) or (GetQuestID and GetQuestID())
+        MarkQuestDeclined(qId)
         if QuestFrame and QuestFrame:IsShown() then
             if DeclineQuest then pcall(DeclineQuest) end
         end
@@ -321,7 +364,7 @@ qFrame:SetScript("OnEvent", function(_, event)
         end
         if not IsManualGuideMode() then
             for _, q in ipairs(avail) do
-                if q.questID and not WF.IsSecret(q.questID) and IsQuestInActiveRoute(q.questID) then
+                if q.questID and not WF.IsSecret(q.questID) and (not IsQuestDeclinedRecently(q.questID)) and IsQuestInActiveRoute(q.questID) then
                     MarkAutoBatch()
                     C_GossipInfo.SelectAvailableQuest(q.questID)
                     return
@@ -360,7 +403,7 @@ qFrame:SetScript("OnEvent", function(_, event)
         if not IsManualGuideMode() then
             for i = 1, nAvail do
                 local qId = GetAvailableQuestInfo and select(5, GetAvailableQuestInfo(i))
-                if qId and not WF.IsSecret(qId) and IsQuestInActiveRoute(qId) then
+                if qId and not WF.IsSecret(qId) and (not IsQuestDeclinedRecently(qId)) and IsQuestInActiveRoute(qId) then
                     MarkAutoBatch()
                     SelectAvailableQuest(i)
                     return
@@ -466,7 +509,9 @@ qFrame:SetScript("OnEvent", function(_, event)
                 )
                 WF.Log("AUTO", string.format("BLOCK_CROSS_ZONE q=%d '%s' cur=%d dest=%d",
                     qId, tostring(qTitle), curMap, destMap))
-                WF.Print("|cFFFFCC44" .. warnMsg .. "|r")
+                if ShouldPrintGuardWarn(qId) then
+                    WF.Print("|cFFFFCC44" .. warnMsg .. "|r")
+                end
                 local popMsg = string.format(
                     WF.L(
                         "Careful! This quest turns in in another zone.\n\n|cFFFFD040%s|r\nTurn-in: |cFFFF9040%s|r\nCurrent zone: |cFFFFFFFF%s|r\n\nDo you still want to accept it?",
