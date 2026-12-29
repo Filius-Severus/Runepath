@@ -650,41 +650,13 @@ function Svc.EstimateTravelSeconds(fromInst, fromWX, fromWY, toInst, toWX, toWY)
     return nil, nil, nil
 end
 
-function Svc.EnsureIndex()
-    if Svc.indexReady then return end
-    if not WF.Data.IsAvailable() then return end
+local svcIdxBuilding = false
 
-    local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
-    local isHorde = (fac == "Horde")
-    local _, pClass = UnitClass("player")
-    local classSub = pClass and CLASS_TRAINER_SUB[pClass] or nil
-
-    local ids = (WF.Data.GetAllNpcIDs and WF.Data.GetAllNpcIDs()) or {}
-    for i = 1, #ids do
-        local npc = WF.Data.GetNPC(ids[i])
-        if npc and IsFriendlyNpc(npc, isHorde) and type(npc.spawns) == "table" then
-            local kind = ClassifyNpc(npc, isHorde, classSub)
-            if kind then
-                for mapID, coords in pairs(npc.spawns) do
-                    if not WF.Data.EXCLUDED_MAPS[mapID] and type(coords) == "table" and #coords >= 2 then
-                        local list = Svc.byKind[kind]
-                        if not list then list = {}; Svc.byKind[kind] = list end
-                        list[#list + 1] = {
-                            id      = npc.id,
-                            name    = npc.name,
-                            subName = npc.subName,
-                            mapID   = mapID,
-                            x       = coords[1],
-                            y       = coords[2],
-                        }
-                        break
-                    end
-                end
-            end
-        end
+local function FinalizeServiceIndex(isHorde)
+    if Svc.indexReady then
+        svcIdxBuilding = false
+        return
     end
-
-    -- Seed built-in capital & neutral Auction Houses so Auction House routing ALWAYS works everywhere!
     local pFacCode = isHorde and "H" or "A"
     local ahList = Svc.byKind["auction"]
     if not ahList then ahList = {}; Svc.byKind["auction"] = ahList end
@@ -703,12 +675,91 @@ function Svc.EnsureIndex()
             }
         end
     end
+    svcIdxBuilding = false
     Svc.indexReady = true
+    if WF.PerfMark then WF.PerfMark("SVC_INDEX_DONE") end
+end
+
+local function ClassifyAndAddServiceNpc(npc, isHorde, classSub)
+    if npc and IsFriendlyNpc(npc, isHorde) and type(npc.spawns) == "table" then
+        local kind = ClassifyNpc(npc, isHorde, classSub)
+        if kind then
+            for mapID, coords in pairs(npc.spawns) do
+                if not WF.Data.EXCLUDED_MAPS[mapID] and type(coords) == "table" and #coords >= 2 then
+                    local list = Svc.byKind[kind]
+                    if not list then list = {}; Svc.byKind[kind] = list end
+                    list[#list + 1] = {
+                        id      = npc.id,
+                        name    = npc.name,
+                        subName = npc.subName,
+                        mapID   = mapID,
+                        x       = coords[1],
+                        y       = coords[2],
+                    }
+                    break
+                end
+            end
+        end
+    end
+end
+
+function Svc.EnsureIndexAsync()
+    if Svc.indexReady or svcIdxBuilding then return end
+    if not WF.Data.IsAvailable() then return end
+    local ids = (WF.Data.GetAllNpcIDs and WF.Data.GetAllNpcIDs()) or {}
+    if #ids == 0 then return end
+    svcIdxBuilding = true
+    local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
+    local isHorde = (fac == "Horde")
+    local _, pClass = UnitClass("player")
+    local classSub = pClass and CLASS_TRAINER_SUB[pClass] or nil
+    local cursor = 1
+    local total = #ids
+    local SLICE_MS = 4.5
+    local driver = CreateFrame("Frame")
+    driver:SetScript("OnUpdate", function(self)
+        if Svc.indexReady then
+            self:SetScript("OnUpdate", nil)
+            svcIdxBuilding = false
+            return
+        end
+        local t0 = (debugprofilestop and debugprofilestop()) or 0
+        while cursor <= total do
+            ClassifyAndAddServiceNpc(WF.Data.GetNPC(ids[cursor]), isHorde, classSub)
+            cursor = cursor + 1
+            if debugprofilestop and (cursor % 60 == 0) and (debugprofilestop() - t0) >= SLICE_MS then
+                break
+            end
+        end
+        if cursor > total then
+            self:SetScript("OnUpdate", nil)
+            FinalizeServiceIndex(isHorde)
+        end
+    end)
+end
+
+function Svc.EnsureIndex(allowSync)
+    if Svc.indexReady then return end
+    if not WF.Data.IsAvailable() then return end
+    -- Background callers (ROUTE_UPDATED / login) must NEVER block the main thread scanning 15,369 NPCs!
+    if allowSync ~= true then
+        Svc.EnsureIndexAsync()
+        return
+    end
+    local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
+    local isHorde = (fac == "Horde")
+    local _, pClass = UnitClass("player")
+    local classSub = pClass and CLASS_TRAINER_SUB[pClass] or nil
+    local ids = (WF.Data.GetAllNpcIDs and WF.Data.GetAllNpcIDs()) or {}
+    for i = 1, #ids do
+        ClassifyAndAddServiceNpc(WF.Data.GetNPC(ids[i]), isHorde, classSub)
+    end
+    FinalizeServiceIndex(isHorde)
 end
 
 -- Find nearest service NPC of `kind` (prefers current continent, falls back to any continent!)
 function Svc.FindNearest(kind)
-    Svc.EnsureIndex()
+    Svc.EnsureIndex(true)
     local list = Svc.byKind[kind]
     if not list or #list == 0 then return nil end
 
@@ -834,18 +885,25 @@ local function ApplyNextJourneyStage()
             local fm, fmDist = Svc.FindNearest("flight")
             if WF.Log then WF.Log("TRAVEL", string.format("stage:flight fm=%s fmDist=%s destFM=%s dist=%.0f saved=%s", tostring(fm and fm.name), tostring(fmDist and math.floor(fmDist)), tostring(fmDest and fmDest.name), dist, tostring(saved))) end
             if fm and (fmDist or 9999) < dist * 0.45 then
-                local destZone = (fmDest and fmDest.mapID and WF.Data.GetMapName(fmDest.mapID)) or WF.Data.GetMapName(fin.mapID)
+                local fmZone = (fmDest and fmDest.mapID and WF.Data.GetMapName(fmDest.mapID)) or WF.Data.GetMapName(fin.mapID)
+                local targetZone = (fin.mapID and WF.Data.GetMapName(fin.mapID)) or nil
+                local viaDifferentZone = (targetZone and targetZone ~= "" and fmZone and fmZone ~= targetZone)
+                local titleZone = viaDifferentZone and (fmZone .. " (" .. targetZone .. ")") or fmZone
+                local destLabel = (fin.npcName and fin.npcName ~= "") and fin.npcName or (fin.title or targetZone or "")
                 WF.Nav.SetManualTarget({
                     kind    = "service",
                     service = "flight",
-                    title   = WF.L("Flight", "Vuelo") .. " -> " .. destZone,
+                    title   = WF.L("Flight", "Vuelo") .. " -> " .. titleZone,
                     npcName = fm.name,
                     npcId   = fm.id,
                     mapID   = fm.mapID,
                     x       = fm.x,
                     y       = fm.y,
-                    note    = string.format(WF.L("Fly to %s (saves ~%dm %ds), then %s", "Vuela a %s (ahorra ~%dm %ds), luego %s"),
-                        destZone, math.floor(saved / 60), saved % 60, fin.npcName or ""),
+                    note    = viaDifferentZone
+                        and string.format(WF.L("Fly to %s (fastest route to %s, saves ~%dm %ds), then %s", "Vuela a %s (ruta más rápida a %s, ahorra ~%dm %ds), luego %s"),
+                            fmZone, targetZone, math.floor(saved / 60), saved % 60, destLabel)
+                        or  string.format(WF.L("Fly to %s (saves ~%dm %ds), then %s", "Vuela a %s (ahorra ~%dm %ds), luego %s"),
+                            fmZone, math.floor(saved / 60), saved % 60, destLabel),
                 })
                 j.stage = "flight_to_dest"
                 j.destFM = fmDest
@@ -1159,7 +1217,17 @@ end
 Svc.GetRoutableTargetStep = GetRoutableTargetStep
 
 -- Trigger auto-flight routing seamlessly whenever the quest route updates
+WF.On("NPC_INDEX_READY", function()
+    if not Svc.indexReady and not svcIdxBuilding then
+        Svc.EnsureIndexAsync()
+    end
+end)
+
 WF.On("ROUTE_UPDATED", function()
+    if not Svc.indexReady then
+        Svc.EnsureIndexAsync()
+        return
+    end
     local st = GetRoutableTargetStep()
     if st then Svc.AutoRouteIfFar(st) end
 end)

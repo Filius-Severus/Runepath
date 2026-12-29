@@ -108,12 +108,16 @@ function Index.BuildAsync()
     end
 
     local cursor = 1
-    local BATCH_SIZE = 160
+    local SLICE_MS = 6.0
+    local MAX_PER_FRAME = 1400
 
     local driver = CreateFrame("Frame")
     driver:SetScript("OnUpdate", function(self)
-        local stopAt = math.min(total, cursor + BATCH_SIZE - 1)
-        for i = cursor, stopAt do
+        local sliceT0 = (debugprofilestop and debugprofilestop()) or 0
+        local maxStop = math.min(total, cursor + MAX_PER_FRAME - 1)
+        local stopAt = cursor - 1
+        for i = cursor, maxStop do
+            stopAt = i
             local qId = allIds[i]
             local q = DB.GetQuest(qId)
             if q and not q.repeatable then
@@ -236,6 +240,9 @@ function Index.BuildAsync()
                     end
                 end
             end
+            if debugprofilestop and (i % 80 == 0) and (debugprofilestop() - sliceT0) >= SLICE_MS then
+                break
+            end
         end
 
         cursor = stopAt + 1
@@ -257,13 +264,15 @@ function Index.BuildAsync()
             Index.zoneList = cleanList
             Index.building = false
             Index.ready    = true
+            if WF.PerfMark then WF.PerfMark("INDEX_DONE", nil, #cleanList .. " zones") end
             WF.Emit("INDEX_READY")
         end
     end)
 end
 
 WF.On("PLAYER_READY", function()
-    C_Timer.After(0.4, function()
+    C_Timer.After(0.05, function()
+        if WF.PerfMark then WF.PerfMark("INDEX_START") end
         Index.BuildAsync()
     end)
 end)

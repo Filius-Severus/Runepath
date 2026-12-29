@@ -181,6 +181,7 @@ qFrame:RegisterEvent("QUEST_COMPLETE")
 
 local recentAcceptAt = {} -- [questID] = GetTime(), protects against GOSSIP_SHOW/QUEST_DETAIL race!
 local lastAnyAcceptAt = -100
+local lastAutoBatchAt = -100 -- tracks auto-accept / auto-turnin bursts so we only auto-close after Runepath acted
 
 function Auto.IsQuestAccepting(windowSec)
     local now = (GetTime and GetTime()) or 0
@@ -192,6 +193,74 @@ local function MarkRecentAccept(qId)
     local now = (GetTime and GetTime()) or 0
     recentAcceptAt[qId] = now
     lastAnyAcceptAt = now
+end
+
+local function MarkAutoBatch()
+    lastAutoBatchAt = (GetTime and GetTime()) or 0
+end
+
+local function WasRecentAutoBatch(windowSec)
+    local now = (GetTime and GetTime()) or 0
+    return (now - lastAutoBatchAt) < (windowSec or 3.5)
+end
+
+local function GetQuestSkipReason(q, qId, curMap)
+    if not q then return nil end
+    local pLvl = UnitLevel("player") or 1
+    local mode = (WF.db and WF.db.mode) or "normal"
+    local qlvl = tonumber(q.level)
+    if WF.char and WF.char.skippedQuests and WF.char.skippedQuests[qId] then
+        return "skipped", qlvl, pLvl
+    end
+    if qlvl and not WF.Engine.IsQuestInMode(qlvl, pLvl, mode) then
+        if qlvl > (pLvl + 2) then
+            return "high", qlvl, pLvl
+        end
+        return "grey", qlvl, pLvl
+    end
+    local isElite = WF.Engine.IsEliteOrGroupQuest and WF.Engine.IsEliteOrGroupQuest(q, curMap)
+    if isElite and not (WF.db and WF.db.elites) then
+        return "elite", qlvl, pLvl
+    end
+    local isEscort = WF.Engine.IsEscortQuest and WF.Engine.IsEscortQuest(q)
+    if isEscort and WF.db and WF.db.escorts == false then
+        return "escort", qlvl, pLvl
+    end
+    return nil
+end
+
+local function CloseQuestWindowAfterBatch(isGossip, leftCount)
+    lastAutoBatchAt = -100 -- consume burst so the next manual click on this NPC stays open!
+    if leftCount and leftCount > 0 then
+        WF.Print(string.format(
+            WF.L(
+                "Route quests done here (%d extra left outside your filters). Talk again anytime to view them.",
+                "Misiones de la ruta listas aquí (%d extra fuera de tus filtros). Habla otra vez si quieres verlas."
+            ),
+            leftCount
+        ))
+    end
+    local function DoClose()
+        if not ShouldAutomate() then return end
+        if isGossip then
+            if GossipFrame and GossipFrame:IsShown() then
+                if C_GossipInfo and C_GossipInfo.CloseGossip then
+                    pcall(C_GossipInfo.CloseGossip)
+                elseif CloseGossip then
+                    pcall(CloseGossip)
+                end
+            end
+        else
+            if QuestFrame and QuestFrame:IsShown() and CloseQuest then
+                pcall(CloseQuest)
+            end
+        end
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.08, DoClose)
+    else
+        DoClose()
+    end
 end
 
 local function CheckSilentMissingAccept(offeredSet)
@@ -253,7 +322,17 @@ qFrame:SetScript("OnEvent", function(_, event)
         if not IsManualGuideMode() then
             for _, q in ipairs(avail) do
                 if q.questID and not WF.IsSecret(q.questID) and IsQuestInActiveRoute(q.questID) then
+                    MarkAutoBatch()
                     C_GossipInfo.SelectAvailableQuest(q.questID)
+                    return
+                end
+            end
+            -- Finished all needed turn-ins & accepts here: close automatically ONLY after a Runepath auto-batch
+            -- and ONLY when the NPC has no non-quest gossip options (vendor, flight master, dialogue, etc.).
+            if WasRecentAutoBatch(3.5) then
+                local opts = C_GossipInfo.GetOptions and C_GossipInfo.GetOptions() or {}
+                if #opts == 0 then
+                    CloseQuestWindowAfterBatch(true, #avail)
                     return
                 end
             end
@@ -282,38 +361,48 @@ qFrame:SetScript("OnEvent", function(_, event)
             for i = 1, nAvail do
                 local qId = GetAvailableQuestInfo and select(5, GetAvailableQuestInfo(i))
                 if qId and not WF.IsSecret(qId) and IsQuestInActiveRoute(qId) then
+                    MarkAutoBatch()
                     SelectAvailableQuest(i)
                     return
                 end
+            end
+            if WasRecentAutoBatch(3.5) then
+                CloseQuestWindowAfterBatch(false, nAvail)
+                return
             end
         end
 
     elseif event == "QUEST_FINISHED" then
         if StaticPopup_Hide then
             pcall(StaticPopup_Hide, "RUNEPATH_HIGH_LEVEL_CONFIRM")
+            pcall(StaticPopup_Hide, "RUNEPATH_CROSS_ZONE_CONFIRM")
         end
 
     elseif event == "QUEST_DETAIL" then
         if StaticPopup_Hide then
             pcall(StaticPopup_Hide, "RUNEPATH_HIGH_LEVEL_CONFIRM")
+            pcall(StaticPopup_Hide, "RUNEPATH_CROSS_ZONE_CONFIRM")
         end
         local qId = GetQuestID and GetQuestID()
         if qId and not WF.IsSecret(qId) then
             MarkRecentAccept(qId)
-            -- Difficulty guard for quests outside the player's selected Runepath mode (e.g. starter items / high-level quests)
             local q = WF.Data.GetQuest(qId)
-            local qlvl = q and tonumber(q.level) or nil
-            local pLvl = UnitLevel("player") or 1
-            local mode = (WF.db and WF.db.mode) or "normal"
-            if qlvl and not WF.Engine.IsQuestInMode(qlvl, pLvl, mode) and qlvl > (pLvl + 2) then
+            local curMap = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player"))
+                or (WF.Router and WF.Router.activeMapID)
+            if curMap and WF.IsSecret(curMap) then curMap = nil end
+
+            -- Filter guard: warn & ask before accepting quests outside the player's Runepath filters
+            -- (over-level, grey/low, elite/group, escort, or previously skipped).
+            local skipReason, qlvl, pLvl = GetQuestSkipReason(q, qId, curMap)
+            if skipReason == "high" then
                 local qTitle = WF.Data.GetQuestTitle(qId) or (GetTitleText and GetTitleText()) or ("Quest #" .. qId)
                 local warnMsg = string.format(
                     WF.L("Warning: This quest is level %d (you are level %d) — outside your current filter!",
                          "¡Aviso! Esta misión es de nivel %d (eres nivel %d) y supera tu filtro actual."),
                     qlvl, pLvl
                 )
-                WF.Log("AUTO", string.format("BLOCK_HIGH_LVL q=%d '%s' qlvl=%d pLvl=%d mode=%s",
-                    qId, tostring(qTitle), qlvl, pLvl, tostring(mode)))
+                WF.Log("AUTO", string.format("BLOCK_HIGH_LVL q=%d '%s' qlvl=%d pLvl=%d",
+                    qId, tostring(qTitle), qlvl, pLvl))
                 WF.Print("|cFFFFCC44" .. warnMsg .. "|r")
                 local popMsg = string.format(
                     WF.L(
@@ -329,11 +418,42 @@ qFrame:SetScript("OnEvent", function(_, event)
                     end
                 end
                 return -- Never auto-accept an over-level quest; ask first!
+            elseif skipReason == "elite" or skipReason == "escort" or skipReason == "grey" or skipReason == "skipped" then
+                local qTitle = WF.Data.GetQuestTitle(qId) or (GetTitleText and GetTitleText()) or ("Quest #" .. qId)
+                local reasonEn, reasonEs
+                if skipReason == "elite" then
+                    reasonEn = "Elite / Group quest (disabled in your filters)"
+                    reasonEs = "Misión Élite / de grupo (desactivada en tus filtros)"
+                elseif skipReason == "escort" then
+                    reasonEn = "Escort quest (disabled in your filters)"
+                    reasonEs = "Misión de escolta (desactivada en tus filtros)"
+                elseif skipReason == "grey" then
+                    reasonEn = string.format("Low-level / grey quest [Lv %d] (outside your filter)", qlvl or 0)
+                    reasonEs = string.format("Misión gris / nivel bajo [Nv %d] (fuera de tu filtro)", qlvl or 0)
+                else
+                    reasonEn = "You previously skipped this quest"
+                    reasonEs = "Omitiste esta misión anteriormente"
+                end
+                WF.Print("|cFFFFCC44" .. string.format(
+                    WF.L("Note: '%s' — %s.", "Aviso: '%s' — %s."),
+                    qTitle, WF.L(reasonEn, reasonEs)
+                ) .. "|r")
+                local popMsg = string.format(
+                    WF.L(
+                        "This quest is outside your current Runepath filters:\n\n|cFFFFD040%s|r\n%s\n\nDo you still want to accept it?",
+                        "Esta misión está fuera de tus filtros actuales de Runepath:\n\n|cFFFFD040%s|r\n%s\n\n¿Seguro que quieres aceptarla?"
+                    ),
+                    qTitle, WF.L(reasonEn, reasonEs)
+                )
+                if StaticPopup_Show then
+                    local dlg = StaticPopup_Show("RUNEPATH_HIGH_LEVEL_CONFIRM", popMsg)
+                    if dlg then
+                        dlg.data = { questID = qId }
+                    end
+                end
+                return
             end
             -- Cross-zone turn-in guard: warn before accepting quests that turn in on another zone!
-            local curMap = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player"))
-                or (WF.Router and WF.Router.activeMapID)
-            if curMap and WF.IsSecret(curMap) then curMap = nil end
             local destMap = IsTurnInOutsideCurrentZone(q, curMap)
             if destMap then
                 local qTitle = WF.Data.GetQuestTitle(qId) or (GetTitleText and GetTitleText()) or ("Quest #" .. qId)
@@ -364,6 +484,7 @@ qFrame:SetScript("OnEvent", function(_, event)
             end
             if (not IsManualGuideMode()) and ShouldAutomate() and IsQuestInActiveRoute(qId) then
                 MarkRecentAccept(qId)
+                MarkAutoBatch()
                 WF.Log("AUTO", string.format("AUTO_ACCEPT q=%d", qId))
                 -- Slight 0.08s delay + 0.24s safety retry prevents WoW 16001 from ignoring instant same-frame AcceptQuest()
                 C_Timer.After(0.08, function() TryAcceptQuestSafe(qId) end)
@@ -376,6 +497,7 @@ qFrame:SetScript("OnEvent", function(_, event)
         C_Timer.After(0.08, function()
             if not ShouldAutomate() then return end
             if QuestFrame and QuestFrame:IsShown() and IsQuestCompletable and IsQuestCompletable() and CompleteQuest then
+                MarkAutoBatch()
                 pcall(CompleteQuest)
             end
         end)
@@ -395,7 +517,10 @@ qFrame:SetScript("OnEvent", function(_, event)
                 if not ShouldAutomate() then return end
                 if QuestFrame and QuestFrame:IsShown() then
                     local nc = GetNumQuestChoices and GetNumQuestChoices() or 0
-                    if nc <= 1 then pcall(GetQuestReward, nc == 1 and 1 or nil) end
+                    if nc <= 1 then
+                        MarkAutoBatch()
+                        pcall(GetQuestReward, nc == 1 and 1 or nil)
+                    end
                 end
             end)
         end

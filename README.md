@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-2.1.6-2ECC71?style=for-the-badge" alt="Version 2.1.6" />
+  <img src="https://img.shields.io/badge/Version-2.2.0-2ECC71?style=for-the-badge" alt="Version 2.2.0" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -31,6 +31,17 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
 <p align="center">
   <img src="assets/Runepath_04_Grimoire_Themes.png" alt="Grimoire and 13 Live Themes" width="900" />
 </p>
+
+---
+
+## What's New in Runepath 2.2
+
+- **Massive Startup &amp; Reload Optimization (13x–59x Faster):** Replaced synchronous 15,369-NPC scans on login/reload with unified, frame-sliced async indexing (`DataBridge`, `Services`, `ZoneIndex`, `NavHazards`, `Orchestrator`). First route calculation dropped from **~1,045 ms to ~40 ms**, Orchestrator scan from **~695 ms to ~55 ms**, and `SavedVariables/Runepath.lua` shrank **11x** (from ~901 KB to ~79 KB).
+- **Continent-Split Load-on-Demand 3D Navigation:** Split the monolithic 3D mesh bundle into **`Runepath_Nav`** (core engine + roads, 4.37 MB), **`Runepath_NavEK`** (Eastern Kingdoms, 12.65 MB, Load-on-Demand), and **`Runepath_NavKAL`** (Kalimdor, 15.85 MB, Load-on-Demand). WoW now loads only the continent you are standing on (~35 ms load time) with faster 5.5 ms/frame pathfinding budgets.
+- **Instant Provisional Chevrons &amp; Off-Mesh Re-Entry Connector:** Navigation chevrons appear immediately while the continent pack finishes loading and seamlessly upgrade to full 3D paths. Taking a shortcut off the mesh now draws a live re-entry connector back to the route corridor instead of hiding your trail.
+- **Smarter Travel &amp; Questing Flow:** Talk-only quests (such as *Saving Marshal Ryan*) are no longer deferred behind level-diff filters, and neighboring-zone flights now clearly display the real destination zone (e.g. `Flight -&gt; Burning Steppes (Riverglades)`), fixing the empty trailing `then ` note on quest targets.
+- **Safe Gossip Auto-Close &amp; Quest Warnings:** Quest windows close automatically only after a Runepath accept/turn-in batch when nothing remains (never closing vendors, flight masters, or escorts; hold Shift to bypass), plus a 1-line summary when quests remain outside your filters. Added warnings/confirmations for `elite`, `escort`, `grey`, `skipped`, `high`, and `cross-zone` quests.
+- **Live Diagnostics &amp; Bug Fixes:** Added `/rp dump clear` and `/rp perf`, fixed a Lua 5.1 `UnitClass` bug in `Engine/Places.lua`, removed an unused variable in `Nav/NavTelemetry.lua`, and updated all 8 locales of the missing-data dialog to list all 5 folders.
 
 ---
 
@@ -94,13 +105,15 @@ Starting with **Runepath 2.0**, everything you need is **bundled directly inside
 
 ## Installation
 
-1. **Recommended:** Install **Runepath Leveling Guide** via the **CurseForge App** ([CurseForge Project](https://www.curseforge.com/wow/addons/runepath-leveling-guide)) — all 3 bundled folders install automatically with zero extra dependencies.
-2. **Manual Install:** Download the latest `Runepath.zip` release and extract all three folders into:
+1. **Recommended:** Install **Runepath Leveling Guide** via the **CurseForge App** ([CurseForge Project](https://www.curseforge.com/wow/addons/runepath-leveling-guide)) — all 5 bundled folders install automatically with zero extra dependencies.
+2. **Manual Install:** Download the latest `Runepath.zip` release and extract all five folders into:
    ```text
    World of Warcraft\_forever_\Interface\AddOns\
      ├── Runepath
      ├── Runepath_Data
-     └── Runepath_Nav
+     ├── Runepath_Nav
+     ├── Runepath_NavEK
+     └── Runepath_NavKAL
    ```
 3. Launch **World of Warcraft: Forever** and type **`/rp`** (or click the **`RP`** minimap button).
 
@@ -121,7 +134,8 @@ Starting with **Runepath 2.0**, everything you need is **bundled directly inside
 | `/rp welcome` | Reopen the **Welcome &amp; Theme Preview** screen |
 | `/rp minimap` | Show or hide the draggable **`RP`** minimap button |
 | `/rp reset` | Reset window &amp; HUD positions to default |
-| `/rp dump` | Save a diagnostic snapshot for bug reports |
+| `/rp dump` | Save a compact diagnostic snapshot (`/rp dump clear` to reset) |
+| `/rp perf` | Print startup &amp; reload performance timings |
 
 ---
 

@@ -312,7 +312,8 @@ function Places.GetGroupMembers()
         if UnitExists and UnitExists(unit) and not (UnitIsUnit and UnitIsUnit(unit, "player")) then
             local name = UnitName and UnitName(unit) or unit
             if WF.IsSecret(name) then name = unit end
-            local _, classFile = UnitClass and UnitClass(unit)
+            local _, classFile
+            if UnitClass then _, classFile = UnitClass(unit) end
             local mapID, x, y, err = ReadUnitPos(unit)
             local zoneName = (mapID and WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(mapID)) or ""
             local distYd = nil

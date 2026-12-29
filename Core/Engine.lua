@@ -21,7 +21,7 @@ local function IsAllEliteNpcs(npcList)
     return true
 end
 
-function Engine.IsEliteOrGroupQuest(q, mapID)
+function Engine.IsEliteOrGroupQuest(q, mapID, skipFuzzyNpcScan)
     if not q then return false end
     local qt = tonumber(q.type) or 0
     if qt == 1 or qt == 62 or qt == 81 then return true end
@@ -30,6 +30,7 @@ function Engine.IsEliteOrGroupQuest(q, mapID)
         return eliteQuestCache[qid]
     end
     local isEl = false
+    local usedFuzzy = false
     local DB = WF.Data
     if DB and type(q.objectives) == "table" then
         for _, obj in ipairs(q.objectives) do
@@ -51,7 +52,8 @@ function Engine.IsEliteOrGroupQuest(q, mapID)
                                 if npc then droppers[#droppers + 1] = npc end
                             end
                         end
-                    elseif mapID and it.name and DB.FindMatchingZoneMobs then
+                    elseif (not skipFuzzyNpcScan) and mapID and it.name and DB.FindMatchingZoneMobs then
+                        usedFuzzy = true
                         local matched = DB.FindMatchingZoneMobs(it.name, mapID)
                         if matched then
                             for _, npc in ipairs(matched) do
@@ -67,7 +69,9 @@ function Engine.IsEliteOrGroupQuest(q, mapID)
             end
         end
     end
-    if qid then eliteQuestCache[qid] = isEl end
+    if qid and (not skipFuzzyNpcScan or isEl or not usedFuzzy) then
+        eliteQuestCache[qid] = isEl
+    end
     return isEl
 end
 
@@ -344,7 +348,7 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
                 local ql = entry.level
                 local isHiddenElite = entry.isGroup
                 if (not isHiddenElite) and (not includeElites) and WF.Data and WF.Data.GetQuest then
-                    isHiddenElite = Engine.IsEliteOrGroupQuest(WF.Data.GetQuest(qId), zone.mapID)
+                    isHiddenElite = Engine.IsEliteOrGroupQuest(WF.Data.GetQuest(qId), zone.mapID, true)
                 end
                 if isHiddenElite and not includeElites then
                     hiddenOpt = hiddenOpt + 1

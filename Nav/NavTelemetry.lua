@@ -25,7 +25,7 @@ local floor = math.floor
 local anchorWX, anchorWY, anchorInst = nil, nil, nil
 local anchorAt = 0
 local lastCellKey = nil
-local lastCellInst, lastCellGX, lastCellGY = nil, nil, nil
+local lastCellGX, lastCellGY = nil, nil
 local lastMoveInst, lastMoveWX, lastMoveWY = nil, nil, nil
 local lastBlockReportAt = -100
 local blockedCount, edgeCount = nil, nil
@@ -152,14 +152,14 @@ function Tel.Update(instID, wx, wy, now, hasTarget, arrived)
                     RecordEdge(lastCellKey, cKey)
                 end
             end
-            lastCellInst, lastCellGX, lastCellGY = instID, gx, gy
+            lastCellGX, lastCellGY = gx, gy
             lastCellKey = cKey
             lastMoveWX, lastMoveWY = wx, wy
         end
     else
         lastMoveInst = instID
         lastMoveWX, lastMoveWY = wx, wy
-        lastCellInst, lastCellGX, lastCellGY = instID, gx, gy
+        lastCellGX, lastCellGY = gx, gy
         lastCellKey = instID .. ":" .. gx .. ":" .. gy
     end
 
@@ -207,7 +207,7 @@ function Tel.Clear()
     end
     anchorWX, anchorWY, anchorInst = nil, nil, nil
     lastCellKey = nil
-    lastCellInst, lastCellGX, lastCellGY = nil, nil, nil
+    lastCellGX, lastCellGY = nil, nil
     blockedCount, edgeCount = 0, 0
     blockedVersion = blockedVersion + 1
 end

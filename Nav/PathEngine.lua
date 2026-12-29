@@ -17,8 +17,8 @@ Path.totalDist  = nil
 Path.lastKey    = nil
 Path.lastCalcAt = 0
 
-local nav3DLoaded = false
 local nav3DRequested = false
+local nav3DContRequested = {} -- [instID] = true once continent LoadOnDemand pack has been requested
 local active3DJob = nil
 local active3DToken = 0
 
@@ -29,32 +29,60 @@ local CUSTOM_FOREVER_MAPS = {
     [2652] = true,
 }
 
-function Path.Ensure3DLoaded()
-    if _G.RunepathNav3D then
-        nav3DLoaded = true
-        return true
-    end
-    if nav3DRequested then return false end
-    if InCombatLockdown and InCombatLockdown() then return false end
-    nav3DRequested = true
-    local loader = (C_AddOns and C_AddOns.LoadAddOn) or _G.LoadAddOn
-    if loader then
-        pcall(loader, "Runepath_Nav")
-    end
-    if _G.RunepathNav3D then
-        nav3DLoaded = true
-        return true
-    end
-    return false
+function Path.IsCustomForeverMap(mapID)
+    return (mapID and CUSTOM_FOREVER_MAPS[mapID]) and true or false
 end
 
+function Path.Ensure3DLoaded(instID)
+    if InCombatLockdown and InCombatLockdown() then return false end
+    local loader = (C_AddOns and C_AddOns.LoadAddOn) or _G.LoadAddOn
+    if not _G.RunepathNav3D then
+        if not nav3DRequested then
+            nav3DRequested = true
+            if loader then
+                local t0 = debugprofilestop and debugprofilestop() or 0
+                local ok = pcall(loader, "Runepath_Nav")
+                if WF.PerfMark then
+                    WF.PerfMark("LOAD_NAV_BASE", (debugprofilestop and debugprofilestop() - t0) or 0, "ok=" .. tostring(ok))
+                end
+            end
+        end
+        if not _G.RunepathNav3D then
+            return false
+        end
+    end
+    if type(instID) == "number" then
+        local N3 = _G.RunepathNav3D
+        if N3 and N3.HasMap and N3.HasMap(instID) then
+            return true
+        end
+        if not nav3DContRequested[instID] and N3 and N3.EnsureMapLoaded then
+            nav3DContRequested[instID] = true
+            local t0 = debugprofilestop and debugprofilestop() or 0
+            local ok = N3.EnsureMapLoaded(instID) == true
+            if WF.PerfMark then
+                WF.PerfMark("LOAD_NAV_CONT", (debugprofilestop and debugprofilestop() - t0) or 0, "inst=" .. tostring(instID) .. " ok=" .. tostring(ok))
+            end
+            if WF._perfMeta then
+                local isLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or _G.IsAddOnLoaded
+                if isLoaded then
+                    WF._perfMeta.navBase = isLoaded("Runepath_Nav") and "on" or "off"
+                    WF._perfMeta.navEK   = isLoaded("Runepath_NavEK") and "on" or "off"
+                    WF._perfMeta.navKAL  = isLoaded("Runepath_NavKAL") and "on" or "off"
+                end
+            end
+            return ok
+        end
+        return false
+    end
+    return true
+end
+
+-- Pure non-blocking check so NavCore draws instant 2D/direct chevrons while 3D loads!
 function Path.Is3DReady(instID)
     local N3 = _G.RunepathNav3D
-    if not N3 and not nav3DLoaded then
-        Path.Ensure3DLoaded()
-        N3 = _G.RunepathNav3D
-    end
-    return (N3 ~= nil and N3.HasMap and N3.HasMap(instID)) and true or false
+    if not (N3 and N3.HasMap) then return false end
+    return N3.HasMap(instID) == true
 end
 
 function Path.CancelAsync()
@@ -152,13 +180,28 @@ function Path.FindManyAsync(instID, swx, swy, targets, onDone, fromZ)
     return true
 end
 
--- Preload Runepath_Nav gently after entering world (out of combat)
+-- Preload Runepath_Nav + ONLY the player's current continent pack (EK or KAL) gently after world enter,
+-- letting instant 2D/direct chevrons appear first so login/reload feels snappy!
+local function PreloadCurrentContinent()
+    local instID = nil
+    if WF.Nav and WF.Nav.GetPlayerWorldPos then
+        instID = select(1, WF.Nav.GetPlayerWorldPos())
+    end
+    if type(instID) ~= "number" and GetInstanceInfo then
+        local ok, _, _, _, _, _, _, _, iId = pcall(GetInstanceInfo)
+        if ok and type(iId) == "number" then instID = iId end
+    end
+    Path.Ensure3DLoaded(instID)
+    if WF.Nav and WF.Nav.RequestRecompute and type(instID) == "number" and Path.Is3DReady(instID) then
+        WF.Nav.RequestRecompute()
+    end
+end
+
 local navPreload = CreateFrame("Frame")
 navPreload:RegisterEvent("PLAYER_ENTERING_WORLD")
-navPreload:SetScript("OnEvent", function(self)
-    self:UnregisterEvent("PLAYER_ENTERING_WORLD")
+navPreload:SetScript("OnEvent", function()
     if C_Timer and C_Timer.After then
-        C_Timer.After(1.5, function() Path.Ensure3DLoaded() end)
+        C_Timer.After(0.35, PreloadCurrentContinent)
     end
 end)
 

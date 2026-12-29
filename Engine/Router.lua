@@ -870,7 +870,18 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             local recentlyActive = (not isPassiveGather) and (qId == lastProgressQuestID)
                 and ((GetTime and GetTime() or 0) - lastProgressAt <= 60)
             local isHereNow = (not isPassiveGather) and ((objDist <= 115) or recentlyActive)
-            local overByQuest = qlvl and (qlvl >= (playerLvl + 2))
+            local qData = WF.Data and WF.Data.GetQuest and WF.Data.GetQuest(qId)
+            local isTalkOnly = false
+            if qData and type(qData.objectives) == "table" and #qData.objectives > 0 then
+                isTalkOnly = true
+                for oi = 1, #qData.objectives do
+                    if qData.objectives[oi].kind ~= "talk" then
+                        isTalkOnly = false
+                        break
+                    end
+                end
+            end
+            local overByQuest = (not isTalkOnly) and qlvl and (qlvl >= (playerLvl + 2))
             local overByMob = mobMax and (mobMax >= (playerLvl + 2))
             local isOverSafe = (mode == "normal") and (overByQuest or overByMob or (objPt and objPt.isOverLevel == true))
             local fp = aq.entry and aq.entry.finishPt or nil
@@ -878,7 +889,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             local isCrossTurnIn = (fp and fp.mapID and fp.mapID ~= mapID and not finBorderOk) and true or false
             -- Never let a 60s kill/loot timer temporarily pull an over-level (+2/+3) quest into fieldWork
             -- (caused flip-flopping between #1 and highField every 60 seconds and on /reload!).
-            local isHigh = isOverSafe or ((not isHereNow) and qlvl and (qlvl > (playerLvl + 2)) and not WF.Engine.IsQuestInMode(qlvl, playerLvl, mode))
+            local isHigh = isOverSafe or ((not isTalkOnly) and (not isHereNow) and qlvl and (qlvl > (playerLvl + 2)) and not WF.Engine.IsQuestInMode(qlvl, playerLvl, mode))
             local bucket = (isHigh or isPassiveGather) and highField or fieldWork
             bucket[#bucket + 1] = MakeStep("objective", qId, aq.level, mapID, objPt, {
                 isGroup          = aq.entry and aq.entry.isGroup,
@@ -1438,6 +1449,10 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             tostring(s1.title or ""), tonumber(s1.x) or 0, tonumber(s1.y) or 0))
     end
 
+    if not Router._preEmitMarked and WF.PerfMark then
+        Router._preEmitMarked = true
+        WF.PerfMark("ROUTER_PRE_EMIT", nil, "steps=" .. tostring(#Router.steps))
+    end
     WF.Emit("ROUTE_UPDATED")
 end
 
@@ -1482,8 +1497,17 @@ function Router.GetCurrentStep()
 end
 
 -- Auto-update hooks
+local firstRouterDone = false
 WF.On("INDEX_READY", function()
+    local t0 = debugprofilestop and debugprofilestop() or 0
     Router.Rebuild()
+    if not firstRouterDone then
+        firstRouterDone = true
+        if WF.PerfMark then
+            WF.PerfMark("FIRST_ROUTER_DONE", (debugprofilestop and debugprofilestop() - t0) or 0,
+                "steps=" .. tostring(#(Router.steps or {})))
+        end
+    end
 end)
 
 WF.On("STATE_CHANGED", function()

@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "2.1.10"
+WF.Version = "2.2.0"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -131,21 +131,64 @@ function WF.Log(tag, msg)
     end
 end
 
+local bootT0 = (debugprofilestop and debugprofilestop()) or 0
+WF._perfMarks = {}
+WF._perfMeta  = {}
+local function PerfNow()
+    if debugprofilestop then
+        return math.floor((debugprofilestop() - bootT0) * 10 + 0.5) / 10
+    end
+    return 0
+end
+function WF.PerfMark(tag, ms, extra)
+    local t = PerfNow()
+    local row = { tag = tag, t = t }
+    if ms ~= nil then row.ms = math.floor(ms * 10 + 0.5) / 10 end
+    if extra ~= nil then row.info = tostring(extra) end
+    WF._perfMarks[#WF._perfMarks + 1] = row
+    if WF.db and WF.db.debug then
+        WF.db._perf = {
+            at     = (date and date("%Y-%m-%d %H:%M:%S")) or "",
+            marks  = WF._perfMarks,
+            meta   = WF._perfMeta,
+        }
+    end
+end
+function WF.PerfPrint()
+    WF.Print(WF.L("Boot profile (ms since ADDON_LOADED):", "Perfil de arranque (ms desde ADDON_LOADED):"))
+    for i = 1, #WF._perfMarks do
+        local m = WF._perfMarks[i]
+        local d = m.ms and string.format(" (dur=%.1fms)", m.ms) or ""
+        local e = m.info and (" [" .. m.info .. "]") or ""
+        WF.Print(string.format("  +%.1fms %s%s%s", m.t or 0, tostring(m.tag), d, e))
+    end
+    if next(WF._perfMeta) then
+        local parts = {}
+        for k, v in pairs(WF._perfMeta) do parts[#parts + 1] = k .. "=" .. tostring(v) end
+        table.sort(parts)
+        WF.Print("  " .. table.concat(parts, " | "))
+    end
+end
+
 local boot = CreateFrame("Frame")
 boot:RegisterEvent("ADDON_LOADED")
 boot:RegisterEvent("PLAYER_LOGIN")
 boot:RegisterEvent("PLAYER_ENTERING_WORLD")
 boot:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
+        bootT0 = (debugprofilestop and debugprofilestop()) or 0
         WF.InitDB()
         if WF.ApplyLocale and WF.db and WF.db.locale and WF.db.locale ~= "auto" then
             WF.ApplyLocale(WF.db.locale, true)
         end
+        WF.PerfMark("DB_READY")
         WF.Emit("DB_READY")
     elseif event == "PLAYER_LOGIN" then
         WF.InitDB()
+        WF.PerfMark("PLAYER_READY")
         WF.Emit("PLAYER_READY")
     elseif event == "PLAYER_ENTERING_WORLD" then
+        WF.PerfMark("WORLD_ENTER")
         WF.Emit("WORLD_ENTER")
     end
 end)
@@ -326,6 +369,11 @@ SlashCmdList["RUNEPATH"] = function(msg)
             "Atlas tiles: %d | inst=%s | cell=%s (%s,%s) | curve pts=%d",
             A and A.tileCount or 0, tostring(pInst), tostring(cell), tostring(gx), tostring(gy), pts
         ))
+    elseif cmd == "perf" then
+        if WF.PerfPrint then WF.PerfPrint() end
+    elseif cmd == "dump clear" then
+        if WF.db then WF.db._snapshot = nil end
+        WF.Print("Diagnostic snapshot cleared from SavedVariables.")
     elseif cmd == "dump" then
         if WF.SaveSnapshot then
             WF.SaveSnapshot()
@@ -548,11 +596,30 @@ function WF.SaveSnapshot()
         table.sort(zones, function(a, b) return (a.score or 0) > (b.score or 0) end)
         local adv = O.pendingAdvice
         local ltr = O.lastTransition
+        local blockSummary = nil
+        if type(O.blocks) == "table" then
+            blockSummary = {}
+            local bn = 0
+            for _, b in pairs(O.blocks) do
+                bn = bn + 1
+                if bn <= 15 and type(b) == "table" then
+                    blockSummary[#blockSummary + 1] = {
+                        name   = b.name,
+                        mapID  = b.mapID,
+                        score  = b.score,
+                        avail  = b.avail,
+                        comfy  = b.comfyAvail,
+                        active = b.active,
+                        ready  = b.ready,
+                    }
+                end
+            end
+        end
         snap.orchestrator = {
             lastDiag       = O._lastDiag,
             pendingAdvice  = adv and { target = adv.target and adv.target.name, targetMap = adv.target and adv.target.mapID, cont = adv.targetCont, reason = adv.reason, blockSummary = adv.blockSummary } or nil,
             lastTransition = ltr and { from = ltr.fromName, to = ltr.target and ltr.target.name, reason = ltr.reason } or nil,
-            blocks         = O.blocks,
+            blocks         = blockSummary,
             zones          = zones,
         }
     end
@@ -573,8 +640,8 @@ end
 -- Friendly startup warning if Runepath_Data is missing or disabled in the AddOns list
 StaticPopupDialogs["RUNEPATH_MISSING_DATA"] = {
     text = WF.L(
-        "|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 3 folders (Runepath, Runepath_Data, Runepath_Nav) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu.",
-        "|cFFE0B450Runepath — Falta la base de datos|r\n\nSe necesita |cFFFFFFFFRunepath_Data|r para cargar las misiones, NPCs y mapas.\n\nAsegúrate de descomprimir las 3 carpetas (Runepath, Runepath_Data, Runepath_Nav) en Interface\\AddOns\\ y activarlas en la lista de AddOns."
+        "|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 5 folders (Runepath, Runepath_Data, Runepath_Nav, Runepath_NavEK, Runepath_NavKAL) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu.",
+        "|cFFE0B450Runepath — Falta la base de datos|r\n\nSe necesita |cFFFFFFFFRunepath_Data|r para cargar las misiones, NPCs y mapas.\n\nAsegúrate de descomprimir las 5 carpetas (Runepath, Runepath_Data, Runepath_Nav, Runepath_NavEK, Runepath_NavKAL) en Interface\\AddOns\\ y activarlas en la lista de AddOns."
     ),
     button1 = OKAY or "OK",
     timeout = 0,

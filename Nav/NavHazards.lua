@@ -182,12 +182,23 @@ function Hazards.Rebuild(mapID, instID, activeQuestID, goalMapID)
 
     local listFn = WF.Data.GetMapHostiles
     local npcs = listFn and listFn(mapID) or nil
+    local usedRawNpcs = false
+    if type(npcs) ~= "table" and WF.Data.GetMapNpcs then
+        npcs = WF.Data.GetMapNpcs(mapID)
+        usedRawNpcs = (type(npcs) == "table")
+    end
     if type(npcs) ~= "table" then
-        local ids = WF.Data.GetAllNpcIDs and WF.Data.GetAllNpcIDs() or nil
-        if type(ids) ~= "table" then return end
-        for i = 1, #ids do
-            local npcID = ids[i]
-            local npc = WF.Data.GetNPC and WF.Data.GetNPC(npcID) or nil
+        -- Wait for the async map-bucketed NPC index instead of scanning 15,369 NPCs synchronously!
+        cachedMapID = nil
+        if WF.Data.BuildNpcMapIndexAsync then
+            WF.Data.BuildNpcMapIndexAsync()
+        end
+        return
+    end
+    if usedRawNpcs then
+        for i = 1, #npcs do
+            local npc = npcs[i]
+            local npcID = npc and npc.id
             local coords = npc and type(npc.spawns) == "table" and npc.spawns[mapID] or nil
             if coords and #coords >= 2 then
                 local rank = npc.rank or 0
@@ -339,5 +350,8 @@ end
 if WF.On then
     WF.On("INDEX_READY", function()
         cachedGoalMapID = nil
+    end)
+    WF.On("NPC_INDEX_READY", function()
+        cachedMapID = nil
     end)
 end

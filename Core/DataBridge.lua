@@ -481,34 +481,105 @@ function DB.GetItem(itemID)
     return nil
 end
 
--- Smart fallback for brand-new custom Forever quest items whose `sources` table is empty:
--- Matches the item's English name (e.g. "Sand Crawler Meat" -> "Sand Crawler")
--- strictly against non-vendor NPCs that actually spawn on `mapID`. Cached per mapID for O(1) lookups!
-local zoneMobNameIndex = {}
-local function GetZoneMobNameIndex(mapID)
-    if not (mapID and DB.IsAvailable()) then return nil end
-    if zoneMobNameIndex[mapID] then return zoneMobNameIndex[mapID] end
-    local list = {}
+-- Smart unified map-bucketed NPC index (built ONCE asynchronously at 5ms/frame — NEVER blocks login/reload!):
+-- Powers DB.FindMatchingZoneMobs() AND DB.GetMapNpcs(mapID) (used by NavHazards) in O(1) without ever
+-- scanning all 15,369 NPCs synchronously on the main thread.
+local zoneMobNameIndex = nil
+local npcsByMapIndex   = nil
+local npcIdxBuilding   = false
+local npcIdxReady      = false
+
+function DB.IsNpcMapIndexReady()
+    return npcIdxReady
+end
+
+function DB.GetMapNpcs(mapID)
+    if not (npcIdxReady and npcsByMapIndex and mapID) then return nil end
+    return npcsByMapIndex[mapID]
+end
+
+function DB.BuildNpcMapIndexAsync()
+    if npcIdxReady or npcIdxBuilding then return end
+    if not DB.IsAvailable() then return end
     local ids = DB.GetAllNpcIDs()
-    for i = 1, #ids do
-        local npc = DB.GetNPC(ids[i])
-        if npc and type(npc.name) == "string" and #npc.name >= 5
-            and type(npc.spawns) == "table" and npc.spawns[mapID] and #npc.spawns[mapID] >= 2 then
-            local sub = (type(npc.subName) == "string") and npc.subName:lower() or ""
-            local isService = sub:find("trainer", 1, true) or sub:find("vendor", 1, true)
-                or sub:find("merchant", 1, true) or sub:find("innkeeper", 1, true)
-                or sub:find("banker", 1, true) or sub:find("flight", 1, true)
-                or sub:find("gryphon", 1, true) or sub:find("wind rider", 1, true)
-                or sub:find("auctioneer", 1, true) or sub:find("goods", 1, true)
-                or sub:find("supplies", 1, true) or sub:find("repair", 1, true)
-            if not isService then
-                list[#list + 1] = { rec = npc, low = npc.name:lower() }
+    if not ids or #ids == 0 then
+        npcIdxReady = true
+        return
+    end
+    npcIdxBuilding = true
+    local buckets = {}
+    local mobBuckets = {}
+    local cursor = 1
+    local total = #ids
+    local SLICE_MS = 4.5
+    local driver = CreateFrame("Frame")
+    driver:SetScript("OnUpdate", function(self)
+        local t0 = (debugprofilestop and debugprofilestop()) or 0
+        while cursor <= total do
+            local npc = DB.GetNPC(ids[cursor])
+            cursor = cursor + 1
+            if npc and type(npc.spawns) == "table" then
+                local mobEntry = nil
+                local checkedService = false
+                local isService = false
+                for mId, sp in pairs(npc.spawns) do
+                    if type(sp) == "table" and #sp >= 2 then
+                        local allList = buckets[mId]
+                        if not allList then allList = {}; buckets[mId] = allList end
+                        allList[#allList + 1] = npc
+                        if type(npc.name) == "string" and #npc.name >= 5 then
+                            if not checkedService then
+                                checkedService = true
+                                local sub = (type(npc.subName) == "string") and npc.subName:lower() or ""
+                                isService = (sub:find("trainer", 1, true) or sub:find("vendor", 1, true)
+                                    or sub:find("merchant", 1, true) or sub:find("innkeeper", 1, true)
+                                    or sub:find("banker", 1, true) or sub:find("flight", 1, true)
+                                    or sub:find("gryphon", 1, true) or sub:find("wind rider", 1, true)
+                                    or sub:find("auctioneer", 1, true) or sub:find("goods", 1, true)
+                                    or sub:find("supplies", 1, true) or sub:find("repair", 1, true)) and true or false
+                            end
+                            if not isService then
+                                if not mobEntry then
+                                    mobEntry = { rec = npc, low = npc.name:lower() }
+                                end
+                                local mList = mobBuckets[mId]
+                                if not mList then mList = {}; mobBuckets[mId] = mList end
+                                mList[#mList + 1] = mobEntry
+                            end
+                        end
+                    end
+                end
+            end
+            if debugprofilestop and (cursor % 60 == 0) and (debugprofilestop() - t0) >= SLICE_MS then
+                break
             end
         end
-    end
-    zoneMobNameIndex[mapID] = list
-    return list
+        if cursor > total then
+            self:SetScript("OnUpdate", nil)
+            npcsByMapIndex = buckets
+            zoneMobNameIndex = mobBuckets
+            npcIdxBuilding = false
+            npcIdxReady = true
+            if WF.PerfMark then WF.PerfMark("NPC_INDEX_DONE", nil, total .. " npcs") end
+            WF.Emit("NPC_INDEX_READY")
+        end
+    end)
 end
+
+local function GetZoneMobNameIndex(mapID)
+    if not mapID then return nil end
+    if not npcIdxReady then
+        DB.BuildNpcMapIndexAsync()
+        return nil
+    end
+    return zoneMobNameIndex and zoneMobNameIndex[mapID] or nil
+end
+
+WF.On("INDEX_READY", function()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(1.5, function() DB.BuildNpcMapIndexAsync() end)
+    end
+end)
 
 function DB.FindMatchingZoneMobs(itemName, mapID)
     if type(itemName) ~= "string" or #itemName < 5 or not mapID then return nil end

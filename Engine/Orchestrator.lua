@@ -1273,8 +1273,36 @@ Orch._test = {
     ComputeContinentBlocks  = ComputeContinentBlocks,
 }
 
+local firstOrchDone = false
+local orchDeferPending = false
+local function ScheduleOrchRecalc(force, delay)
+    if delay and delay > 0 and C_Timer and C_Timer.After then
+        if orchDeferPending then return end
+        orchDeferPending = true
+        C_Timer.After(delay, function()
+            orchDeferPending = false
+            if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then
+                local t0 = debugprofilestop and debugprofilestop() or 0
+                Orch.Recalculate(force)
+                if not firstOrchDone then
+                    firstOrchDone = true
+                    if WF.PerfMark then
+                        WF.PerfMark("FIRST_ORCH_DONE", (debugprofilestop and debugprofilestop() - t0) or 0)
+                    end
+                end
+            end
+        end)
+    else
+        Orch.Recalculate(force)
+    end
+end
+
 WF.On("INDEX_READY", function()
-    if Orch.IsEnabled() then Orch.Recalculate(true) end
+    -- Defer the full 43-zone Orchestrator scan by 0.6s so Router.Rebuild() + minimap chevrons
+    -- appear immediately with zero main-thread freeze (and avoid running twice from ROUTE_UPDATED!).
+    if Orch.IsEnabled() then
+        ScheduleOrchRecalc(true, 0.6)
+    end
 end)
 
 WF.On("OPTIONS_CHANGED", function()
@@ -1282,7 +1310,12 @@ WF.On("OPTIONS_CHANGED", function()
 end)
 
 WF.On("ROUTE_UPDATED", function()
-    if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then Orch.Recalculate(false) end
+    if not (WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled()) then return end
+    if not firstOrchDone then
+        ScheduleOrchRecalc(true, 0.6)
+        return
+    end
+    Orch.Recalculate(false)
 end)
 
 WF.On("ZONE_CHANGED", function()

@@ -90,6 +90,7 @@ end
 local cachedTargetInst, cachedTargetWX, cachedTargetWY = nil, nil, nil
 local pathComplete = false
 local is3DPath = false
+local isProvisional = false -- true while instant 2D/direct chevrons are shown waiting for 3D load
 local asyncInFlight = false
 local asyncStartedAt = 0
 local fullRoute = nil     -- immutable computed polyline { { wx, wy, wz, turnDeg? }, ... }
@@ -102,7 +103,12 @@ local lastOutdoors = nil
 local lastPlayerWX, lastPlayerWY = nil, nil
 local lastRecomputeAt = -100
 local lastFailWX, lastFailWY = nil, nil
+local offMeshConn = nil   -- temporary re-entry target { wx, wy, wz } when far off-route and 3D Find returns nil
 local forceRecompute = false
+local loggedFirstProv = false
+local loggedFirst3DReq = false
+local loggedFirst3DDone = false
+local first3DReqT0 = 0
 local hazardBridgeReady = false
 
 -- Player vector-intent state (exponentially smoothed velocity)
@@ -124,8 +130,10 @@ local function ResetRouteState()
     lastSliceKey = nil
     pathComplete = false
     is3DPath = false
+    isProvisional = false
     asyncInFlight = false
     lastFailWX, lastFailWY = nil, nil
+    offMeshConn = nil
     awaySince = nil
     floorDiffSince = nil
     Nav.targetZ = nil
@@ -567,6 +575,7 @@ driver:SetScript("OnUpdate", function(_, dt)
             end
         end
         fullRoute = nil
+        offMeshConn = nil
         progressSeg = 1
         progressT = 0
         lastSliceKey = nil
@@ -609,12 +618,16 @@ driver:SetScript("OnUpdate", function(_, dt)
             else
                 needRecompute = true
             end
+        elseif isProvisional and WF.PathEngine and WF.PathEngine.Is3DReady and WF.PathEngine.Is3DReady(pInst) then
+            -- 3D continent pack just finished loading: silently upgrade instant chevrons to exact 3D road path!
+            needRecompute = true
         end
     end
 
     local curOffDistSq = 0
     local curProjX, curProjY, curProjZ = pwx, pwy, trackedZ
-    local curBothZ, curSegSlopeZ = false, 0
+    local curBothZ = false
+    local curSegSlopeZ
     local segFloorZ = trackedZ
 
     if not needRecompute and fullRoute and #fullRoute >= 2 then
@@ -684,14 +697,34 @@ driver:SetScript("OnUpdate", function(_, dt)
         end
 
         -- 4. Rebuild forward-only Nav.polyline slice whenever player moves >= ~1 yd along active segment
-        local aPt, bPt = fullRoute[progressSeg], fullRoute[progressSeg + 1]
-        local segLen = (aPt and bPt) and math.sqrt((bPt.wx - aPt.wx) ^ 2 + (bPt.wy - aPt.wy) ^ 2) or 1
-        local sKey = progressSeg .. ":" .. math.floor((progressT * segLen) + 0.5)
-        if sKey ~= lastSliceKey or not Nav.polyline then
-            lastSliceKey = sKey
-            local slice, rem = BuildAheadPolyline(fullRoute, progressSeg, progressT, curProjX, curProjY, curProjZ)
-            Nav.polyline = slice
-            Nav.distance = rem
+        --    (If far off-mesh and the last 3D recompute failed, keep a live re-entry connector so minimap never goes blank.)
+        if offMeshConn then
+            if curOffDistSq > 5625 then -- > 75 yd off corridor
+                if Nav.polyline and #Nav.polyline == 2 then
+                    Nav.polyline[1].wx, Nav.polyline[1].wy, Nav.polyline[1].wz = pwx, pwy, trackedZ
+                    Nav.polyline[2].wx, Nav.polyline[2].wy, Nav.polyline[2].wz = offMeshConn.wx, offMeshConn.wy, offMeshConn.wz
+                else
+                    Nav.polyline = {
+                        { wx = pwx, wy = pwy, wz = trackedZ },
+                        { wx = offMeshConn.wx, wy = offMeshConn.wy, wz = offMeshConn.wz },
+                    }
+                end
+                Nav.distance = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
+            else
+                offMeshConn = nil
+                lastSliceKey = nil
+            end
+        end
+        if not offMeshConn then
+            local aPt, bPt = fullRoute[progressSeg], fullRoute[progressSeg + 1]
+            local segLen = (aPt and bPt) and math.sqrt((bPt.wx - aPt.wx) ^ 2 + (bPt.wy - aPt.wy) ^ 2) or 1
+            local sKey = progressSeg .. ":" .. math.floor((progressT * segLen) + 0.5)
+            if sKey ~= lastSliceKey or not Nav.polyline then
+                lastSliceKey = sKey
+                local slice, rem = BuildAheadPolyline(fullRoute, progressSeg, progressT, curProjX, curProjY, curProjZ)
+                Nav.polyline = slice
+                Nav.distance = rem
+            end
         end
 
         -- 5. Decide if player genuinely strayed off the corridor or deliberately walked away -> recompute from live pos
@@ -772,13 +805,27 @@ driver:SetScript("OnUpdate", function(_, dt)
                 isFlight   = (t.kind == "service" and t.service == "flight"),
                 isDry      = (t.kind == "service" or t.kind == "accept" or t.kind == "turnin"),
             }
+            if not loggedFirst3DReq then
+                loggedFirst3DReq = true
+                first3DReqT0 = (debugprofilestop and debugprofilestop()) or 0
+                if WF.PerfMark then WF.PerfMark("FIRST_3D_REQ", nil, "d=" .. tostring(math.floor(math.sqrt((twx-pwx)^2+(twy-pwy)^2)))) end
+            end
             WF.PathEngine.RequestAsync(pInst, pwx, pwy, twx, twy, function(pts, totalDist, complete, used3D)
+                if not loggedFirst3DDone then
+                    loggedFirst3DDone = true
+                    if WF.PerfMark then
+                        WF.PerfMark("FIRST_3D_DONE", (debugprofilestop and debugprofilestop() - first3DReqT0) or 0,
+                            "pts=" .. tostring(pts and #pts or 0) .. " 3D=" .. tostring(used3D))
+                    end
+                end
                 asyncInFlight = false
                 if Nav.target ~= reqTarget then return end
                 if UnitOnTaxi and UnitOnTaxi("player") then return end
                 -- Store immutable corridor; NEVER overwrite pts[1] with raw player coords!
                 if pts and #pts >= 2 then
                     lastFailWX, lastFailWY = nil, nil
+                    offMeshConn = nil
+                    isProvisional = false
                     fullRoute = pts
                     progressSeg = 1
                     progressT = 0
@@ -803,10 +850,44 @@ driver:SetScript("OnUpdate", function(_, dt)
                     end
                 else
                     lastFailWX, lastFailWY = reqWX, reqWY
-                    -- Keep existing valid corridor visible on transient recompute misses (prevents minimap blink-out!)
-                    if fullRoute and #fullRoute >= 2 then
+                    local cInst, cwx, cwy = Nav.GetPlayerWorldPos()
+                    local sx = (cInst == pInst and cwx) or reqWX
+                    local sy = (cInst == pInst and cwy) or reqWY
+                    local hasRoute = (fullRoute ~= nil and #fullRoute >= 2)
+                    if WF.Log then
+                        WF.Log("NAV", string.format(
+                            "MISS start=(%.0f,%.0f) goal=(%.0f,%.0f) off=%.0f hasRoute=%s",
+                            sx, sy, twx, twy, math.sqrt(curOffDistSq or 0), tostring(hasRoute)
+                        ))
+                    end
+                    -- Keep existing valid corridor visible on short transient misses; if player is far (>90 yd)
+                    -- off-route behind houses/shortcuts, draw a clean re-entry connector to the closest corridor
+                    -- point ahead so the minimap chevrons never vanish!
+                    if hasRoute then
+                        local bestX, bestY, bestZ, bestDSq = nil, nil, nil, math.huge
+                        for k = math.max(1, progressSeg - 1), #fullRoute do
+                            local pk = fullRoute[k]
+                            local dx = pk.wx - sx
+                            local dy = pk.wy - sy
+                            local dSq = dx * dx + dy * dy
+                            if dSq < bestDSq then
+                                bestDSq = dSq
+                                bestX, bestY, bestZ = pk.wx, pk.wy, pk.wz
+                            end
+                        end
+                        if bestX and bestDSq > 8100 then -- > 90 yd away from old corridor
+                            offMeshConn = { wx = bestX, wy = bestY, wz = bestZ }
+                            Nav.polyline = {
+                                { wx = sx, wy = sy, wz = trackedZ },
+                                { wx = bestX, wy = bestY, wz = bestZ },
+                            }
+                            if WF.WorldMapTrail and WF.WorldMapTrail.Draw then
+                                WF.WorldMapTrail.Draw()
+                            end
+                        end
                         return
                     end
+                    offMeshConn = nil
                     fullRoute = nil
                     Nav.polyline = nil
                     Nav.distance = totalDist
@@ -839,25 +920,36 @@ driver:SetScript("OnUpdate", function(_, dt)
                 end
             end, reqFromZ, navOpts)
         else
-            local pts, totalDist, complete = WF.PathEngine.Compute(pInst, pwx, pwy, twx, twy, false, pMap or t.mapID)
-            if pts and #pts >= 2 then
-                lastFailWX, lastFailWY = nil, nil
-                fullRoute = pts
-                local bSeg, bT, _, px, py, pz = ProjectOntoCorridor(pwx, pwy, nil, fullRoute, 1, false)
-                progressSeg = bSeg
-                progressT = bT
-                lastSliceKey = bSeg .. ":" .. math.floor(bT * 20 + 0.5)
-                local slice, rem = BuildAheadPolyline(fullRoute, bSeg, bT, px, py, pz)
-                Nav.polyline = slice
-                Nav.distance = rem
-            else
-                lastFailWX, lastFailWY = pwx, pwy
-                fullRoute = nil
-                Nav.polyline = nil
-                Nav.distance = totalDist
+            local isCustom = WF.PathEngine.IsCustomForeverMap and WF.PathEngine.IsCustomForeverMap(pMap or t.mapID)
+            local pts, totalDist, complete = nil, nil, false
+            if not isCustom then
+                pts, totalDist, complete = WF.PathEngine.Compute(pInst, pwx, pwy, twx, twy, false, pMap or t.mapID)
             end
+            -- If custom Forever zone or 2D mesh missed while 3D continent pack is still loading,
+            -- draw instant provisional chevrons so login/reload never waits 10 seconds with a blank minimap!
+            if (not pts or #pts < 2) then
+                local d2 = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
+                pts = { { wx = pwx, wy = pwy, wz = trackedZ }, { wx = twx, wy = twy } }
+                totalDist = d2
+                complete = false
+            end
+            lastFailWX, lastFailWY = nil, nil
+            offMeshConn = nil
+            fullRoute = pts
+            local bSeg, bT, _, px, py, pz = ProjectOntoCorridor(pwx, pwy, nil, fullRoute, 1, false)
+            progressSeg = bSeg
+            progressT = bT
+            lastSliceKey = bSeg .. ":" .. math.floor(bT * 20 + 0.5)
+            local slice, rem = BuildAheadPolyline(fullRoute, bSeg, bT, px, py, pz)
+            Nav.polyline = slice
+            Nav.distance = rem or totalDist
             pathComplete = complete
             is3DPath = false
+            isProvisional = true
+            if not loggedFirstProv then
+                loggedFirstProv = true
+                if WF.PerfMark then WF.PerfMark("FIRST_PROV_CHEVRONS", nil, "custom=" .. tostring(isCustom)) end
+            end
         end
     end
 
@@ -866,9 +958,9 @@ driver:SetScript("OnUpdate", function(_, dt)
 
     local steerX, steerY = twx, twy
     local activeAimZ = segFloorZ or trackedZ
-    if is3DPath and Nav.polyline and #Nav.polyline >= 2 then
+    if is3DPath and (not offMeshConn) and Nav.polyline and #Nav.polyline >= 2 then
         local nav3D = _G.RunepathNav3D
-        local sx, sy = nil, nil
+        local sx, sy
         if (now - lastSightAimAt) >= 0.22 or lastSightRoute ~= fullRoute or lastSightSeg ~= progressSeg then
             lastSightAimAt = now
             lastSightRoute = fullRoute
