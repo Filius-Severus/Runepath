@@ -338,19 +338,13 @@ local function UpdateActiveMapScale(mapID)
     activeScaleX, activeScaleY = YARDS_PER_PCT, YARDS_PER_PCT
 end
 
-local function DistSq(x1, y1, x2, y2)
-    if not (x1 and y1 and x2 and y2) then return 1e9 end
-    local dx, dy = x1 - x2, y1 - y2
-    return dx * dx + dy * dy
-end
-
 local function DistYards(x1, y1, x2, y2)
     if not (x1 and y1 and x2 and y2) then return 99999 end
     local dx, dy = (x1 - x2) * activeScaleX, (y1 - y2) * activeScaleY
     return math.sqrt(dx * dx + dy * dy)
 end
 
--- Nearest-neighbor ordering of steps starting from (startX, startY)
+-- Nearest-neighbor ordering of steps starting from (startX, startY) using true world yards
 local function OrderNearest(list, startX, startY)
     if #list <= 1 then return list end
     local ordered = {}
@@ -362,7 +356,7 @@ local function OrderNearest(list, startX, startY)
         for i = 1, #list do
             if not used[i] then
                 local s = list[i]
-                local d = DistSq(cx, cy, s.x, s.y)
+                local d = DistYards(cx, cy, s.x, s.y)
                 if d < bestD then
                     bestD = d
                     bestIdx = i
@@ -1186,7 +1180,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     local sameGiver = (not isFirstPick) and prevNpcId ~= nil and s.npcId ~= nil
                         and s.npcId == prevNpcId and (prevKind == "accept" or prevKind == "turnin")
                     local sameSpot = (d <= 22)
-                    local nearHub  = (d <= 140)
+                    local nearHub  = (d <= 185)
                     if sameGiver then
                         bias = bias - 260
                     elseif sameSpot then
@@ -1197,12 +1191,16 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                         bias = bias - math.floor((120 - d) * 0.8)
                     end
                     -- Don't trek across the zone for high-level pickups, but DO grab +2/+3 quests
-                    -- cleanly while already standing at the same NPC, building, or town hub (<= 140 yd).
+                    -- cleanly while already standing at the same NPC, building, or town hub (<= 185 yd,
+                    -- smoothly ramped out to 260 yd so wide plazas like Gadgetzan never hit a cliff).
                     local qlvl = tonumber(s.level)
                     local isSlightlyHigh = qlvl and qlvl >= (playerLvl + 2) and qlvl <= (playerLvl + 3)
                     local isTooHigh      = qlvl and qlvl >= (playerLvl + 4)
                     if isSlightlyHigh and (sameGiver or sameSpot or nearHub) then
                         bias = bias + 25
+                    elseif isSlightlyHigh and d < 260 and mode == "normal" then
+                        local t = (d - 185) / 75
+                        bias = bias + math.floor(25 + t * 875)
                     elseif mode == "normal" and qlvl and qlvl >= (playerLvl + 2) then
                         bias = bias + 900
                     elseif qlvl and (isSlightlyHigh or isTooHigh) and minLocalLvl <= playerLvl and localRemaining then
