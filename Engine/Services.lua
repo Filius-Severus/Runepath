@@ -473,6 +473,201 @@ function Svc.GetHearthstoneInfo()
     return true, bind
 end
 
+-- Known Classic/Forever bind hubs (fallback when player hasn't stood in the inn yet with Runepath)
+local KNOWN_BIND_HUBS = {
+    ["stormwind"]      = { mapID = 1453, x = 60.5, y = 75.4 },
+    ["ventormenta"]    = { mapID = 1453, x = 60.5, y = 75.4 },
+    ["ironforge"]      = { mapID = 1455, x = 18.4, y = 51.4 },
+    ["forjaz"]         = { mapID = 1455, x = 18.4, y = 51.4 },
+    ["darnassus"]      = { mapID = 1457, x = 67.4, y = 15.6 },
+    ["orgrimmar"]      = { mapID = 1454, x = 54.0, y = 68.4 },
+    ["thunder bluff"]  = { mapID = 1456, x = 45.8, y = 64.4 },
+    ["cima del trueno"]= { mapID = 1456, x = 45.8, y = 64.4 },
+    ["undercity"]      = { mapID = 1458, x = 67.6, y = 37.8 },
+    ["entrañas"]       = { mapID = 1458, x = 67.6, y = 37.8 },
+    ["goldshire"]      = { mapID = 1429, x = 43.8, y = 65.8 },
+    ["villadorada"]    = { mapID = 1429, x = 43.8, y = 65.8 },
+    ["sentinel hill"]  = { mapID = 1436, x = 52.9, y = 53.6 },
+    ["lakeshire"]      = { mapID = 1433, x = 26.5, y = 46.8 },
+    ["darkshire"]      = { mapID = 1431, x = 73.8, y = 44.4 },
+    ["menethil"]       = { mapID = 1437, x = 10.7, y = 60.9 },
+    ["southshore"]     = { mapID = 1424, x = 51.2, y = 58.9 },
+    ["refuge pointe"]  = { mapID = 1417, x = 45.6, y = 47.6 },
+    ["aerie peak"]     = { mapID = 1425, x = 14.1, y = 41.6 },
+    ["nethergarde"]    = { mapID = 1419, x = 65.8, y = 24.4 },
+    ["booty bay"]      = { mapID = 1434, x = 27.0, y = 77.3 },
+    ["bahía del botín"]= { mapID = 1434, x = 27.0, y = 77.3 },
+    ["theramore"]      = { mapID = 1445, x = 66.6, y = 45.2 },
+    ["gadgetzan"]      = { mapID = 1446, x = 52.5, y = 27.9 },
+    ["ratchet"]        = { mapID = 1413, x = 62.0, y = 39.4 },
+    ["trinquete"]      = { mapID = 1413, x = 62.0, y = 39.4 },
+    ["feathermoon"]    = { mapID = 1444, x = 31.0, y = 43.5 },
+    ["nijel's point"]  = { mapID = 1443, x = 66.3, y = 6.6  },
+    ["astranaar"]      = { mapID = 1440, x = 37.0, y = 49.2 },
+    ["auberdine"]      = { mapID = 1439, x = 37.0, y = 44.1 },
+    ["everlook"]       = { mapID = 1452, x = 61.3, y = 38.9 },
+    ["vista eterna"]   = { mapID = 1452, x = 61.3, y = 38.9 },
+    ["light's hope"]   = { mapID = 1423, x = 75.6, y = 52.4 },
+    ["chillwind"]      = { mapID = 1422, x = 42.9, y = 84.4 },
+    ["kargath"]        = { mapID = 1418, x = 2.8,  y = 45.8 },
+    ["grom'gol"]       = { mapID = 1434, x = 31.5, y = 29.7 },
+    ["crossroads"]     = { mapID = 1413, x = 52.0, y = 29.9 },
+    ["el cruce"]       = { mapID = 1413, x = 52.0, y = 29.9 },
+    ["freewind"]       = { mapID = 1441, x = 46.1, y = 51.5 },
+    ["sun rock"]       = { mapID = 1442, x = 47.4, y = 62.1 },
+    ["tarren mill"]    = { mapID = 1424, x = 62.7, y = 19.1 },
+    ["splintertree"]   = { mapID = 1440, x = 73.9, y = 60.6 },
+    ["camp mojache"]   = { mapID = 1444, x = 74.8, y = 45.2 },
+    ["shadowprey"]     = { mapID = 1443, x = 24.1, y = 68.2 },
+    ["trade district"] = { mapID = 1453, x = 60.5, y = 75.4 },
+    ["distrito de mercaderes"] = { mapID = 1453, x = 60.5, y = 75.4 },
+    ["the commons"]    = { mapID = 1455, x = 18.4, y = 51.4 },
+    ["valley of strength"] = { mapID = 1454, x = 54.0, y = 68.4 },
+    ["craftsmen's terrace"] = { mapID = 1457, x = 67.4, y = 15.6 },
+    ["farholde"]       = { mapID = 2548, x = 67.5, y = 80.5 },
+    ["sunnyglade"]     = { mapID = 2548, x = 48.0, y = 74.5 },
+}
+
+local function SaveCurrentHearthBindPos()
+    local bind = GetBindLocation and GetBindLocation()
+    if type(bind) ~= "string" or bind == "" then return end
+    local sub = (GetSubZoneText and GetSubZoneText()) or ""
+    local zone = (GetZoneText and GetZoneText()) or ""
+    local bLow = bind:lower()
+    local matchesNow = (sub ~= "" and sub:lower() == bLow) or (zone ~= "" and zone:lower() == bLow)
+    if not matchesNow then return end
+    if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return end
+    local mapID = C_Map.GetBestMapForUnit("player")
+    if not mapID then return end
+    local pos = C_Map.GetPlayerMapPosition(mapID, "player")
+    if not pos then return end
+    local px, py = pos:GetXY()
+    if px and py and px > 0 and py > 0 and WF.char then
+        WF.char.hearthBind = {
+            name  = bind,
+            mapID = mapID,
+            x     = math.floor(px * 1000 + 0.5) / 10,
+            y     = math.floor(py * 1000 + 0.5) / 10,
+        }
+    end
+end
+
+local hsBindEv = CreateFrame("Frame")
+hsBindEv:RegisterEvent("HEARTHSTONE_BOUND")
+hsBindEv:RegisterEvent("ZONE_CHANGED")
+hsBindEv:RegisterEvent("PLAYER_ENTERING_WORLD")
+hsBindEv:SetScript("OnEvent", function(_, event)
+    if event == "HEARTHSTONE_BOUND" then
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.4, SaveCurrentHearthBindPos)
+        else
+            SaveCurrentHearthBindPos()
+        end
+    else
+        SaveCurrentHearthBindPos()
+    end
+end)
+
+local function ResolveBindCoords(bind)
+    if type(bind) ~= "string" or bind == "" then return nil end
+    local bLow = bind:lower()
+
+    -- 1. Exact saved location on this character (covers every WoW Forever custom inn!)
+    local saved = WF.char and WF.char.hearthBind
+    if saved and saved.name and saved.name:lower() == bLow and saved.mapID and saved.x and saved.y then
+        return saved.mapID, saved.x, saved.y
+    end
+
+    -- 2. Built-in Classic/Forever hubs
+    for key, pt in pairs(KNOWN_BIND_HUBS) do
+        if bLow:find(key, 1, true) then
+            return pt.mapID, pt.x, pt.y
+        end
+    end
+
+    -- 3. Fallback: match bind string against zone map names of indexed innkeepers
+    if Svc.indexReady and Svc.byKind and Svc.byKind["inn"] and WF.Data and WF.Data.GetMapName then
+        local inns = Svc.byKind["inn"]
+        for i = 1, #inns do
+            local inn = inns[i]
+            local mName = WF.Data.GetMapName(inn.mapID)
+            if type(mName) == "string" and mName ~= "" and bLow:find(mName:lower(), 1, true) then
+                return inn.mapID, inn.x, inn.y
+            end
+        end
+    end
+    return nil
+end
+
+-- Returns { bind, savedSec, savedYd, crossCont, mapID } when Hearthstone genuinely beats walking AND flying
+function Svc.EvaluateHearthstoneSavings(targetMapID, targetX, targetY, walkDistYd, flightSavedSec)
+    if not (targetMapID and targetX and targetY) then return nil end
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return nil end
+    if UnitOnTaxi and UnitOnTaxi("player") then return nil end
+    local ready, bind = Svc.GetHearthstoneInfo()
+    if not ready or not bind then return nil end
+
+    -- Never suggest Hearthstone if already inside the bound subzone/inn
+    local sub = (GetSubZoneText and GetSubZoneText()) or ""
+    if sub ~= "" and sub:lower() == bind:lower() then return nil end
+
+    if not (WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.MapToWorld) then return nil end
+    local bMap, bx, by = ResolveBindCoords(bind)
+    if not (bMap and bx and by) then return nil end
+
+    local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+    local tInst, twx, twy = WF.Nav.MapToWorld(targetMapID, targetX, targetY)
+    local bInst, bwx, bwy = WF.Nav.MapToWorld(bMap, bx, by)
+    if not (pInst and pwx and pwy and tInst and twx and twy and bInst and bwx and bwy) then return nil end
+
+    -- Cross-continent win: Hearthstone lands on the target's continent and skips the boat/zeppelin!
+    if pInst ~= tInst and bInst == tInst then
+        local bToT = math.sqrt((twx - bwx) ^ 2 + (twy - bwy) ^ 2)
+        if bToT <= 2500 then
+            return {
+                bind      = bind,
+                savedSec  = 240,
+                savedYd   = math.floor(bToT + 0.5),
+                crossCont = true,
+                mapID     = bMap,
+            }
+        end
+        return nil
+    end
+
+    if pInst ~= tInst or bInst ~= tInst then return nil end
+
+    local playerToBind = math.sqrt((bwx - pwx) ^ 2 + (bwy - pwy) ^ 2)
+    if playerToBind < 450 then return nil end -- already right next to home inn
+
+    local straightDist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
+    local effWalkDist = math.max(walkDistYd or 0, straightDist * 1.18)
+    local bindToTarget = math.sqrt((twx - bwx) ^ 2 + (twy - bwy) ^ 2) * 1.12
+
+    if (effWalkDist - bindToTarget) < 550 then return nil end
+
+    local speed = (GetUnitSpeed and GetUnitSpeed("player")) or 0
+    local pLvl = (UnitLevel and UnitLevel("player")) or 1
+    local groundSpeed = (speed >= 9.0) and speed or ((pLvl >= 40) and 11.2 or 7.0)
+
+    local walkSec = effWalkDist / groundSpeed
+    local bestAltSec = walkSec
+    if flightSavedSec and flightSavedSec > 0 then
+        bestAltSec = math.min(bestAltSec, math.max(15, walkSec - flightSavedSec))
+    end
+    local hsSec = 10 + (bindToTarget / groundSpeed)
+    local savedSec = math.floor(bestAltSec - hsSec + 0.5)
+    if savedSec < 45 then return nil end
+
+    return {
+        bind      = bind,
+        savedSec  = savedSec,
+        savedYd   = math.floor((effWalkDist - bindToTarget) + 0.5),
+        crossCont = false,
+        mapID     = bMap,
+    }
+end
+
 function Svc.EvaluateFlightSavings(walkDistYd, targetMapID, targetX, targetY)
     if not (walkDistYd and walkDistYd >= 900 and targetMapID and targetX and targetY) then return nil end
     if not (WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.MapToWorld) then return nil end

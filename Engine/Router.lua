@@ -841,6 +841,10 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                 })
             end
         else
+            local isDisabledEscort = (WF.db and WF.db.escorts == false)
+                and WF.Engine and WF.Engine.IsQuestEscort
+                and WF.Engine.IsQuestEscort(qId, aq.entry)
+            if not isDisabledEscort then
             local objPt = WF.Engine.ResolveObjectivePoint(qId, mapID, playerLvl, mode, safeMobs)
             if not (objPt and objPt.x and objPt.y) and aq.liveWp and aq.liveWp.mapID == mapID and aq.liveWp.x and aq.liveWp.y then
                 objPt = aq.liveWp
@@ -901,6 +905,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                 crossMapTurnIn   = isCrossTurnIn,
                 turnInMapID      = isCrossTurnIn and fp.mapID or nil,
             })
+            end
         end
         end
     end

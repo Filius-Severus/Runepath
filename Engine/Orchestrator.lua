@@ -1153,8 +1153,22 @@ function Orch.GetDiagString()
     return Orch._lastDiag or "no data"
 end
 
-function Orch.JumpToZone(mapID)
+function Orch.JumpToZone(mapID, abandonFromMapID)
     if not mapID then return false end
+    if abandonFromMapID and abandonFromMapID ~= mapID and WF.Auto and WF.Auto.AbandonIncompleteQuestsInMap then
+        local abandoned, keptReady = WF.Auto.AbandonIncompleteQuestsInMap(abandonFromMapID)
+        local fromName = (WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(abandonFromMapID)) or tostring(abandonFromMapID)
+        if abandoned > 0 then
+            local keptNote = (keptReady > 0)
+                and string.format(WF.L(" (kept %d ready turn-in(s))", " (se conservan %d lista(s) para entregar)"), keptReady)
+                or ""
+            WF.Print(string.format(
+                WF.L("Cleaned %d unfinished quest(s) from |cFFFFFFFF%s|r%s.",
+                     "Limpiadas %d misión(es) sin terminar de |cFFFFFFFF%s|r%s."),
+                abandoned, fromName, keptNote
+            ))
+        end
+    end
     if WF.char then WF.char.orchPinnedMap = mapID end
     Orch.suggestion = nil
     ApplyZoneSwitch(mapID, false)

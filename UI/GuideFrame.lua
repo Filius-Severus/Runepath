@@ -1092,6 +1092,81 @@ local function UpdateQuestItemButton(questID)
     qItemBtn:Show()
 end
 
+-- Dynamic 1-click Hearthstone Secure Button (ONLY shown when using it genuinely saves time!)
+local hsBtn = CreateFrame("Button", "RunepathHearthButton", UIParent, "SecureActionButtonTemplate,BackdropTemplate")
+hsBtn:SetSize(34, 34)
+hsBtn:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", -6, 0)
+hsBtn:SetFrameStrata("MEDIUM")
+hsBtn:RegisterForClicks("AnyUp", "AnyDown")
+hsBtn:SetAttribute("type", "item")
+hsBtn:SetAttribute("item", "item:6948")
+hsBtn:Hide()
+
+local hsIcon = hsBtn:CreateTexture(nil, "ARTWORK")
+hsIcon:SetPoint("TOPLEFT", hsBtn, "TOPLEFT", 3, -3)
+hsIcon:SetPoint("BOTTOMRIGHT", hsBtn, "BOTTOMRIGHT", -3, 3)
+hsIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+hsIcon:SetTexture(((C_Item and C_Item.GetItemIconByID) and C_Item.GetItemIconByID(6948)) or 134414)
+
+local hsTagBg = hsBtn:CreateTexture(nil, "OVERLAY", nil, 1)
+hsTagBg:SetPoint("BOTTOMLEFT", hsBtn, "BOTTOMLEFT", 2, 2)
+hsTagBg:SetPoint("BOTTOMRIGHT", hsBtn, "BOTTOMRIGHT", -2, 2)
+hsTagBg:SetHeight(11)
+hsTagBg:SetColorTexture(0, 0, 0, 0.72)
+
+local hsTag = hsBtn:CreateFontString(nil, "OVERLAY", nil, 2)
+WF.Theme.SetFont(hsTag, 8.5)
+hsTag:SetPoint("CENTER", hsTagBg, "CENTER", 0, 0)
+hsTag:SetTextColor(0.45, 0.96, 0.66)
+
+hsBtn:SetScript("OnEnter", function(self)
+    local info = self._hsInfo
+    local p = WF.Theme.Get()
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(WF.L("Hearthstone", "Piedra de Hogar") .. (info and info.bind and (" -> " .. info.bind) or ""), p.ok[1], p.ok[2], p.ok[3])
+    if info then
+        if info.crossCont then
+            GameTooltip:AddLine(WF.L("Skips boat / zeppelin trip!", "¡Te ahorra el barco / zepelín!"), 0.96, 0.85, 0.45)
+        elseif info.savedSec and info.savedSec >= 60 then
+            GameTooltip:AddLine(string.format(WF.L("Saves ~%dm %ds (%d yd)", "Ahorra ~%dm %ds (%d yd)"),
+                math.floor(info.savedSec / 60), info.savedSec % 60, info.savedYd or 0), 0.92, 0.94, 0.98)
+        elseif info.savedSec and info.savedSec > 0 then
+            GameTooltip:AddLine(string.format(WF.L("Saves ~%ds (%d yd)", "Ahorra ~%ds (%d yd)"),
+                info.savedSec, info.savedYd or 0), 0.92, 0.94, 0.98)
+        end
+    end
+    GameTooltip:AddLine(WF.L("Click to cast Hearthstone", "Clic para usar Piedra de Hogar"), 0.45, 0.92, 0.60)
+    GameTooltip:Show()
+end)
+hsBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+local pendingHsInfo = nil
+local function UpdateHearthButton(info)
+    if InCombatLockdown and InCombatLockdown() then
+        pendingHsInfo = info or false
+        return
+    end
+    pendingHsInfo = nil
+    if not (info and frame:IsShown()) then
+        hsBtn._hsInfo = nil
+        hsBtn:Hide()
+        return
+    end
+    local p = WF.Theme.Get()
+    local glowBdr = p.ok or { 0.35, 0.92, 0.62, 1.0 }
+    WF.Theme.StyleBox(hsBtn, p.header, glowBdr, 0.96)
+    hsBtn._hsInfo = info
+    local mins = math.max(1, math.floor(((info.savedSec or 60) + 30) / 60))
+    hsTag:SetText(info.crossCont and WF.L("PORT", "VIAJE") or ("-" .. mins .. "m"))
+    hsBtn:ClearAllPoints()
+    if qItemBtn:IsShown() then
+        hsBtn:SetPoint("BOTTOM", qItemBtn, "TOP", 0, 5)
+    else
+        hsBtn:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", -6, 0)
+    end
+    hsBtn:Show()
+end
+
 local qItemRegen = CreateFrame("Frame")
 qItemRegen:RegisterEvent("PLAYER_REGEN_ENABLED")
 qItemRegen:RegisterEvent("BAG_UPDATE_DELAYED")
@@ -1099,6 +1174,9 @@ qItemRegen:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_REGEN_ENABLED" then
         if pendingQItemQuest ~= nil then
             UpdateQuestItemButton(pendingQItemQuest or nil)
+        end
+        if pendingHsInfo ~= nil then
+            UpdateHearthButton(pendingHsInfo or nil)
         end
     elseif event == "BAG_UPDATE_DELAYED" and lastQItemQuest then
         UpdateQuestItemButton(lastQItemQuest)
@@ -1618,6 +1696,7 @@ function GF.Refresh()
         offGuideBtn:Hide()
         if GF.HideBottomStrips then GF.HideBottomStrips() end
         UpdateQuestItemButton(nil)
+        UpdateHearthButton(nil)
 
         local tempActive = WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive()
         btnPause:ClearAllPoints()
@@ -1824,7 +1903,17 @@ function GF.Refresh()
         elseif cur.kind == "service" then
             if cur.npcName then
                 local locNpc = (WF.Data and WF.Data.GetLocalizedNPCName) and WF.Data.GetLocalizedNPCName(cur.npcId, cur.npcName) or cur.npcName
-                lines[1] = WF.L("Talk to ", "Hablar con ") .. "|cFFFFFFFF" .. locNpc .. "|r"
+                local svcVerb
+                if cur.service == "boat" then
+                    svcVerb = WF.L("Board boat: ", "Subir al barco: ")
+                elseif cur.service == "zeppelin" then
+                    svcVerb = WF.L("Board zeppelin: ", "Subir al zepelín: ")
+                elseif cur.service == "place" or cur.service == "dungeon" or cur.service == "raid" then
+                    svcVerb = WF.L("Head to ", "Ir a ")
+                else
+                    svcVerb = WF.L("Talk to ", "Hablar con ")
+                end
+                lines[1] = svcVerb .. "|cFFFFFFFF" .. locNpc .. "|r"
             end
         elseif cur.npcName then
             local locNpc = (WF.Data and WF.Data.GetLocalizedNPCName) and WF.Data.GetLocalizedNPCName(cur.npcId, cur.npcName) or cur.npcName
@@ -2082,6 +2171,28 @@ function GF.Refresh()
                 }
             end
         end
+    end
+
+    local hsAdvice = nil
+    if cur and cur.mapID and cur.x and cur.y and not isDead and not onTaxi and not isCurService
+        and WF.Services and WF.Services.EvaluateHearthstoneSavings then
+        hsAdvice = WF.Services.EvaluateHearthstoneSavings(cur.mapID, cur.x, cur.y, N and N.distance or 0, flightSavedSec)
+    end
+    UpdateHearthButton(hsAdvice)
+
+    if hsAdvice and not (N and N.manualTarget) then
+        local saveLabel = hsAdvice.crossCont
+            and WF.L("Skips boat / zeppelin", "Evita barco / zepelín")
+            or string.format(WF.L("Saves ~%dm (%d yd)", "Ahorra ~%dm (%d yd)"),
+                math.max(1, math.floor(((hsAdvice.savedSec or 60) + 30) / 60)), hsAdvice.savedYd or 0)
+        actions[#actions + 1] = {
+            kind   = "hearth",
+            title  = WF.L("Hearthstone saves time!", "¡Piedra de Hogar recomendada!"),
+            sub    = string.format("%s: %s · %s", WF.L("Home", "Hogar"), hsAdvice.bind or "?", saveLabel),
+            btnLbl = WF.L("Show", "Ver"),
+            accent = p.ok,
+            data   = hsAdvice,
+        }
     end
 
     if isOrchActive and not pillManual and not isDead and WF.Orchestrator and WF.Orchestrator.GetWindingDown then
@@ -3384,27 +3495,55 @@ for i = 1, MAX_SHOP_ROWS do
             else
                 WF.Services.Go(act.data.service, act.data.label)
             end
+        elseif act.kind == "hearth" then
+            if hsBtn:IsShown() and WF.Theme and WF.Theme.Anim then
+                WF.Theme.Anim.FlashSweep(hsBtn, { 0.35, 0.96, 0.62 }, 0.65)
+            end
+            WF.Print(WF.L("Click the glowing Hearthstone button on the left of your guide!",
+                          "¡Pulsa el botón iluminado de la Piedra de Hogar a la izquierda de la guía!"))
         elseif act.kind == "winddown" and act.data and act.data.target and act.data.target.mapID then
             local wd = act.data
             local targetName = wd.target.name or "?"
+            local fromMapID = wd.fromMap
+            local fromName = wd.fromName or (fromMapID and WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(fromMapID)) or WF.L("this zone", "esta zona")
             local rem = tonumber(wd.rem) or 0
+            local inc, kept = {}, {}
+            if fromMapID and WF.Auto and WF.Auto.GetIncompleteLocalQuestsForMap then
+                inc, kept = WF.Auto.GetIncompleteLocalQuestsForMap(fromMapID)
+            end
             local msg
-            if rem == 1 then
+            if #inc > 0 then
+                local names = {}
+                for qi = 1, math.min(4, #inc) do
+                    names[#names + 1] = "• " .. tostring(inc[qi].title)
+                end
+                if #inc > 4 then
+                    names[#names + 1] = string.format(WF.L("... and %d more", "... y %d más"), #inc - 4)
+                end
+                local keptNote = (#kept > 0)
+                    and string.format(WF.L("\n|cFF44FF66(Keeping %d completed quest(s) ready to turn in)|r",
+                                           "\n|cFF44FF66(Se conservarán %d lista(s) para entregar)|r"), #kept)
+                    or ""
                 msg = string.format(
-                    WF.L("Leave early and switch to |cFFE0B450%s|r?\n\nYou still have 1 quest left in this zone.",
-                         "¿Salir antes de tiempo e ir a |cFFE0B450%s|r?\n\nAún te queda 1 misión en esta zona."),
-                    targetName
+                    WF.L("Switch to |cFFE0B450%s|r now?\n\nThis will abandon %d unfinished quest(s) from %s:\n%s%s",
+                         "¿Ir ya a |cFFE0B450%s|r?\n\nSe abandonarán %d misión(es) sin terminar de %s:\n%s%s"),
+                    targetName, #inc, fromName, table.concat(names, "\n"), keptNote
+                )
+            elseif rem == 1 then
+                msg = string.format(
+                    WF.L("Leave early and switch to |cFFE0B450%s|r?\n\nYou still have 1 quest left in %s.",
+                         "¿Salir antes de tiempo e ir a |cFFE0B450%s|r?\n\nAún te queda 1 misión en %s."),
+                    targetName, fromName
                 )
             else
                 msg = string.format(
-                    WF.L("Leave early and switch to |cFFE0B450%s|r?\n\nYou still have %d quests left in this zone.",
-                         "¿Salir antes de tiempo e ir a |cFFE0B450%s|r?\n\nAún te quedan %d misiones en esta zona."),
-                    targetName,
-                    rem
+                    WF.L("Leave early and switch to |cFFE0B450%s|r?\n\nYou still have %d quests left in %s.",
+                         "¿Salir antes de tiempo e ir a |cFFE0B450%s|r?\n\nAún te quedan %d misiones en %s."),
+                    targetName, rem, fromName
                 )
             end
             local dlg = StaticPopup_Show("RUNEPATH_WINDDOWN_CONFIRM", msg)
-            if dlg then dlg.data = { mapID = wd.target.mapID } end
+            if dlg then dlg.data = { mapID = wd.target.mapID, fromMapID = fromMapID } end
         elseif act.kind == "shop" and act.data then
             local it = act.data
             if it.sourceKind == "vendor" and it.vendor then
@@ -3444,11 +3583,11 @@ end
 
 StaticPopupDialogs["RUNEPATH_WINDDOWN_CONFIRM"] = {
     text = "%s",
-    button1 = WF.L("Switch now", "Ir ahora"),
+    button1 = WF.L("Switch & clean", "Ir y limpiar"),
     button2 = WF.L("Stay & finish", "Quedarme"),
     OnAccept = function(_, data)
         if data and data.mapID and WF.Orchestrator and WF.Orchestrator.JumpToZone then
-            WF.Orchestrator.JumpToZone(data.mapID)
+            WF.Orchestrator.JumpToZone(data.mapID, data.fromMapID)
         end
     end,
     timeout = 0,

@@ -82,6 +82,8 @@ local ESCORT_QUEST_IDS = {
     [1878]=1,[2742]=1,[2767]=1,[2845]=1,[3367]=1,[3382]=1,[3525]=1,[4245]=1,[4261]=1,[4322]=1,
     [4770]=1,[4901]=1,[4904]=1,[5203]=1,[5321]=1,[5821]=1,[5943]=1,[5944]=1,[6132]=1,[6403]=1,
     [6482]=1,[6523]=1,[6544]=1,[6641]=1,
+    -- WoW Forever custom escort quests (Riverglades)
+    [94861]=1,[94963]=1,
 }
 
 function Engine.IsEscortQuest(q)
@@ -92,7 +94,12 @@ function Engine.IsEscortQuest(q)
         for _, obj in ipairs(q.objectives) do
             if obj.kind == "event" and not obj.target then
                 hasEvent = true
-                break
+                local ot = type(obj.text) == "string" and obj.text:lower() or ""
+                if ot:find("go with ", 1, true) or ot:find("escort ", 1, true)
+                    or ot:find("escape", 1, true) or ot:find("rescue", 1, true)
+                    or ot:find("follow ", 1, true) or ot:find("protect ", 1, true) then
+                    return true
+                end
             end
         end
     end
@@ -101,6 +108,29 @@ function Engine.IsEscortQuest(q)
     if nm:find("escort", 1, true) or nm:find("rescue", 1, true) or nm:find("escape", 1, true)
         or nm:find("protect", 1, true) or nm:find("oox%-") or nm:find("free from", 1, true) then
         return true
+    end
+    return false
+end
+
+function Engine.IsQuestEscort(qId, entry)
+    if entry and entry.isEscort then return true end
+    if qId and ESCORT_QUEST_IDS[qId] then return true end
+    if qId and WF.Data and WF.Data.GetQuest then
+        local q = WF.Data.GetQuest(qId)
+        if q and Engine.IsEscortQuest(q) then return true end
+    end
+    if qId and WF.Data and WF.Data.GetLiveObjectives then
+        local live = WF.Data.GetLiveObjectives(qId)
+        if type(live) == "table" then
+            for _, ln in ipairs(live) do
+                local t = type(ln) == "string" and ln:lower() or ""
+                if (t:find("go with ", 1, true) and (t:find("save ", 1, true) or t:find("rescue ", 1, true) or t:find("escape", 1, true)))
+                    or (t:find("help ", 1, true) and t:find("escape", 1, true))
+                    or (t:find("escort ", 1, true)) then
+                    return true
+                end
+            end
+        end
     end
     return false
 end
@@ -332,11 +362,16 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
                         readyCount = readyCount + 1
                     end
                 else
-                    activeCount = activeCount + 1
-                    activeLocal = activeLocal + 1
-                    local ql = tonumber(entry.level)
-                    if ql and ql >= (playerLvl + 2) then
-                        activeTough = activeTough + 1
+                    local isDisabledEscort = (not includeEscorts) and Engine.IsQuestEscort(qId, entry)
+                    if isDisabledEscort then
+                        hiddenOpt = hiddenOpt + 1
+                    else
+                        activeCount = activeCount + 1
+                        activeLocal = activeLocal + 1
+                        local ql = tonumber(entry.level)
+                        if ql and ql >= (playerLvl + 2) then
+                            activeTough = activeTough + 1
+                        end
                     end
                 end
             end

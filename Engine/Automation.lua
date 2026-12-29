@@ -774,18 +774,23 @@ function Auto.GetOutsideGuideQuests(includeReady)
         end
     end
 
+    local escortsOff = (WF.db and WF.db.escorts == false)
     if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
         local n = C_QuestLog.GetNumQuestLogEntries() or 0
         for i = 1, n do
             local info = C_QuestLog.GetInfo(i)
             if info and not info.isHeader and not info.isHidden and info.questID and not WF.IsSecret(info.questID) then
                 local qId = info.questID
-                if not inGuide[qId] then
-                    local isReady = WF.Engine.IsQuestReadyToTurnIn(qId)
+                local isReady = WF.Engine.IsQuestReadyToTurnIn(qId)
+                local entry = z and z.questById and z.questById[qId]
+                local isFilteredEscort = escortsOff and (not isReady)
+                    and WF.Engine.IsQuestEscort and WF.Engine.IsQuestEscort(qId, entry)
+                if (not inGuide[qId]) or isFilteredEscort then
                     local rec = {
                         id    = qId,
                         title = (info.title and not WF.IsSecret(info.title)) and info.title or WF.Data.GetQuestTitle(qId),
                         ready = isReady,
+                        reason = isFilteredEscort and "escort" or "outside",
                     }
                     if isReady and not includeReady then
                         keptReady[#keptReady + 1] = rec
@@ -797,6 +802,38 @@ function Auto.GetOutsideGuideQuests(includeReady)
         end
     end
     return out, keptReady
+end
+
+function Auto.GetIncompleteLocalQuestsForMap(mapID)
+    local incomplete = {}
+    local keptReady = {}
+    if not mapID or not (WF.Engine and WF.Engine.GetActiveQuestsForMap) then return incomplete, keptReady end
+    local active = WF.Engine.GetActiveQuestsForMap(mapID) or {}
+    for _, aq in ipairs(active) do
+        local qId = aq.id
+        local title = (WF.Data and WF.Data.GetQuestTitle and WF.Data.GetQuestTitle(qId)) or ("Quest #" .. tostring(qId))
+        local rec = { id = qId, title = title, ready = aq.ready }
+        if aq.ready then
+            keptReady[#keptReady + 1] = rec
+        else
+            incomplete[#incomplete + 1] = rec
+        end
+    end
+    return incomplete, keptReady
+end
+
+function Auto.AbandonIncompleteQuestsInMap(mapID)
+    local incomplete, keptReady = Auto.GetIncompleteLocalQuestsForMap(mapID)
+    local abandoned = 0
+    for _, q in ipairs(incomplete) do
+        if C_QuestLog and C_QuestLog.SetSelectedQuest and C_QuestLog.SetAbandonQuest and C_QuestLog.AbandonQuest then
+            pcall(C_QuestLog.SetSelectedQuest, q.id)
+            pcall(C_QuestLog.SetAbandonQuest)
+            pcall(C_QuestLog.AbandonQuest)
+            abandoned = abandoned + 1
+        end
+    end
+    return abandoned, #keptReady
 end
 
 function Auto.PromptAbandonOutsideGuide()
@@ -818,7 +855,8 @@ function Auto.PromptAbandonOutsideGuide()
     for i, q in ipairs(outside) do
         ids[#ids + 1] = q.id
         if i <= 4 then
-            names[#names + 1] = "• " .. tostring(q.title)
+            local tag = (q.reason == "escort") and WF.L(" (escort)", " (escolta)") or ""
+            names[#names + 1] = "• " .. tostring(q.title) .. tag
         end
     end
     if #outside > 4 then

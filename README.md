@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-2.2.1-2ECC71?style=for-the-badge" alt="Version 2.2.1" />
+  <img src="https://img.shields.io/badge/Version-2.2.2-2ECC71?style=for-the-badge" alt="Version 2.2.2" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -31,6 +31,15 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
 <p align="center">
   <img src="assets/Runepath_04_Grimoire_Themes.png" alt="Grimoire and 13 Live Themes" width="900" />
 </p>
+
+---
+
+## What's New in Runepath 2.2.2
+
+- **Smart Hearthstone Advisor &amp; Dynamic 1-Click Button (`RunepathHearthButton`):** Automatically checks whether your Hearthstone (`item:6948`) is ready and genuinely beats **both** walking and flying (or skips a cross-continent boat/zeppelin trip!). Learns custom WoW Forever inn coordinates automatically when you bind or visit your home inn, displays a dynamic combat-safe secure button beside the guide with estimated time saved (`-3m`, `PORT`), and highlights it from the `Action Needed` pill.
+- **Disabled Escort Filtering &amp; Accurate `Wayfinder` Pre-Notice:** Added WoW Forever custom escort IDs (`94861`, `94963`) plus event-objective text detection (`go with`, `escort`, `escape`, `rescue`, `follow`, `protect`). When `Escort Quests` is off, incomplete escorts are no longer counted toward zone work or routed, so the *Almost done* pre-notice fires right on time — and any incomplete escorts already in your log now surface inside `Drop off-guide quests` for 1-click cleanup (while keeping completed turn-ins safe).
+- **Clean Zone-Leave Action (`Switch &amp; clean`):** Clicking `Go Early` on the `Wayfinder` pre-notice now lists the unfinished local quests from the zone you are leaving and abandons them cleanly when you confirm — **always preserving** completed quests ready to turn in (even across continents).
+- **Clear Transport Labels:** Boats, zeppelins, and dungeons/places now display **`Board boat:`**, **`Board zeppelin:`**, and **`Head to`** instead of `Talk to` on the guide card.
 
 ---
 
