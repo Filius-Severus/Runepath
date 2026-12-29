@@ -568,7 +568,7 @@ cardTheme:SetPoint("TOPRIGHT", cardNav, "BOTTOMRIGHT", 0, -8)
 cardTheme:SetHeight(192)
 
 local btnAnimations = WF.Theme.CreatePillSwitch(cardTheme, 146, 20, WF.L("Animations", "Animaciones"))
-btnAnimations:SetPoint("TOPRIGHT", cardTheme, "TOPRIGHT", -10, -4)
+btnAnimations:SetPoint("TOPRIGHT", cardTheme, "TOPRIGHT", -10, -9)
 btnAnimations:SetScript("OnClick", function()
     if WF.db then WF.db.animations = (WF.db.animations == false) end
     RF.Refresh()
@@ -684,7 +684,7 @@ end)
 
 local secTheme = cardTheme:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(secTheme, 10)
-secTheme:SetPoint("TOPLEFT", cardTheme, "TOPLEFT", 12, -8)
+secTheme:SetPoint("TOPLEFT", cardTheme, "TOPLEFT", 12, -13)
 secTheme:SetPoint("RIGHT", btnLanguage, "LEFT", -8, 0)
 secTheme:SetJustifyH("LEFT")
 secTheme:SetWordWrap(false)
@@ -695,7 +695,7 @@ for idx, id in ipairs(WF.Theme.ORDER) do
     local col = (idx - 1) % 4
     local row = math.floor((idx - 1) / 4)
     local b = WF.Theme.CreateButton(cardTheme, 112, 24, WF.Theme.GetName(id))
-    b:SetPoint("TOPLEFT", secTheme, "BOTTOMLEFT", col * 118, -6 - row * 28)
+    b:SetPoint("TOPLEFT", secTheme, "BOTTOMLEFT", col * 118, -10 - row * 28)
     b._themeId = id
 
     -- Live accent color preview swatch dot on left of each theme button

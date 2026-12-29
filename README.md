@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-2.2.4-2ECC71?style=for-the-badge" alt="Version 2.2.4" />
+  <img src="https://img.shields.io/badge/Version-2.3.0-2ECC71?style=for-the-badge" alt="Version 2.3.0" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -31,6 +31,15 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
 <p align="center">
   <img src="assets/Runepath_04_Grimoire_Themes.png" alt="Grimoire and 13 Live Themes" width="900" />
 </p>
+
+---
+
+## What's New in Runepath 2.3.0
+
+- **`ArmoryLens 2.0` — Built-In `Equip:` Stat Scanner &amp; 21 Spec Profiles:** Scans real Classic/Forever item tooltips (EN + ES, cached per `itemLink`) for Crit%, Spell Crit%, Hit%, Spell Hit%, Dodge%, Parry%, Block%, Block Value, Defense, MP5, AP/RAP, Spell Power, Healing, spell schools (Fire/Frost/Shadow/Nature/Arcane), and weapon DPS/Speed. Now features **21 tailored spec profiles** (Warrior Arms/Fury/Tank, Druid Cat/Bear/Balance/Heal, Mage Fire/Frost/Arcane, etc.) with accurate multi-API talent detection (`GetTalentInfo`, `GetSpecialization`, `GetTalentTabInfo`, and full-tree `C_Traits`).
+- **Live Tooltip Upgrade Lines &amp; Clickable Role Pill:** Adds a clean, cached `+X%` / `NEW` (or muted downgrade `%`) line directly on item tooltips across bags, loot, vendors, AH, and chat links. `ArmoryPopup` now shows the active profile as a clickable pill to cycle **`Auto / DPS / Tank / Heal`** live and labels BoE items clearly as **`Bind &amp; Equip`**.
+- **New `/rp armory` Test &amp; Diagnostic Commands:** `/rp armory` (status + detected talents), `/rp armory role &lt;auto|dps|tank|heal&gt;`, `/rp armory scan` (list bag upgrades &amp; scores), `/rp armory test [itemLink]` (full stat breakdown), and `/rp armory demo` (preview upgrade card).
+- **Settings UI Polish:** Improved top spacing and vertical alignment for the `Animations`, `Language`, and `APPEARANCE &amp; THEMES` header row in `/rp` Settings.
 
 ---
 

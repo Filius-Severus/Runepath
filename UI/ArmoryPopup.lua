@@ -38,7 +38,31 @@ local SKIP_ICON = "Interface\\AddOns\\Runepath\\Media\\icon_skip.png"
 local hdrLbl = frame:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(hdrLbl, 9.5)
 hdrLbl:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -8)
-hdrLbl:SetText(WF.L("ARMORY LENS  •  UPGRADE", "ARMORY LENS  •  MEJORA"))
+hdrLbl:SetText(WF.L("ARMORY LENS", "ARMORY LENS"))
+
+-- Clickable role pill (shows active spec profile & cycles Auto -> DPS -> Tank -> Heal)
+local roleBtn = CreateFrame("Button", nil, frame, "BackdropTemplate")
+roleBtn:SetSize(112, 16)
+roleBtn:SetPoint("LEFT", hdrLbl, "RIGHT", 6, 0)
+local roleTxt = roleBtn:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(roleTxt, 8.5)
+roleTxt:SetPoint("CENTER", 0, 0)
+roleBtn:SetScript("OnClick", function()
+    if WF.ArmoryLens and WF.ArmoryLens.CycleRoleOverride then
+        WF.ArmoryLens.CycleRoleOverride()
+        if currentEntry and WF.ArmoryLens.GetProfileLabel then
+            roleTxt:SetText(WF.ArmoryLens.GetProfileLabel())
+        end
+    end
+end)
+roleBtn:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine(WF.L("Evaluation Profile", "Perfil de evaluación"), p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(WF.L("Click to cycle: Auto / DPS / Tank / Heal", "Clic para cambiar: Auto / DPS / Tanque / Healer"), 0.88, 0.90, 0.94)
+    GameTooltip:Show()
+end)
+roleBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 local pctLbl = frame:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(pctLbl, 10.5)
@@ -155,6 +179,11 @@ function Popup.ApplyTheme()
     subLbl:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
     btnEquip:SetActive(true, p.ok)
     btnDismiss:ApplyTheme()
+    WF.Theme.StyleBox(roleBtn, p.surface or p.header, p.border, 0.92)
+    roleTxt:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    if WF.ArmoryLens and WF.ArmoryLens.GetProfileLabel then
+        roleTxt:SetText(WF.ArmoryLens.GetProfileLabel())
+    end
     if currentEntry then ApplyNameColor(p, currentEntry) end
 end
 
@@ -183,6 +212,7 @@ function Popup.ShowEntry(entry, queueCount)
     local qTxt = (queueCount and queueCount > 1) and string.format("  (1/%d)", queueCount) or ""
     subLbl:SetText(WF.Theme.TintInline(slotTxt .. boeTxt .. qTxt))
 
+    btnEquip.label:SetText(entry.isBoE and WF.L("Bind & Equip", "Ligar y equipar") or WF.L("Equip", "Equipar"))
     pctLbl:SetText(entry.pct and entry.pct >= 100 and WF.L("NEW", "NUEVO") or string.format("+%d%%", entry.pct or 0))
     if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(frame, "pop") else frame:Show() end
 end

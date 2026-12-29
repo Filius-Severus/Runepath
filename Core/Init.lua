@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "2.2.4"
+WF.Version = "2.3.0"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -51,6 +51,7 @@ local DEFAULTS = {
     minimapDots      = true,       -- Animated minimap route trail
     atlasLens        = true,       -- Full World Map clustered objective & spawn pins
     armoryLens       = true,       -- Smart class/spec gear upgrade advisor & quest reward scorer
+    armoryRole       = "auto",     -- "auto" | "dps" | "tank" | "heal" override
     trailStyle       = "chevron",  -- "chevron" | "ribbon" | "diamond" | "dash"
     autoAimHere      = true,       -- Silent automatic nearby turn-in/accept prioritization (220 yd)
     hideBlizzTracker = false,      -- Hide Blizzard Objective Tracker cleanly
@@ -371,6 +372,14 @@ SlashCmdList["RUNEPATH"] = function(msg)
         ))
     elseif cmd == "perf" then
         if WF.PerfPrint then WF.PerfPrint() end
+    elseif cmd == "armory" or cmd == "gear" or cmd:sub(1, 7) == "armory " or cmd:sub(1, 5) == "gear " then
+        if WF.ArmoryLens and WF.ArmoryLens.HandleSlash then
+            local rawMsg = (msg or ""):match("^%s*(.-)%s*$") or ""
+            local sub = rawMsg:gsub("^%S+%s*", "")
+            WF.ArmoryLens.HandleSlash(sub)
+        else
+            WF.Print("ArmoryLens is not loaded.")
+        end
     elseif cmd == "dump clear" then
         if WF.db then WF.db._snapshot = nil end
         WF.Print("Diagnostic snapshot cleared from SavedVariables.")
