@@ -1995,7 +1995,25 @@ local function AutoRepairAndSell()
         end
     end
 
-    -- 2. Auto-sell grey junk items (quality == 0)
+    -- 2. Auto-sell grey junk items (quality == 0), NEVER touching quest items or active objective items
+    local activeQuestItems = {}
+    if WF.Data and WF.Data.GetQuest and C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        local nQ = C_QuestLog.GetNumQuestLogEntries() or 0
+        for qi = 1, nQ do
+            local qInfo = C_QuestLog.GetInfo(qi)
+            if qInfo and not qInfo.isHeader and qInfo.questID and not WF.IsSecret(qInfo.questID) then
+                local q = WF.Data.GetQuest(qInfo.questID)
+                if q and type(q.objectives) == "table" then
+                    for _, obj in ipairs(q.objectives) do
+                        if obj.kind == "item" and obj.target then
+                            activeQuestItems[obj.target] = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+
     local soldCopper = 0
     local soldCount = 0
     for bag = 0, 4 do
@@ -2003,17 +2021,24 @@ local function AutoRepairAndSell()
             or (GetContainerNumSlots and GetContainerNumSlots(bag)) or 0
         for slot = 1, numSlots do
             local info = C_Container and C_Container.GetContainerItemInfo and C_Container.GetContainerItemInfo(bag, slot)
-            if info and info.itemID and info.quality == 0 and not info.isLocked then
-                local sellPrice = (C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(info.itemID)))
-                    or (GetItemInfo and select(11, GetItemInfo(info.itemID))) or 0
-                if sellPrice and sellPrice > 0 then
-                    if C_Container.UseContainerItem then
-                        pcall(C_Container.UseContainerItem, bag, slot)
-                    elseif UseContainerItem then
-                        pcall(UseContainerItem, bag, slot)
+            if info and info.itemID and info.quality == 0 and not info.isLocked and not info.hasNoValue then
+                local qBag = C_Container.GetContainerItemQuestInfo and C_Container.GetContainerItemQuestInfo(bag, slot)
+                local isQuestBag = qBag and (qBag.isQuestItem or (qBag.questID ~= nil and qBag.questID > 0))
+                local itemClassID = (C_Item and C_Item.GetItemInfo and select(12, C_Item.GetItemInfo(info.itemID)))
+                    or (GetItemInfo and select(12, GetItemInfo(info.itemID))) or nil
+                local protected = isQuestBag or (itemClassID == 12) or activeQuestItems[info.itemID]
+                if not protected then
+                    local sellPrice = (C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(info.itemID)))
+                        or (GetItemInfo and select(11, GetItemInfo(info.itemID))) or 0
+                    if sellPrice and sellPrice > 0 then
+                        if C_Container.UseContainerItem then
+                            pcall(C_Container.UseContainerItem, bag, slot)
+                        elseif UseContainerItem then
+                            pcall(UseContainerItem, bag, slot)
+                        end
+                        soldCopper = soldCopper + sellPrice * (info.stackCount or 1)
+                        soldCount = soldCount + 1
                     end
-                    soldCopper = soldCopper + sellPrice * (info.stackCount or 1)
-                    soldCount = soldCount + 1
                 end
             end
         end
