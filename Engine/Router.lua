@@ -307,6 +307,36 @@ end
 
 -- Approximate yards per 1% map coordinate (Classic zones average ~35-45 yd per 1%)
 local YARDS_PER_PCT = 40
+local activeScaleX  = YARDS_PER_PCT
+local activeScaleY  = YARDS_PER_PCT
+local mapScaleCache = {}
+
+local function UpdateActiveMapScale(mapID)
+    if not mapID then
+        activeScaleX, activeScaleY = YARDS_PER_PCT, YARDS_PER_PCT
+        return
+    end
+    local cached = mapScaleCache[mapID]
+    if cached then
+        activeScaleX, activeScaleY = cached[1], cached[2]
+        return
+    end
+    if WF.Nav and WF.Nav.MapToWorld then
+        local i0, wx0, wy0 = WF.Nav.MapToWorld(mapID, 0, 0)
+        local ix, wxx, wyx = WF.Nav.MapToWorld(mapID, 100, 0)
+        local iy, wxy, wyy = WF.Nav.MapToWorld(mapID, 0, 100)
+        if i0 and wx0 and wy0 and ix == i0 and wxx and wyx and iy == i0 and wxy and wyy then
+            local sx = math.sqrt((wxx - wx0) ^ 2 + (wyx - wy0) ^ 2) / 100
+            local sy = math.sqrt((wxy - wx0) ^ 2 + (wyy - wy0) ^ 2) / 100
+            if sx >= 5 and sx <= 200 and sy >= 5 and sy <= 200 then
+                mapScaleCache[mapID] = { sx, sy }
+                activeScaleX, activeScaleY = sx, sy
+                return
+            end
+        end
+    end
+    activeScaleX, activeScaleY = YARDS_PER_PCT, YARDS_PER_PCT
+end
 
 local function DistSq(x1, y1, x2, y2)
     if not (x1 and y1 and x2 and y2) then return 1e9 end
@@ -316,7 +346,7 @@ end
 
 local function DistYards(x1, y1, x2, y2)
     if not (x1 and y1 and x2 and y2) then return 99999 end
-    local dx, dy = (x1 - x2) * YARDS_PER_PCT, (y1 - y2) * YARDS_PER_PCT
+    local dx, dy = (x1 - x2) * activeScaleX, (y1 - y2) * activeScaleY
     return math.sqrt(dx * dx + dy * dy)
 end
 
@@ -716,6 +746,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
         WF.Emit("ROUTE_UPDATED")
         return
     end
+    UpdateActiveMapScale(mapID)
 
     local cfg       = WF.db or {}
     local playerLvl = UnitLevel("player") or 1
@@ -1057,11 +1088,20 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
         -- Check if any non-breadcrumb local hub steps remain, and find closest remaining field stop
         local localRemaining = false
         local closestFieldD = math.huge
+        local closestAnyD = math.huge
         local minLoopRank = 999
         for i = 1, #pool do
             local ps = pool[i]
             if ps.isLocalHub and not ps.isBreadcrumb then
                 localRemaining = true
+            end
+            if ps.x and ps.y and not ps.crossMapTurnIn and not (ps.isBreadcrumb and localRemaining) then
+                local ad = DistYards(cx, cy, ps.x, ps.y)
+                if isFirstPick and hasLiveWalkCosts then
+                    local wc = walkCostMap[StepCostKey(ps)]
+                    if type(wc) == "number" and wc > 0 then ad = wc end
+                end
+                if ad < closestAnyD then closestAnyD = ad end
             end
             if ps.kind == "objective" then
                 local fd = DistYards(cx, cy, ps.x, ps.y)
@@ -1220,9 +1260,14 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
 
             -- Anti-jitter hysteresis: once Runepath commits to guiding you toward a turn-in or camp,
             -- keep it locked so walking along a road never makes it change its mind halfway there!
+            -- Safety guard: NEVER let lockBonus drag the player back >380 yd when another real step
+            -- is more than 2x closer (e.g. walking from Steamwheedle Port into Gadgetzan!).
             if isFirstPick and prevTopKey and StepCostKey(s) == prevTopKey then
-                local lockBonus = (s.kind == "turnin") and 480 or (fromWalkCost and 380 or 320)
-                bias = bias - lockBonus
+                local overriddenByCloser = (d > 380 and closestAnyD < d * 0.55)
+                if not overriddenByCloser then
+                    local lockBonus = (s.kind == "turnin") and 480 or (fromWalkCost and 380 or 320)
+                    bias = bias - lockBonus
+                end
             end
 
             local score = d * mult + bias

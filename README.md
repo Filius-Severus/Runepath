@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-2.2.2-2ECC71?style=for-the-badge" alt="Version 2.2.2" />
+  <img src="https://img.shields.io/badge/Version-2.2.3-2ECC71?style=for-the-badge" alt="Version 2.2.3" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -31,6 +31,14 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
 <p align="center">
   <img src="assets/Runepath_04_Grimoire_Themes.png" alt="Grimoire and 13 Live Themes" width="900" />
 </p>
+
+---
+
+## What's New in Runepath 2.2.3
+
+- **True Per-Map Yard Scaling in `Router`:** Replaced the fixed `YARDS_PER_PCT = 40` assumption with exact per-map yard scaling from `WF.Nav.MapToWorld` (cached per zone). Distance scoring and town hub cohesion now stay accurate on large zones like Tanaris (`~71.8 yd/%`), Feralas, Barrens, and Stranglethorn Vale instead of underestimating distances by nearly 2x.
+- **Anti-Backtrack Safety Guard on Hysteresis (`lockBonus`):** Route lock-on can no longer pull players backward (`> 380 yd`) when another valid quest step is more than twice as close (`< 0.55 * d`) — fixing the Steamwheedle Port vs. Gadgetzan flip-flop.
+- **Fresh Route Rebuild on Boat &amp; Flight Arrival:** Forces `Router.Rebuild(false, true)` immediately upon disembarking or entering a new zone before re-evaluating flights, so nearby dock-side pickups are grabbed right away instead of skipped.
 
 ---
 

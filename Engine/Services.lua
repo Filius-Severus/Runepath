@@ -1112,6 +1112,7 @@ local function ApplyNextJourneyStage()
     if j.isAuto or j.resumeGuide then
         Svc.journey = nil
         if WF.Nav and WF.Nav.ClearManualTarget then WF.Nav.ClearManualTarget(true) end
+        if WF.Router and WF.Router.Rebuild then WF.Router.Rebuild(false, true) end
         return
     end
     WF.Nav.SetManualTarget(fin)
@@ -1257,6 +1258,11 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
             local function TryReAutoRoute()
                 if Svc.journey or (WF.Nav and WF.Nav.manualTarget) then return end
                 if UnitOnTaxi and UnitOnTaxi("player") then return end
+                -- Refresh Router from the player's exact landing position FIRST so nearby dock
+                -- pickups (e.g. Steamwheedle Port) beat flying straight past them!
+                if WF.Router and WF.Router.Rebuild then
+                    WF.Router.Rebuild(false, true)
+                end
                 local st = Svc.GetRoutableTargetStep and Svc.GetRoutableTargetStep()
                 if st and Svc.AutoRouteIfFar and Svc.AutoRouteIfFar(st) then
                     if WF.GuideFrame then WF.GuideFrame.Refresh() end
