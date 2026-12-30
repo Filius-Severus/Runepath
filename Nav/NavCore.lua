@@ -905,12 +905,16 @@ driver:SetScript("OnUpdate", function(_, dt)
             local reqFromZ = falling and nil
                 or ((fullRoute ~= nil and (curOffDistSq > 225 or floorMismatchNow)) and liveFloorZ or (liveFloorZ or trackedZ))
             local softZ = (pMap == 1455 and 502.0) or (pMap == 1458 and -42.0) or nil
+            local tgtZ = (type(t.wz) == "number") and t.wz or nil
+            if tgtZ == nil and t.npcId and WF.NpcFloor and WF.NpcFloor.GetTargetZ then
+                tgtZ = WF.NpcFloor.GetTargetZ(t.npcId, pInst, twx, twy)
+            end
             local navOpts = {
                 isOutdoors = isOut,
                 isFlight   = (t.kind == "service" and t.service == "flight"),
                 isDry      = (t.kind == "service" or t.kind == "accept" or t.kind == "turnin"),
                 isCity     = (pMap and WF.Data and WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[pMap]) and true or false,
-                goalZ      = (type(t.wz) == "number") and t.wz or nil,
+                goalZ      = tgtZ,
                 softZ      = softZ,
             }
             if not loggedFirst3DReq then

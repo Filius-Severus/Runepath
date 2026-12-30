@@ -153,6 +153,14 @@ function NpcFloor.GetHint(instID, wx, wy, allowNearbySighting)
     return bestZ
 end
 
+-- Return a reliable single-floor spawn Z for a specific destination NPC (e.g. Flight Masters
+-- on elevated towers like Stormwind's Dungar Longdrink), or nil if missing/multi-floor.
+local TARGET_MATCH_SQ = 25 * 25
+function NpcFloor.GetTargetZ(npcId, instID, wx, wy)
+    if not (npcId and instID and wx and wy) then return nil end
+    return ResolveLevelZ(npcId, instID, wx, wy, TARGET_MATCH_SQ)
+end
+
 function NpcFloor.Clear()
     talkId, talkAt = nil, -1e9
     aimId, aimAt = nil, -1e9

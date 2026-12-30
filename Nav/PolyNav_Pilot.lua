@@ -986,12 +986,29 @@ local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, 
         else
             local lnks = d.links and d.links[p]
             if lnks then
+                local bestEdge, bestLenSq = nil, -1
+                local po = p * d.stride
+                local cnt = d.pcnt[p]
+                local vx, vy = d.vx, d.vy
                 for li = 1, #lnks do
                     local lnk = lnks[li]
                     if lnk.tk == nxt.tk and lnk.tp == nxt.p then
-                        AppendPortal(pL, pR, d, p, lnk.e, nxt.d.pcx[nxt.p], nxt.d.pcy[nxt.p])
-                        break
+                        local e = lnk.e
+                        local lenSq = 0
+                        if e >= 0 and e < cnt then
+                            local v1 = d.pv[po + e + 1]
+                            local v2 = d.pv[po + ((e + 1) % cnt) + 1]
+                            local ex, ey = vx[v2] - vx[v1], vy[v2] - vy[v1]
+                            lenSq = ex * ex + ey * ey
+                        end
+                        if lenSq > bestLenSq then
+                            bestLenSq = lenSq
+                            bestEdge = e
+                        end
                     end
+                end
+                if bestEdge then
+                    AppendPortal(pL, pR, d, p, bestEdge, nxt.d.pcx[nxt.p], nxt.d.pcy[nxt.p])
                 end
             end
         end
