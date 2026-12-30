@@ -159,6 +159,8 @@ f:SetScript("OnUpdate", function(_, dt)
                 local rate = (math.abs(diff) > 1.05) and 4.2 or 7.0
                 local k = 1 - math.exp(-rate * stepDt)
                 dispAngle = dispAngle + diff * k
+                while dispAngle > math.pi do dispAngle = dispAngle - math.pi * 2 end
+                while dispAngle < -math.pi do dispAngle = dispAngle + math.pi * 2 end
             end
         end
         if lastAppliedRot == nil or math.abs(dispAngle - lastAppliedRot) >= 0.008 then
@@ -205,7 +207,18 @@ f:SetScript("OnUpdate", function(_, dt)
         elseif dz and math.abs(dz) >= 8 then
             spCue = string.format(" · %s%d yd", dz > 0 and "+" or "", math.floor(dz + 0.5))
         end
-        local dStr = distYd .. " yd" .. spCue .. etaStr
+        local rk = N.routeKind
+        local stateCue = ""
+        if rk == "computing" then
+            stateCue = " · " .. WF.L("Calc...", "Calc...")
+        elseif rk == "direct" then
+            stateCue = " · " .. WF.L("Direct", "Directo")
+        elseif rk == "reentry" then
+            stateCue = " · " .. WF.L("Re-entry", "Reentrada")
+        elseif rk == "unreachable" then
+            stateCue = " · " .. WF.L("Off-path", "Sin ruta")
+        end
+        local dStr = distYd .. " yd" .. spCue .. stateCue .. etaStr
         if dStr ~= lastDistStr then
             lastDistStr = dStr
             distText:SetText(dStr)
@@ -245,6 +258,8 @@ WF.On("DB_READY", function()
 end)
 
 WF.On("NAV_TARGET_CHANGED", function()
+    dispAngle = nil
+    lastAppliedRot = nil
     Arrow.RefreshVisibility()
 end)
 

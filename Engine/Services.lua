@@ -72,25 +72,65 @@ local AUCTION_HOUSES = {
 -- Cross-continent Boat & Zeppelin hubs (source instID -> target instID, with paired arrival coords)
 local TRANSIT_PORTS = {
     -- Eastern Kingdoms (0) -> Kalimdor (1)
-    { fromInst = 0, toInst = 1, faction = "A", mapID = 1453, x = 21.8, y = 56.9, destMapID = 1439, destX = 30.5, destY = 40.9, kind = "boat",     name = "Stormwind Harbor -> Auberdine" },
-    { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 5.0,  y = 63.5, destMapID = 1445, destX = 71.6, destY = 56.4, kind = "boat",     name = "Menethil Harbor -> Theramore" },
-    { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 4.6,  y = 57.1, destMapID = 1439, destX = 32.4, destY = 43.8, kind = "boat",     name = "Menethil Harbor -> Auberdine" },
-    { fromInst = 0, toInst = 1, faction = "B", mapID = 1434, x = 25.8, y = 73.1, destMapID = 1413, destX = 63.7, destY = 38.6, kind = "boat",     name = "Booty Bay -> Ratchet" },
-    { fromInst = 0, toInst = 1, faction = "B", mapID = 2548, x = 80.6, y = 54.6, destMapID = 1446, destX = 68.6, destY = 23.0, kind = "boat",     name = "Powderfuse Port -> Steamwheedle Port" },
-    { fromInst = 0, toInst = 1, faction = "H", mapID = 1420, x = 60.7, y = 58.8, destMapID = 1411, destX = 50.8, destY = 13.8, kind = "zeppelin", name = "Tirisfal Zeppelin -> Orgrimmar" },
-    { fromInst = 0, toInst = 1, faction = "H", mapID = 1434, x = 31.6, y = 29.1, destMapID = 1411, destX = 50.8, destY = 13.8, kind = "zeppelin", name = "Grom'gol Zeppelin -> Orgrimmar" },
+    { fromInst = 0, toInst = 1, faction = "A", mapID = 1453, x = 21.8, y = 56.9, destMapID = 1439, destX = 30.5, destY = 40.9, kind = "boat",     waitRide = 200, name = "Stormwind Harbor -> Auberdine" },
+    { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 5.0,  y = 63.5, destMapID = 1445, destX = 71.6, destY = 56.4, kind = "boat",     waitRide = 215, name = "Menethil Harbor -> Theramore" },
+    { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 4.6,  y = 57.1, destMapID = 1439, destX = 32.4, destY = 43.8, kind = "boat",     waitRide = 200, name = "Menethil Harbor -> Auberdine" },
+    { fromInst = 0, toInst = 1, faction = "B", mapID = 1434, x = 25.8, y = 73.1, destMapID = 1413, destX = 63.7, destY = 38.6, kind = "boat",     waitRide = 190, name = "Booty Bay -> Ratchet" },
+    { fromInst = 0, toInst = 1, faction = "B", mapID = 2548, x = 80.6, y = 54.6, destMapID = 1446, destX = 68.6, destY = 23.0, kind = "boat",     waitRide = 190, name = "Powderfuse Port -> Steamwheedle Port" },
+    { fromInst = 0, toInst = 1, faction = "H", mapID = 1420, x = 60.7, y = 58.8, destMapID = 1411, destX = 50.8, destY = 13.8, kind = "zeppelin", waitRide = 185, name = "Tirisfal Zeppelin -> Orgrimmar" },
+    { fromInst = 0, toInst = 1, faction = "H", mapID = 1434, x = 31.6, y = 29.1, destMapID = 1411, destX = 50.8, destY = 13.8, kind = "zeppelin", waitRide = 180, name = "Grom'gol Zeppelin -> Orgrimmar" },
     -- Kalimdor (1) -> Eastern Kingdoms (0)
-    { fromInst = 1, toInst = 0, faction = "A", mapID = 1439, x = 30.5, y = 40.9, destMapID = 1453, destX = 21.8, destY = 56.9, kind = "boat",     name = "Auberdine -> Stormwind Harbor" },
-    { fromInst = 1, toInst = 0, faction = "A", mapID = 1439, x = 32.4, y = 43.8, destMapID = 1437, destX = 4.6,  destY = 57.1, kind = "boat",     name = "Auberdine -> Menethil Harbor" },
-    { fromInst = 1, toInst = 0, faction = "A", mapID = 1445, x = 71.6, y = 56.4, destMapID = 1437, destX = 5.0,  destY = 63.5, kind = "boat",     name = "Theramore -> Menethil Harbor" },
-    { fromInst = 1, toInst = 0, faction = "B", mapID = 1413, x = 63.7, y = 38.6, destMapID = 1434, destX = 25.8, destY = 73.1, kind = "boat",     name = "Ratchet -> Booty Bay" },
-    { fromInst = 1, toInst = 0, faction = "B", mapID = 1446, x = 68.6, y = 23.0, destMapID = 2548, destX = 80.6, destY = 54.6, kind = "boat",     name = "Steamwheedle Port -> Powderfuse Port" },
-    { fromInst = 1, toInst = 0, faction = "H", mapID = 1411, x = 50.8, y = 13.8, destMapID = 1420, destX = 60.7, destY = 58.8,
-      altDests = { { mapID = 1434, x = 31.6, y = 29.1 } }, kind = "zeppelin", name = "Orgrimmar Zeppelin -> Undercity / Grom'gol" },
+    { fromInst = 1, toInst = 0, faction = "A", mapID = 1439, x = 30.5, y = 40.9, destMapID = 1453, destX = 21.8, destY = 56.9, kind = "boat",     waitRide = 200, name = "Auberdine -> Stormwind Harbor" },
+    { fromInst = 1, toInst = 0, faction = "A", mapID = 1439, x = 32.4, y = 43.8, destMapID = 1437, destX = 4.6,  destY = 57.1, kind = "boat",     waitRide = 200, name = "Auberdine -> Menethil Harbor" },
+    { fromInst = 1, toInst = 0, faction = "A", mapID = 1445, x = 71.6, y = 56.4, destMapID = 1437, destX = 5.0,  destY = 63.5, kind = "boat",     waitRide = 215, name = "Theramore -> Menethil Harbor" },
+    { fromInst = 1, toInst = 0, faction = "B", mapID = 1413, x = 63.7, y = 38.6, destMapID = 1434, destX = 25.8, destY = 73.1, kind = "boat",     waitRide = 190, name = "Ratchet -> Booty Bay" },
+    { fromInst = 1, toInst = 0, faction = "B", mapID = 1446, x = 68.6, y = 23.0, destMapID = 2548, destX = 80.6, destY = 54.6, kind = "boat",     waitRide = 190, name = "Steamwheedle Port -> Powderfuse Port" },
+    { fromInst = 1, toInst = 0, faction = "H", mapID = 1411, x = 50.8, y = 13.8, destMapID = 1420, destX = 60.7, destY = 58.8, kind = "zeppelin", waitRide = 185, name = "Orgrimmar Zeppelin -> Tirisfal / Undercity" },
+    { fromInst = 1, toInst = 0, faction = "H", mapID = 1411, x = 50.8, y = 13.8, destMapID = 1434, destX = 31.6, destY = 29.1, kind = "zeppelin", waitRide = 180, name = "Orgrimmar Zeppelin -> Grom'gol (STV)" },
 }
 
 function Svc.GetTransitPorts()
     return TRANSIT_PORTS
+end
+
+-- Same-continent island ferries. An island is a world-yard box { wxMin, wxMax, wyMin, wyMax }
+-- measured against the PolyNav mesh (every dry poly reachable from the stronghold lies inside it).
+-- When the player and the target sit on opposite sides, Runepath routes to the dock instead of
+-- drawing a swim line across the sea (NavBug #1: Feathermoon -> The Missing Courier).
+local ISLAND_FERRIES = {
+    {
+        key = "feathermoon", inst = 1, faction = "B",
+        box = { -5075, -4185, 3050, 3750 },
+        island   = { mapID = 1444, x = 31.0, y = 39.9, wx = -4213.9, wy = 3290.0,
+                     en = "Feathermoon Stronghold", es = "Bastión Plumaluna" },
+        mainland = { mapID = 1444, x = 43.3, y = 42.8, wx = -4349.7, wy = 2432.3,
+                     en = "Forgotten Coast", es = "Costa Olvidada" },
+        en = "Feathermoon Ferry", es = "Ferry de Plumaluna",
+    },
+}
+
+local function InFerryBox(f, inst, wx, wy)
+    local b = f.box
+    return (inst == f.inst and wx and wy and wx >= b[1] and wx <= b[2] and wy >= b[3] and wy <= b[4]) and true or false
+end
+
+-- Returns ferry, departureDock, arrivalDock when the trip needs a same-continent ferry.
+function Svc.FindIslandFerry(pInst, pwx, pwy, tInst, twx, twy)
+    if not (pInst and tInst and pInst == tInst and pwx and pwy and twx and twy) then return nil end
+    local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
+    local fc = (fac == "Horde") and "H" or "A"
+    for i = 1, #ISLAND_FERRIES do
+        local f = ISLAND_FERRIES[i]
+        if f.faction == "B" or f.faction == fc then
+            local pIn = InFerryBox(f, pInst, pwx, pwy)
+            local tIn = InFerryBox(f, tInst, twx, twy)
+            if pIn ~= tIn then
+                if pIn then return f, f.island, f.mainland end
+                return f, f.mainland, f.island
+            end
+        end
+    end
+    return nil
 end
 
 -- Classify an NPC's subName (or name for Auctioneers) into service categories
@@ -401,9 +441,13 @@ local function EstimateHopSeconds(fromFM, toFM, straightDist)
             return exact, true
         end
     end
-    -- WoW Classic/Forever gryphons & wyverns fly at ~30.5 yd/s along slightly curved splines (~1.14x)
-    return (straightDist * 1.14) / 30.5, false
+    -- Smooth curved-spline detour ramp (1.14x <= 1200 yd -> ~1.21x at 2500 yd -> 1.24x cap).
+    -- No extra +5s here because EstimateSameContSeconds already adds boarding overhead.
+    local detour = 1.14 + math.min(0.10, math.max(0, ((straightDist or 0) - 1200) / 18000))
+    return ((straightDist or 0) * detour) / 30.5, false
 end
+
+local MIN_FLIGHT_EVAL_YD = 1000
 
 local taxiTimer = CreateFrame("Frame")
 taxiTimer:RegisterEvent("PLAYER_CONTROL_LOST")
@@ -528,21 +572,81 @@ local KNOWN_BIND_HUBS = {
     ["sunnyglade"]     = { mapID = 2548, x = 48.0, y = 74.5 },
 }
 
+local function IsValidZoneMapID(mapID, expectedZoneName)
+    if type(mapID) ~= "number" or (WF.IsSecret and WF.IsSecret(mapID)) then return false end
+    if WF.Data and WF.Data.EXCLUDED_MAPS and WF.Data.EXCLUDED_MAPS[mapID] then return false end
+    local isKnownCity = WF.Data and WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[mapID]
+    if C_Map and C_Map.GetMapInfo then
+        local ok, info = pcall(C_Map.GetMapInfo, mapID)
+        if not (ok and type(info) == "table" and info.mapType ~= nil) then
+            return isKnownCity and true or false -- fail-closed on nil API response
+        end
+        -- Allow Zone (3) and Micro (4, covers starter/custom Forever sub-zone inns), reject World/Continent/Dungeon
+        if info.mapType ~= 3 and info.mapType ~= 4 and not isKnownCity then
+            return false
+        end
+        if type(expectedZoneName) == "string" and expectedZoneName ~= "" and type(info.name) == "string" and info.name ~= "" then
+            local zLow = expectedZoneName:lower()
+            local mLow = info.name:lower()
+            local nameMatches = (mLow == zLow)
+            if (not nameMatches) and info.parentMapID then
+                local okP, pInfo = pcall(C_Map.GetMapInfo, info.parentMapID)
+                if okP and type(pInfo) == "table" and pInfo.mapType == 3 and type(pInfo.name) == "string" and pInfo.name:lower() == zLow then
+                    nameMatches = true
+                end
+            end
+            if not nameMatches then
+                for key, pt in pairs(KNOWN_BIND_HUBS) do
+                    if pt.mapID == mapID and zLow:find(key, 1, true) then
+                        nameMatches = true
+                        break
+                    end
+                end
+            end
+            if not nameMatches then return false end
+        end
+        return true
+    end
+    return isKnownCity and true or false
+end
+
+-- Stable baseline speed for macro Orchestrator scoring (NEVER polluted by Ghost Wolf / Cheetah / Sprint!).
+local function GetBaselineGroundSpeed()
+    local pLvl = (UnitLevel and UnitLevel("player")) or 1
+    return (pLvl >= 40) and 11.2 or 7.0
+end
+
+-- Live ground speed for local Hearthstone / Flight savings right this instant.
+local function GetLiveGroundSpeed()
+    local speed = (GetUnitSpeed and GetUnitSpeed("player")) or 0
+    if WF.IsSecret and WF.IsSecret(speed) then speed = 0 end
+    if type(speed) == "number" and speed >= 9.0 then
+        return speed
+    end
+    if IsMounted and IsMounted() then
+        return 11.2
+    end
+    return GetBaselineGroundSpeed()
+end
+
 local function SaveCurrentHearthBindPos()
     local bind = GetBindLocation and GetBindLocation()
-    if type(bind) ~= "string" or bind == "" then return end
+    if type(bind) ~= "string" or bind == "" or (WF.IsSecret and WF.IsSecret(bind)) then return end
     local sub = (GetSubZoneText and GetSubZoneText()) or ""
     local zone = (GetZoneText and GetZoneText()) or ""
+    if WF.IsSecret and WF.IsSecret(sub) then sub = "" end
+    if WF.IsSecret and WF.IsSecret(zone) then zone = "" end
     local bLow = bind:lower()
     local matchesNow = (sub ~= "" and sub:lower() == bLow) or (zone ~= "" and zone:lower() == bLow)
     if not matchesNow then return end
     if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return end
     local mapID = C_Map.GetBestMapForUnit("player")
-    if not mapID then return end
+    if not IsValidZoneMapID(mapID, zone) then return end
     local pos = C_Map.GetPlayerMapPosition(mapID, "player")
     if not pos then return end
     local px, py = pos:GetXY()
-    if px and py and px > 0 and py > 0 and WF.char then
+    if (WF.IsSecret and (WF.IsSecret(px) or WF.IsSecret(py))) then return end
+    if px and py and px > 0 and px < 1 and py > 0 and py < 1 and WF.char then
         WF.char.hearthBind = {
             name  = bind,
             mapID = mapID,
@@ -557,12 +661,9 @@ hsBindEv:RegisterEvent("HEARTHSTONE_BOUND")
 hsBindEv:RegisterEvent("ZONE_CHANGED")
 hsBindEv:RegisterEvent("PLAYER_ENTERING_WORLD")
 hsBindEv:SetScript("OnEvent", function(_, event)
-    if event == "HEARTHSTONE_BOUND" then
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0.4, SaveCurrentHearthBindPos)
-        else
-            SaveCurrentHearthBindPos()
-        end
+    local delay = (event == "HEARTHSTONE_BOUND") and 0.4 or 0.5
+    if C_Timer and C_Timer.After then
+        C_Timer.After(delay, SaveCurrentHearthBindPos)
     else
         SaveCurrentHearthBindPos()
     end
@@ -573,9 +674,21 @@ local function ResolveBindCoords(bind)
     local bLow = bind:lower()
 
     -- 1. Exact saved location on this character (covers every WoW Forever custom inn!)
+    --    Auto-heal any corrupted continent/non-zone mapID (e.g. Kalimdor 1414 saved as Stormwind).
     local saved = WF.char and WF.char.hearthBind
-    if saved and saved.name and saved.name:lower() == bLow and saved.mapID and saved.x and saved.y then
-        return saved.mapID, saved.x, saved.y
+    if saved then
+        local badHub = false
+        for key, pt in pairs(KNOWN_BIND_HUBS) do
+            if bLow:find(key, 1, true) and pt.mapID ~= saved.mapID then
+                badHub = true
+                break
+            end
+        end
+        if badHub or not IsValidZoneMapID(saved.mapID) then
+            WF.char.hearthBind = nil
+        elseif saved.name and saved.name:lower() == bLow and saved.mapID and saved.x and saved.y then
+            return saved.mapID, saved.x, saved.y
+        end
     end
 
     -- 2. Built-in Classic/Forever hubs
@@ -607,9 +720,15 @@ function Svc.EvaluateHearthstoneSavings(targetMapID, targetX, targetY, walkDistY
     local ready, bind = Svc.GetHearthstoneInfo()
     if not ready or not bind then return nil end
 
-    -- Never suggest Hearthstone if already inside the bound subzone/inn
+    -- Never suggest Hearthstone if already inside the bound subzone/zone/city
     local sub = (GetSubZoneText and GetSubZoneText()) or ""
-    if sub ~= "" and sub:lower() == bind:lower() then return nil end
+    local zone = (GetZoneText and GetZoneText()) or ""
+    if WF.IsSecret and WF.IsSecret(sub) then sub = "" end
+    if WF.IsSecret and WF.IsSecret(zone) then zone = "" end
+    local bLow = bind:lower()
+    if (sub ~= "" and sub:lower() == bLow) or (zone ~= "" and zone:lower() == bLow) then
+        return nil
+    end
 
     if not (WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.MapToWorld) then return nil end
     local bMap, bx, by = ResolveBindCoords(bind)
@@ -646,9 +765,7 @@ function Svc.EvaluateHearthstoneSavings(targetMapID, targetX, targetY, walkDistY
 
     if (effWalkDist - bindToTarget) < 550 then return nil end
 
-    local speed = (GetUnitSpeed and GetUnitSpeed("player")) or 0
-    local pLvl = (UnitLevel and UnitLevel("player")) or 1
-    local groundSpeed = (speed >= 9.0) and speed or ((pLvl >= 40) and 11.2 or 7.0)
+    local groundSpeed = GetLiveGroundSpeed()
 
     local walkSec = effWalkDist / groundSpeed
     local bestAltSec = walkSec
@@ -668,60 +785,6 @@ function Svc.EvaluateHearthstoneSavings(targetMapID, targetX, targetY, walkDistY
     }
 end
 
-function Svc.EvaluateFlightSavings(walkDistYd, targetMapID, targetX, targetY)
-    if not (walkDistYd and walkDistYd >= 900 and targetMapID and targetX and targetY) then return nil end
-    if not (WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.MapToWorld) then return nil end
-    Svc.EnsureIndex()
-    local flights = Svc.byKind["flight"]
-    if not flights or #flights < 2 then return nil end
-
-    local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
-    local tInst, twx, twy = WF.Nav.MapToWorld(targetMapID, targetX, targetY)
-    if not (pInst and pwx and pwy and tInst and twx and twy and pInst == tInst) then return nil end
-
-    local bestStart, bestStartD = nil, math.huge
-    local bestEnd, bestEndD = nil, math.huge
-    local store = GetCharFlightStore()
-    local filterKnown = (store and store.seenCont[pInst] == true) or false
-    for i = 1, #flights do
-        local f = flights[i]
-        if not f.instID then
-            f.instID, f.wx, f.wy = WF.Nav.MapToWorld(f.mapID, f.x, f.y)
-        end
-        if f.instID == pInst and f.wx and f.wy then
-            local ds = math.sqrt((f.wx - pwx) ^ 2 + (f.wy - pwy) ^ 2)
-            if ds < bestStartD then bestStartD, bestStart = ds, f end
-            if (not filterKnown) or (f.id and store.ids[f.id]) then
-                local de = math.sqrt((f.wx - twx) ^ 2 + (f.wy - twy) ^ 2)
-                if de < bestEndD then bestEndD, bestEnd = de, f end
-            end
-        end
-    end
-    if not (bestStart and bestEnd and bestStart ~= bestEnd) then return nil end
-
-    local speed = (GetUnitSpeed and GetUnitSpeed("player")) or 0
-    local pLvl = (UnitLevel and UnitLevel("player")) or 1
-    local groundSpeed = (speed >= 9.0) and speed or ((pLvl >= 40) and 11.2 or 7.0)
-    local flightDist = math.sqrt((bestEnd.wx - bestStart.wx) ^ 2 + (bestEnd.wy - bestStart.wy) ^ 2)
-    local hopSec = EstimateHopSeconds(bestStart, bestEnd, flightDist)
-
-    -- Real Classic/Forever roads wind ~1.18x longer than straight-line distance (plus terrain, rivers & aggro).
-    local straightDist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
-    local effWalkDist = math.max(walkDistYd, straightDist * 1.18)
-    local walkSec = effWalkDist / groundSpeed
-    local flySec  = (bestStartD / groundSpeed) + 4 + hopSec + (bestEndD / groundSpeed)
-    local saved   = math.floor(walkSec - flySec + 0.5)
-    if saved >= 30 then
-        return saved, bestEnd
-    end
-    -- For very long cross-zone trips (>= 2200 yd) when a Flight Master is right nearby (<= 450 yd)
-    -- and the destination Flight Master is meaningfully closer to the quest, always prefer flying over walking.
-    if straightDist >= 2200 and bestStartD <= 450 and bestEndD < straightDist * 0.72 then
-        return math.max(15, saved), bestEnd
-    end
-    return nil
-end
-
 local function EnsureFlightCoords(flights)
     if not (flights and WF.Nav and WF.Nav.MapToWorld) then return end
     for i = 1, #flights do
@@ -732,37 +795,91 @@ local function EnsureFlightCoords(flights)
     end
 end
 
-local function EstimateSameContSeconds(inst, x1, y1, x2, y2, groundSpeed, flights, store)
-    local straightDist = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
-    local walkSec = (straightDist * 1.18) / groundSpeed
+-- Single-source Flight Master pair selector shared by EvaluateFlightSavings, EstimateSameContSeconds,
+-- ApplyNextJourneyStage, and ShouldRepickFlightMaster (zero split-brain!).
+-- Allows an undiscovered departure FM when standing within <= 300 yd of it (always beats trekking back 2,000 yd!).
+local function FindBestFlightPair(inst, x1, y1, x2, y2, flights, store)
+    if not (flights and #flights >= 2) then return nil, math.huge, nil, math.huge, true end
     local filterKnown = (store and store.seenCont and store.seenCont[inst] == true) or false
-    local hasNearFP = true
-
-    if not flights or #flights < 2 then
-        return walkSec, false, hasNearFP
-    end
-
-    local bestStart, bestStartD = nil, math.huge
+    local bestKnownStart, bestKnownStartD = nil, math.huge
+    local bestAnyStart, bestAnyStartD = nil, math.huge
     local bestEnd, bestEndD = nil, math.huge
-    local bestAnyEndD = math.huge
+
     for i = 1, #flights do
         local f = flights[i]
         if f.instID == inst and f.wx and f.wy then
+            local known = (not filterKnown) or (f.id and store.ids[f.id])
             local ds = math.sqrt((f.wx - x1) ^ 2 + (f.wy - y1) ^ 2)
-            if ds < bestStartD and ((not filterKnown) or (f.id and store.ids[f.id])) then
-                bestStartD, bestStart = ds, f
-            end
-            local de = math.sqrt((f.wx - x2) ^ 2 + (f.wy - y2) ^ 2)
-            if de < bestAnyEndD then bestAnyEndD = de end
-            if ((not filterKnown) or (f.id and store.ids[f.id])) and de < bestEndD then
-                bestEndD, bestEnd = de, f
+            if ds < bestAnyStartD then bestAnyStartD, bestAnyStart = ds, f end
+            if known then
+                if ds < bestKnownStartD then bestKnownStartD, bestKnownStart = ds, f end
+                local de = math.sqrt((f.wx - x2) ^ 2 + (f.wy - y2) ^ 2)
+                if de < bestEndD then bestEndD, bestEnd = de, f end
             end
         end
     end
-    if filterKnown then
-        hasNearFP = (bestEndD <= 1400)
+
+    local bestStart, bestStartD = bestKnownStart, bestKnownStartD
+    if bestAnyStart and bestAnyStartD <= 300 and bestAnyStartD < bestKnownStartD then
+        bestStart, bestStartD = bestAnyStart, bestAnyStartD
     end
-    if straightDist < 1000 then
+    local hasNearFP = (not filterKnown) or (bestEndD <= 1400)
+    return bestStart, bestStartD, bestEnd, bestEndD, hasNearFP
+end
+
+function Svc.EvaluateFlightSavings(walkDistYd, targetMapID, targetX, targetY)
+    if not (walkDistYd and walkDistYd >= MIN_FLIGHT_EVAL_YD and targetMapID and targetX and targetY) then return nil end
+    if not (WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.MapToWorld) then return nil end
+    Svc.EnsureIndex()
+    local flights = Svc.byKind["flight"]
+    if not flights or #flights < 2 then return nil end
+    EnsureFlightCoords(flights)
+
+    local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+    local tInst, twx, twy = WF.Nav.MapToWorld(targetMapID, targetX, targetY)
+    if not (pInst and pwx and pwy and tInst and twx and twy and pInst == tInst) then return nil end
+
+    local store = GetCharFlightStore()
+    local bestStart, bestStartD, bestEnd, bestEndD = FindBestFlightPair(pInst, pwx, pwy, twx, twy, flights, store)
+    if not (bestStart and bestEnd and bestStart ~= bestEnd) then return nil end
+
+    local straightDist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
+    -- Adjacency/detour guard: if walking to start + from end covers >= 65% of the trip, walking beats flying!
+    -- Allow long-trip override (>= 2200 yd, nearby FM <= 450 yd, meaningful dest closer) to skip this early exit.
+    local isLongTripOverride = (straightDist >= 2200 and bestStartD <= 450 and bestEndD < straightDist * 0.72)
+    if (not isLongTripOverride) and straightDist > 0 and (bestStartD + bestEndD) >= (straightDist * 0.65) then
+        return nil
+    end
+
+    local groundSpeed = GetLiveGroundSpeed()
+    local flightDist = math.sqrt((bestEnd.wx - bestStart.wx) ^ 2 + (bestEnd.wy - bestStart.wy) ^ 2)
+    local hopSec = EstimateHopSeconds(bestStart, bestEnd, flightDist)
+
+    local effWalkDist = math.max(walkDistYd, straightDist * 1.18)
+    local walkSec = effWalkDist / groundSpeed
+    local flySec  = (bestStartD / groundSpeed) + 6 + hopSec + (bestEndD / groundSpeed)
+    local saved   = math.floor(walkSec - flySec + 0.5)
+    if saved >= 30 then
+        return saved, bestEnd, bestStart
+    end
+    if straightDist >= 2200 and bestStartD <= 450 and bestEndD < straightDist * 0.72 then
+        return math.max(15, saved), bestEnd, bestStart
+    end
+    return nil
+end
+
+local function EstimateSameContSeconds(inst, x1, y1, x2, y2, groundSpeed, flights, store)
+    local straightDist = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
+    local walkSec = (straightDist * 1.18) / groundSpeed
+    if not flights or #flights < 2 then
+        return walkSec, false, true
+    end
+
+    local bestStart, bestStartD, bestEnd, bestEndD, hasNearFP = FindBestFlightPair(inst, x1, y1, x2, y2, flights, store)
+    if straightDist < MIN_FLIGHT_EVAL_YD then
+        return walkSec, false, hasNearFP
+    end
+    if straightDist > 0 and (bestStartD + bestEndD) >= (straightDist * 0.65) then
         return walkSec, false, hasNearFP
     end
     if bestStart and bestEnd and bestStart ~= bestEnd then
@@ -789,8 +906,7 @@ function Svc.EstimateTravelSeconds(fromInst, fromWX, fromWY, toInst, toWX, toWY)
     local flights = Svc.byKind["flight"]
     if flights then EnsureFlightCoords(flights) end
     local store = GetCharFlightStore()
-    local pLvl = (UnitLevel and UnitLevel("player")) or 1
-    local groundSpeed = (pLvl >= 40) and 11.2 or 7.0
+    local groundSpeed = GetBaselineGroundSpeed()
 
     if fromInst == toInst then
         local sec, usedFlight, hasNearFP = EstimateSameContSeconds(fromInst, fromWX, fromWY, toWX, toWY, groundSpeed, flights, store)
@@ -807,7 +923,7 @@ function Svc.EstimateTravelSeconds(fromInst, fromWX, fromWY, toInst, toWX, toWY)
             local sInst, swx, swy = WF.Nav.MapToWorld(port.mapID, port.x, port.y)
             if sInst == fromInst and swx and swy then
                 local leg1Sec, leg1Fly = EstimateSameContSeconds(fromInst, fromWX, fromWY, swx, swy, groundSpeed, flights, store)
-                local waitRide = (port.kind == "zeppelin") and 115 or 135
+                local waitRide = port.waitRide or ((port.kind == "zeppelin") and 195 or 220)
 
                 local function CheckDest(dm, dx, dy)
                     local dInst, dwx, dwy = WF.Nav.MapToWorld(dm, dx, dy)
@@ -997,23 +1113,45 @@ local function FindNearestTransitPort(fromInst, toInst, destWX, destWY)
     local fac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
     local pFacCode = (fac == "Horde") and "H" or "A"
     local _, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+    Svc.EnsureIndex()
+    local flights = Svc.byKind["flight"]
+    if flights then EnsureFlightCoords(flights) end
+    local store = GetCharFlightStore()
+    local groundSpeed = GetBaselineGroundSpeed()
+
     local best, bestScore, bestStartDist = nil, 1e12, 99999
     for _, port in ipairs(TRANSIT_PORTS) do
         if port.fromInst == fromInst and port.toInst == toInst and (port.faction == "B" or port.faction == pFacCode) then
             local inst, wx, wy = WF.Nav.MapToWorld(port.mapID, port.x, port.y)
             if inst == fromInst and wx and wy then
                 local dStart = (pwx and pwy) and math.sqrt((wx - pwx) ^ 2 + (wy - pwy) ^ 2) or 99999
-                local score = dStart
-                if destWX and destWY and port.destMapID and port.destX and port.destY then
-                    local dInst, dwx, dwy = WF.Nav.MapToWorld(port.destMapID, port.destX, port.destY)
-                    if dInst == toInst and dwx and dwy then
-                        score = dStart + math.sqrt((dwx - destWX) ^ 2 + (dwy - destWY) ^ 2)
+                local leg1Sec = (pwx and pwy) and EstimateSameContSeconds(fromInst, pwx, pwy, wx, wy, groundSpeed, flights, store) or (dStart / groundSpeed)
+                local waitRide = port.waitRide or ((port.kind == "zeppelin") and 195 or 220)
+
+                local function CheckArrival(dm, dx, dy)
+                    local total = leg1Sec + waitRide
+                    if destWX and destWY and dm and dx and dy then
+                        local dInst, dwx, dwy = WF.Nav.MapToWorld(dm, dx, dy)
+                        if dInst == toInst and dwx and dwy then
+                            local leg2Sec = EstimateSameContSeconds(toInst, dwx, dwy, destWX, destWY, groundSpeed, flights, store)
+                            total = total + leg2Sec
+                        end
+                    end
+                    if total < bestScore then
+                        bestScore = total
+                        bestStartDist = dStart
+                        best = port
                     end
                 end
-                if score < bestScore then
-                    bestScore = score
-                    bestStartDist = dStart
-                    best = port
+
+                if port.destMapID and port.destX and port.destY then
+                    CheckArrival(port.destMapID, port.destX, port.destY)
+                end
+                if port.altDests then
+                    for j = 1, #port.altDests do
+                        local ad = port.altDests[j]
+                        CheckArrival(ad.mapID, ad.x, ad.y)
+                    end
                 end
             end
         end
@@ -1032,9 +1170,13 @@ local function ApplyNextJourneyStage()
     if pInst and tInst and pInst ~= tInst then
         local port, portDist = FindNearestTransitPort(pInst, tInst, twx, twy)
         if port then
-            local saved = (portDist and portDist >= 900) and Svc.EvaluateFlightSavings(portDist, port.mapID, port.x, port.y) or nil
+            local saved, fmStart = nil, nil
+            if portDist and portDist >= MIN_FLIGHT_EVAL_YD then
+                local _
+                saved, _, fmStart = Svc.EvaluateFlightSavings(portDist, port.mapID, port.x, port.y)
+            end
             if saved and not j.usedFlightToPort then
-                local fm = Svc.FindNearest("flight")
+                local fm = fmStart or Svc.FindNearest("flight")
                 if fm then
                     local portZone = WF.Data.GetMapName(port.mapID)
                     WF.Nav.SetManualTarget({
@@ -1075,9 +1217,10 @@ local function ApplyNextJourneyStage()
     local sameZoneAlready = (curMapNow and fin.mapID and curMapNow == fin.mapID) and true or false
     if not sameZoneAlready and pInst and tInst and pInst == tInst and pwx and pwy and twx and twy and not j.usedFlightSameCont and fin.service ~= "flight" then
         local dist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
-        local saved, fmDest = Svc.EvaluateFlightSavings(dist, fin.mapID, fin.x, fin.y)
+        local saved, fmDest, fmStart = Svc.EvaluateFlightSavings(dist, fin.mapID, fin.x, fin.y)
         if saved then
-            local fm, fmDist = Svc.FindNearest("flight")
+            local fm = fmStart or Svc.FindNearest("flight")
+            local fmDist = (fm and fm.wx and fm.wy) and math.sqrt((fm.wx - pwx) ^ 2 + (fm.wy - pwy) ^ 2) or 9999
             if WF.Log then WF.Log("TRAVEL", string.format("stage:flight fm=%s fmDist=%s destFM=%s dist=%.0f saved=%s", tostring(fm and fm.name), tostring(fmDist and math.floor(fmDist)), tostring(fmDest and fmDest.name), dist, tostring(saved))) end
             if fm and (fmDist or 9999) < dist * 0.45 then
                 local fmZone = (fmDest and fmDest.mapID and WF.Data.GetMapName(fmDest.mapID)) or WF.Data.GetMapName(fin.mapID)
@@ -1107,8 +1250,33 @@ local function ApplyNextJourneyStage()
         end
     end
 
+    -- 2b. Island ferry (same continent, e.g. Feathermoon Stronghold <-> Forgotten Coast): walk to the dock
+    --     instead of swimming across the sea. The ferry ticker advances the journey on arrival.
+    if pInst and tInst and pInst == tInst and Svc.FindIslandFerry then
+        local ferry, dep, arr = Svc.FindIslandFerry(pInst, pwx, pwy, tInst, twx, twy)
+        if ferry then
+            local arrName = WF.L(arr.en, arr.es)
+            local destLabel = (fin.npcName and fin.npcName ~= "") and fin.npcName or (fin.title or arrName)
+            WF.Nav.SetManualTarget({
+                kind    = "service",
+                service = "boat",
+                title   = WF.L("Ferry", "Ferry") .. " -> " .. arrName,
+                npcName = WF.L(ferry.en, ferry.es) .. " (" .. WF.L(dep.en, dep.es) .. ")",
+                mapID   = dep.mapID,
+                x       = dep.x,
+                y       = dep.y,
+                note    = string.format(WF.L("Take the ferry to %s, then continue to %s", "Toma el ferry a %s y luego sigue hacia %s"), arrName, destLabel),
+            })
+            j.stage = "ferry"
+            j.ferry = { f = ferry, dep = dep, arr = arr, startIn = InFerryBox(ferry, pInst, pwx, pwy) }
+            if WF.Log then WF.Log("TRAVEL", "stage:ferry " .. ferry.key .. " -> " .. tostring(arr.en)) end
+            return
+        end
+    end
+
     -- 3. Final leg: direct 3D path to the service NPC (or seamlessly resume live guide if auto-routed or user clicked Flight pill)!
     j.stage = "final"
+    j.ferry = nil
     if j.isAuto or j.resumeGuide then
         Svc.journey = nil
         if WF.Nav and WF.Nav.ClearManualTarget then WF.Nav.ClearManualTarget(true) end
@@ -1166,6 +1334,18 @@ function Svc.AutoRouteIfFar(step)
         dismissedFromMapID   = nil
     end
 
+    -- Island ferry needed (same zone or not): route to the dock instead of a swim line across the sea.
+    if Svc.FindIslandFerry and Svc.FindIslandFerry(pInst, pwx, pwy, tInst, twx, twy) then
+        local ferryKey = "ferry:" .. tostring(pInst) .. ">" .. tostring(step.mapID) .. ":" .. tostring(step.questID)
+        if dismissedAutoZoneKey == ferryKey then
+            if WF.Log then WF.Log("TRAVEL", "skip:dismissed key=" .. ferryKey) end
+            return false
+        end
+        if WF.Log then WF.Log("TRAVEL", "GO ferry map=" .. tostring(curPlayerMap) .. "->" .. tostring(step.mapID)) end
+        lastAutoJourneyKey = ferryKey
+        return Svc.GoToPoint(step, true)
+    end
+
     -- Already inside the destination zone: do the quests here instead of sending player back to the local Flight Master!
     if curPlayerMap and step.mapID and curPlayerMap == step.mapID then
         if dismissedAutoZoneKey and dismissedAutoZoneKey:find(">" .. tostring(step.mapID), 1, true) then
@@ -1173,6 +1353,19 @@ function Svc.AutoRouteIfFar(step)
             dismissedFromMapID   = nil
         end
         if WF.Log then WF.Log("TRAVEL", "skip:sameZone map=" .. tostring(curPlayerMap)) end
+        return false
+    end
+
+    -- Never hijack the player out of a capital city if they have a ready turn-in right here!
+    if curPlayerMap and step.mapID and curPlayerMap ~= step.mapID
+        and WF.Data and WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[curPlayerMap]
+        and Svc.GetCityTurnIn and Svc.GetCityTurnIn(curPlayerMap) then
+        if WF.Log then WF.Log("TRAVEL", "skip:cityReadyTurnIn map=" .. tostring(curPlayerMap)) end
+        return false
+    end
+
+    -- Explicit city turn-in target never triggers cross-zone auto-flight!
+    if step.isLocalCityTurnIn then
         return false
     end
 
@@ -1189,7 +1382,7 @@ function Svc.AutoRouteIfFar(step)
     elseif pwx and pwy and twx and twy then
         local dist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
         dbgDist = math.floor(dist + 0.5)
-        if dist >= 1000 then
+        if dist >= MIN_FLIGHT_EVAL_YD then
             local routeDist = (WF.Nav and WF.Nav.target and WF.Nav.target.questID == step.questID
                 and WF.Nav.target.mapID == step.mapID and WF.Nav.distance) or 0
             local effDist = math.max(dist * 1.18, routeDist)
@@ -1313,7 +1506,19 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
                 local curFmInst, curFmWX, curFmWY = WF.Nav.MapToWorld(mt.mapID, mt.x, mt.y)
                 if curFmInst ~= pInst then return true end
                 local curFmDist = (curFmWX and curFmWY) and math.sqrt((curFmWX - pwx) ^ 2 + (curFmWY - pwy) ^ 2) or math.huge
-                local bestFM, bestFMDist = Svc.FindNearest("flight")
+                local bestFM, bestFMDist = nil, math.huge
+                local flights = Svc.byKind and Svc.byKind["flight"]
+                local repickTgt = (jNow.stage == "flight_to_port" and jNow.port) or jNow.finalStep
+                if flights and #flights >= 2 and repickTgt and repickTgt.mapID and repickTgt.x and repickTgt.y then
+                    EnsureFlightCoords(flights)
+                    local ftInst, ftwx, ftwy = WF.Nav.MapToWorld(repickTgt.mapID, repickTgt.x, repickTgt.y)
+                    if ftInst == pInst and ftwx and ftwy then
+                        bestFM, bestFMDist = FindBestFlightPair(pInst, pwx, pwy, ftwx, ftwy, flights, GetCharFlightStore())
+                    end
+                end
+                if not bestFM then
+                    bestFM, bestFMDist = Svc.FindNearest("flight")
+                end
                 if bestFM and bestFM.id ~= mt.npcId and bestFMDist < curFmDist * 0.65 and (curFmDist - bestFMDist) >= 250 then
                     return true
                 end
@@ -1375,6 +1580,28 @@ journeyWatcher:SetScript("OnEvent", function(_, event)
     end
 end)
 
+-- Ferry rides fire no zone/control events, so poll once per second while a ferry stage is active.
+local function FerryTick()
+    local j = Svc.journey
+    if not (j and j.stage == "ferry" and j.ferry and WF.Nav and WF.Nav.manualTarget) then return end
+    local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+    if not (pInst and pwx and pwy) then return end
+    local fr = j.ferry
+    local dArr = math.sqrt((fr.arr.wx - pwx) ^ 2 + (fr.arr.wy - pwy) ^ 2)
+    local dDep = math.sqrt((fr.dep.wx - pwx) ^ 2 + (fr.dep.wy - pwy) ^ 2)
+    local sideNow = InFerryBox(fr.f, pInst, pwx, pwy)
+    local swimming = (IsSwimming and IsSwimming()) and true or false
+    if dArr <= 120 or (sideNow ~= fr.startIn and not swimming and dDep > 250) then
+        if WF.Log then WF.Log("TRAVEL", string.format("ferry:arrived %s dArr=%.0f dDep=%.0f", fr.f.key, dArr, dDep)) end
+        ApplyNextJourneyStage()
+        if WF.Nav.RequestRecompute then WF.Nav.RequestRecompute() end
+        if WF.GuideFrame then WF.GuideFrame.Refresh() end
+    end
+end
+if C_Timer and C_Timer.NewTicker then
+    C_Timer.NewTicker(1.0, FerryTick)
+end
+
 function Svc.GoToPoint(step, isAuto, resumeGuideOnFinish)
     if not (step and step.mapID and step.x and step.y) then return false end
     if WF.SPFBridge and WF.SPFBridge.IsGuiding and WF.SPFBridge.IsGuiding() then
@@ -1399,9 +1626,133 @@ function Svc.GoToPoint(step, isAuto, resumeGuideOnFinish)
     return true
 end
 
+-- Session-scoped dismissed city turn-ins so players can click Skip and immediately fly out!
+local dismissedCityTurnIns = {} -- [mapID] = { [questID] = true }
+local lastCityMapSeen = nil
+
+function Svc.DismissCityTurnIn(mapID, questID)
+    if not (mapID and questID) then return end
+    local bucket = dismissedCityTurnIns[mapID]
+    if not bucket then bucket = {}; dismissedCityTurnIns[mapID] = bucket end
+    bucket[questID] = true
+    if WF.Data and WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[mapID] then
+        lastCityMapSeen = mapID
+    end
+end
+
+function Svc.DismissAllCityTurnIns(mapID)
+    if not (mapID and WF.Data and WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[mapID]) then return end
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then return end
+    local bucket = dismissedCityTurnIns[mapID]
+    if not bucket then bucket = {}; dismissedCityTurnIns[mapID] = bucket end
+    local num = C_QuestLog.GetNumQuestLogEntries() or 0
+    for i = 1, num do
+        local info = C_QuestLog.GetInfo(i)
+        if info and not info.isHeader and not info.isHidden and info.questID and not (WF.IsSecret and WF.IsSecret(info.questID)) then
+            -- Only dismiss quests that are ACTUALLY ready right now so incomplete city turn-ins still surface later!
+            if WF.Engine and WF.Engine.IsQuestReadyToTurnIn and WF.Engine.IsQuestReadyToTurnIn(info.questID) then
+                bucket[info.questID] = true
+            end
+        end
+    end
+    lastCityMapSeen = mapID
+end
+
+-- Clear dismissed city turn-ins when leaving that city so returning later surfaces them cleanly again
+local cityClearEv = CreateFrame("Frame")
+cityClearEv:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+cityClearEv:RegisterEvent("PLAYER_ENTERING_WORLD")
+cityClearEv:SetScript("OnEvent", function()
+    local cur = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil
+    if lastCityMapSeen and cur and cur ~= lastCityMapSeen then
+        dismissedCityTurnIns[lastCityMapSeen] = nil
+    end
+    if cur and WF.Data and WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[cur] then
+        lastCityMapSeen = cur
+    elseif cur then
+        lastCityMapSeen = nil
+    end
+end)
+
+-- Opportunistic ready turn-in detector for capital cities (single source of truth for NavCore,
+-- GuideFrame, JumpToZone & AutoRouteIfFar). Skips skippedQuests & dismissedCityTurnIns,
+-- uses GetLiveQuestMapPoint fallback, and returns the NEAREST ready turn-in (tie-break: highest XP).
+function Svc.GetCityTurnIn(targetMapID)
+    local curMap = targetMapID or (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player"))
+    if not (curMap and WF.Data and WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[curMap]) then
+        return nil
+    end
+    if not (WF.Data.GetQuest and WF.Data.ResolveEntityPoint and WF.Engine and WF.Engine.IsQuestReadyToTurnIn) then
+        return nil
+    end
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then
+        return nil
+    end
+    local dismissed = dismissedCityTurnIns[curMap]
+    local skipped = WF.char and WF.char.skippedQuests
+    local pInst, pwx, pwy = nil, nil, nil
+    if WF.Nav and WF.Nav.GetPlayerWorldPos then
+        pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+    end
+
+    local best, bestDist, bestXP = nil, math.huge, -1
+    local num = C_QuestLog.GetNumQuestLogEntries() or 0
+    for i = 1, num do
+        local info = C_QuestLog.GetInfo(i)
+        if info and not info.isHeader and not info.isHidden and info.questID and not (WF.IsSecret and WF.IsSecret(info.questID)) then
+            local qId = info.questID
+            if (not (skipped and skipped[qId])) and (not (dismissed and dismissed[qId])) and WF.Engine.IsQuestReadyToTurnIn(qId) then
+                local fp = (WF.Data.GetLiveQuestMapPoint and WF.Data.GetLiveQuestMapPoint(qId, curMap)) or nil
+                local q = WF.Data.GetQuest(qId)
+                if (not fp) and q and q.finish then
+                    fp = WF.Data.ResolveEntityPoint(q.finish, curMap)
+                elseif fp and (not fp.name) and q and q.finish then
+                    local ep = WF.Data.ResolveEntityPoint(q.finish, curMap)
+                    if ep and ep.name then
+                        fp.name = ep.name
+                    end
+                end
+                if fp and fp.mapID == curMap and fp.x and fp.y then
+                    local dist = 99999
+                    if pInst and pwx and pwy and WF.Nav and WF.Nav.MapToWorld then
+                        local fInst, fwx, fwy = WF.Nav.MapToWorld(curMap, fp.x, fp.y)
+                        if fInst == pInst and fwx and fwy then
+                            dist = math.sqrt((fwx - pwx) ^ 2 + (fwy - pwy) ^ 2)
+                        end
+                    end
+                    local xp = (q and tonumber(q.xp)) or 0
+                    if dist < bestDist - 1 or (math.abs(dist - bestDist) <= 1 and xp > bestXP) then
+                        bestDist, bestXP = dist, xp
+                        best = {
+                            kind              = "turnin",
+                            questID           = qId,
+                            title             = (WF.Data.GetQuestTitle and WF.Data.GetQuestTitle(qId)) or info.title or ("Quest #" .. tostring(qId)),
+                            level             = tonumber(info.level) or (q and tonumber(q.level)) or nil,
+                            mapID             = curMap,
+                            x                 = fp.x,
+                            y                 = fp.y,
+                            npcName           = fp.name,
+                            npcId             = fp.id,
+                            inZone            = true,
+                            isLocalCityTurnIn = true,
+                        }
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+Svc.FindLocalReadyTurnIn = Svc.GetCityTurnIn
+
 local function GetRoutableTargetStep()
+    local curMap = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil
+    if curMap and WF.Data and WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[curMap] then
+        local cityTurnIn = Svc.GetCityTurnIn(curMap)
+        if cityTurnIn then return cityTurnIn end
+    end
     local nt = WF.Nav and WF.Nav.target
-    if nt and nt.kind ~= "service" and nt.kind ~= "corpse" and nt.mapID and nt.x and nt.y then
+    if nt and (not nt.isLocalCityTurnIn) and nt.kind ~= "service" and nt.kind ~= "corpse" and nt.mapID and nt.x and nt.y then
         return nt
     end
     local steps = WF.Router and WF.Router.steps
@@ -1429,6 +1780,7 @@ WF.On("ROUTE_UPDATED", function()
         Svc.EnsureIndexAsync()
         return
     end
+    if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
     local st = GetRoutableTargetStep()
     if st then Svc.AutoRouteIfFar(st) end
 end)

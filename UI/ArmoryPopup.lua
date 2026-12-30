@@ -80,8 +80,13 @@ iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 iconBtn:SetScript("OnEnter", function(self)
     if not currentEntry then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    if currentEntry.bag and currentEntry.slot and GameTooltip.SetBagItem then
-        GameTooltip:SetBagItem(currentEntry.bag, currentEntry.slot)
+    local liveBag, liveSlot = currentEntry.bag, currentEntry.slot
+    if currentEntry.itemID and WF.ArmoryLens and WF.ArmoryLens.FindItemInBags then
+        local b, s = WF.ArmoryLens.FindItemInBags(currentEntry.itemID)
+        if b and s then liveBag, liveSlot = b, s end
+    end
+    if liveBag and liveSlot and GameTooltip.SetBagItem then
+        GameTooltip:SetBagItem(liveBag, liveSlot)
     elseif currentEntry.link and GameTooltip.SetHyperlink then
         GameTooltip:SetHyperlink(currentEntry.link)
     end

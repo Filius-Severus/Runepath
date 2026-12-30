@@ -134,6 +134,11 @@ local function AppendStepTooltipBlock(step, p)
                 and WF.L("Elite enemies nearby — caution!", "Enemigos élite en esta zona — ¡precaución!")
                 or  WF.L("High-level enemies nearby — caution!", "Enemigos de nivel alto — ¡precaución!")
             GameTooltip:AddLine(warnTxt, p.danger[1], p.danger[2], p.danger[3])
+        elseif step.hasRareOverLevel then
+            GameTooltip:AddLine(
+                WF.L("Heads up: a high-level rare patrols here.", "Aviso: patrulla un rare de nivel alto aquí."),
+                1.00, 0.78, 0.30
+            )
         end
         local starIco = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:12:12:0:0|t "
         if step.isComboSpot then
@@ -593,11 +598,13 @@ local function ProjectWorldToCanvas(instID, wx, wy, mapIDHint, w, h, isOpenMap, 
 end
 
 -- Draw curved Runepath Atlas route polyline on the big World Map (M)
+-- Respects 5-tier routeKind honesty and breaks unprojected/off-canvas gaps into separate runs (ZERO fake shortcuts!).
 local function DrawWorldTrail(w, h, invScale, isOpenMap, O, shownMapID, p)
     local N = WF.Nav
     local t = N and N.target
     local pts = N and N.polyline
-    if not (t and pts and #pts >= 2) then
+    local rk = N and N.routeKind
+    if (rk == "computing" or rk == "unreachable") or not (t and pts and #pts >= 2) then
         HideTrail()
         return
     end
@@ -612,40 +619,64 @@ local function DrawWorldTrail(w, h, invScale, isOpenMap, O, shownMapID, p)
     local cOk  = p.isLight and { 0.36, 0.90, 0.56, 1.00 } or p.ok
     local col = (t.kind == "turnin") and cOk or cAcc
     local style = (WF.db and WF.db.trailStyle) or "chevron"
+    local fbLvl = (N and N.fallbackLevel) or 0
+    local isDirectLike = (rk == "direct" or rk == "reentry" or (N.isProvisional and rk ~= "atlas"))
+    local isAtlas = (rk == "atlas")
+    local isDegraded3D = (rk == "3d") and (fbLvl > 0 or N.complete == false)
+    local effStyle = isDirectLike and "diamond" or ((isAtlas and style == "ribbon") and "dash" or style)
+    local sizeMul = isDirectLike and 0.70 or (isAtlas and 0.85 or (isDegraded3D and 0.95 or 1.0))
+    local spaceMul = isDirectLike and 1.60 or (isAtlas and 1.25 or (isDegraded3D and 1.25 or 1.0))
+    local alpha = isDirectLike and 0.42 or (isAtlas and 0.62 or (isDegraded3D and 0.72 or 0.96))
 
-    -- Project polyline vertices onto canvas
-    local cPts = {}
+    -- Build contiguous in-canvas runs so unprojected/off-canvas gaps NEVER bridge mountains/oceans!
+    local runs, curRun = {}, nil
+    local hasAny = false
     for i = 1, #pts do
         local cx, cy = ProjectWorldToCanvas(pInst, pts[i].wx, pts[i].wy, t.mapID, w, h, isOpenMap, O, shownMapID)
-        if cx and cy then
-            cPts[#cPts + 1] = { x = cx, y = cy }
+        local inBounds = (cx and cy and cx >= -4 and cx <= (w + 4) and cy <= 4 and cy >= -(h + 4))
+        if inBounds then
+            if not curRun then
+                curRun = {}
+                runs[#runs + 1] = curRun
+            end
+            curRun[#curRun + 1] = { x = cx, y = cy }
+            hasAny = true
+            -- Break run right after a jump departure vertex so teleports/drops never draw straight chords
+            if pts[i].jump then
+                curRun = nil
+            end
+        else
+            curRun = nil
         end
     end
-    if #cPts < 2 then
+    if not hasAny then
         HideTrail()
         return
     end
 
-    if style == "ribbon" then
+    if effStyle == "ribbon" then
         for i = 1, MAX_TRAIL_MARKS do
             trailMarks[i].sh:Hide()
             trailMarks[i].cr:Hide()
         end
         local lIdx = 0
-        for i = 1, #cPts - 1 do
-            if lIdx < MAX_TRAIL_LINES then
-                lIdx = lIdx + 1
-                local l = trailLines[lIdx]
-                l.bg:SetThickness(math.max(1.5, 4.5 * invScale))
-                l.bg:SetStartPoint("TOPLEFT", overlay, cPts[i].x, cPts[i].y)
-                l.bg:SetEndPoint("TOPLEFT", overlay, cPts[i + 1].x, cPts[i + 1].y)
-                l.bg:Show()
+        for ri = 1, #runs do
+            local r = runs[ri]
+            for i = 1, #r - 1 do
+                if lIdx < MAX_TRAIL_LINES then
+                    lIdx = lIdx + 1
+                    local l = trailLines[lIdx]
+                    l.bg:SetThickness(math.max(1.5, 4.5 * invScale))
+                    l.bg:SetStartPoint("TOPLEFT", overlay, r[i].x, r[i].y)
+                    l.bg:SetEndPoint("TOPLEFT", overlay, r[i + 1].x, r[i + 1].y)
+                    l.bg:Show()
 
-                l.fg:SetThickness(math.max(1.0, 2.4 * invScale))
-                l.fg:SetColorTexture(col[1], col[2], col[3], 0.94)
-                l.fg:SetStartPoint("TOPLEFT", overlay, cPts[i].x, cPts[i].y)
-                l.fg:SetEndPoint("TOPLEFT", overlay, cPts[i + 1].x, cPts[i + 1].y)
-                l.fg:Show()
+                    l.fg:SetThickness(math.max(1.0, 2.4 * invScale))
+                    l.fg:SetColorTexture(col[1], col[2], col[3], math.min(0.94, alpha))
+                    l.fg:SetStartPoint("TOPLEFT", overlay, r[i].x, r[i].y)
+                    l.fg:SetEndPoint("TOPLEFT", overlay, r[i + 1].x, r[i + 1].y)
+                    l.fg:Show()
+                end
             end
         end
         for i = lIdx + 1, MAX_TRAIL_LINES do
@@ -658,63 +689,69 @@ local function DrawWorldTrail(w, h, invScale, isOpenMap, O, shownMapID, p)
             trailLines[i].fg:Hide()
         end
         local tex, sz, shSz, useRot
-        if style == "diamond" then
-            tex, sz, shSz, useRot = TEX_DIAMOND, 8 * invScale, 11 * invScale, false
-        elseif style == "dash" then
-            tex, sz, shSz, useRot = TEX_DASH, 9 * invScale, 12 * invScale, true
+        if effStyle == "diamond" then
+            tex, sz, shSz, useRot = TEX_DIAMOND, 8 * sizeMul * invScale, 11 * sizeMul * invScale, false
+        elseif effStyle == "dash" then
+            tex, sz, shSz, useRot = TEX_DASH, 9 * sizeMul * invScale, 12 * sizeMul * invScale, true
         else
-            tex, sz, shSz, useRot = TEX_CHEVRON, 10 * invScale, 13 * invScale, true
+            tex, sz, shSz, useRot = TEX_CHEVRON, 10 * sizeMul * invScale, 13 * sizeMul * invScale, true
         end
 
-        local spacing = 14 * invScale
+        local spacing = 14 * spaceMul * invScale
         local totalPx = 0
-        for i = 1, #cPts - 1 do
-            local dx = cPts[i + 1].x - cPts[i].x
-            local dy = cPts[i + 1].y - cPts[i].y
-            totalPx = totalPx + math.sqrt(dx * dx + dy * dy)
+        for ri = 1, #runs do
+            local r = runs[ri]
+            for i = 1, #r - 1 do
+                local dx = r[i + 1].x - r[i].x
+                local dy = r[i + 1].y - r[i].y
+                totalPx = totalPx + math.sqrt(dx * dx + dy * dy)
+            end
         end
-        -- Auto-expand spacing on long detours so the entire route reaches the destination pin (never cut off mid-air!)
         local maxSlots = MAX_TRAIL_MARKS - 2
         if maxSlots > 0 and (totalPx / spacing) > maxSlots then
             spacing = totalPx / maxSlots
         end
         local mIdx = 0
-        local carry = math.min(10 * invScale, spacing * 0.5)
 
-        for i = 1, #cPts - 1 do
-            local x1, y1 = cPts[i].x, cPts[i].y
-            local x2, y2 = cPts[i + 1].x, cPts[i + 1].y
-            local dx, dy = x2 - x1, y2 - y1
-            local segLen = math.sqrt(dx * dx + dy * dy)
-            if segLen > 0.5 then
-                local dirX, dirY = dx / segLen, dy / segLen
-                local rot = useRot and math.atan2(-dirX, dirY) or 0
-                local pos = carry
-                while pos <= segLen and mIdx < MAX_TRAIL_MARKS do
-                    mIdx = mIdx + 1
-                    local m = trailMarks[mIdx]
-                    local px = x1 + dirX * pos
-                    local py = y1 + dirY * pos
+        for ri = 1, #runs do
+            local r = runs[ri]
+            local carry = math.min(10 * invScale, spacing * 0.5)
+            for i = 1, #r - 1 do
+                local x1, y1 = r[i].x, r[i].y
+                local x2, y2 = r[i + 1].x, r[i + 1].y
+                local dx, dy = x2 - x1, y2 - y1
+                local segLen = math.sqrt(dx * dx + dy * dy)
+                if segLen > 0.5 then
+                    local dirX, dirY = dx / segLen, dy / segLen
+                    local rot = useRot and math.atan2(-dirX, dirY) or 0
+                    local pos = carry
+                    while pos <= segLen and mIdx < MAX_TRAIL_MARKS do
+                        mIdx = mIdx + 1
+                        local m = trailMarks[mIdx]
+                        local px = x1 + dirX * pos
+                        local py = y1 + dirY * pos
 
-                    m.sh:SetTexture(tex)
-                    m.sh:SetSize(shSz, shSz)
-                    m.sh:SetRotation(rot)
-                    m.sh:ClearAllPoints()
-                    m.sh:SetPoint("CENTER", overlay, "TOPLEFT", px, py)
-                    m.sh:SetVertexColor(0, 0, 0, 0.78)
-                    m.sh:Show()
+                        m.sh:SetTexture(tex)
+                        m.sh:SetSize(shSz, shSz)
+                        m.sh:SetRotation(rot)
+                        m.sh:ClearAllPoints()
+                        m.sh:SetPoint("CENTER", overlay, "TOPLEFT", px, py)
+                        m.sh:SetVertexColor(0, 0, 0, 0.78 * alpha)
+                        m.sh:Show()
 
-                    m.cr:SetTexture(tex)
-                    m.cr:SetSize(sz, sz)
-                    m.cr:SetRotation(rot)
-                    m.cr:ClearAllPoints()
-                    m.cr:SetPoint("CENTER", overlay, "TOPLEFT", px, py)
-                    m.cr:SetVertexColor(col[1], col[2], col[3], 0.96)
-                    m.cr:Show()
+                        m.cr:SetTexture(tex)
+                        m.cr:SetSize(sz, sz)
+                        m.cr:SetRotation(rot)
+                        m.cr:ClearAllPoints()
+                        m.cr:SetPoint("CENTER", overlay, "TOPLEFT", px, py)
+                        m.cr:SetVertexColor(col[1], col[2], col[3], alpha)
+                        m.cr:Show()
 
-                    pos = pos + spacing
+                        pos = pos + spacing
+                    end
+                    carry = pos - segLen
                 end
-                carry = pos - segLen
+                if mIdx >= MAX_TRAIL_MARKS then break end
             end
             if mIdx >= MAX_TRAIL_MARKS then break end
         end
@@ -875,8 +912,9 @@ function WMT.Draw()
     local t = N and N.target
     local pinBaseLvl = math.max((overlay:GetFrameLevel() or 50) + 100, 2300)
 
-    -- 0. Draw curved Runepath Atlas route trail on the big map!
-    if showTrail then
+    -- 0. Draw curved Runepath Atlas route trail on the big map! (respects routePaused matching MinimapTrail)
+    local isPaused = WF.db and WF.db.routePaused and not (WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive())
+    if showTrail and not isPaused then
         DrawWorldTrail(w, h, invScale, isOpenMap, O, shownMapID, p)
     else
         HideTrail()
@@ -1189,9 +1227,11 @@ end
 
 local acc = 0
 local hoverForced = false
+local lastTrailDirtyKey = nil
 local watcher = CreateFrame("Frame")
 watcher:SetScript("OnUpdate", function(_, dt)
     if not (WorldMapFrame and WorldMapFrame:IsShown()) then
+        lastTrailDirtyKey = nil
         if hoverForced then
             hoverForced = false
             if GameTooltip and GameTooltip:GetOwner() == targetBtn then GameTooltip:Hide() end
@@ -1201,7 +1241,32 @@ watcher:SetScript("OnUpdate", function(_, dt)
     acc = acc + dt
     if acc >= 0.10 then
         acc = 0
-        WMT.Draw()
+        local N = WF.Nav
+        local t = N and N.target
+        local mID = WorldMapFrame.GetMapID and WorldMapFrame:GetMapID() or 0
+        local sc = (overlay and overlay.GetEffectiveScale and overlay:GetEffectiveScale()) or 1
+        local ow = (overlay and overlay.GetWidth and overlay:GetWidth()) or 0
+        local oh = (overlay and overlay.GetHeight and overlay:GetHeight()) or 0
+        local dirtyKey = string.format("%s:%.2f:%.0f:%.0f:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s",
+            tostring(mID), sc, ow, oh,
+            tostring(N and N.polylineRev or 0),
+            tostring(N and N.routeKind or ""),
+            tostring(N and N.isProvisional or false),
+            tostring(N and N.complete or false),
+            tostring(N and N.fallbackLevel or 0),
+            tostring(t and t.mapID or ""),
+            tostring(t and t.questID or ""),
+            tostring(t and t.kind or ""),
+            tostring(t and t.x or ""),
+            tostring(t and t.y or ""),
+            tostring(WF.db and WF.db.trailStyle or ""),
+            tostring(WF.db and WF.db.routePaused or false),
+            tostring(WF.db and WF.db.atlasLens or false),
+            tostring(WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive() or false))
+        if dirtyKey ~= lastTrailDirtyKey then
+            lastTrailDirtyKey = dirtyKey
+            WMT.Draw()
+        end
         -- Failsafe: even if Blizzard/OpenMap's 3D UserWaypoint diamond sits on a higher layer
         -- and steals OnEnter, IsMouseOver() still detects the cursor over our active target!
         if targetBtn and targetBtn:IsShown() and targetBtn._step and targetBtn:IsMouseOver() then
@@ -1221,6 +1286,7 @@ end)
 if WorldMapFrame and WorldMapFrame.HookScript then
     WorldMapFrame:HookScript("OnShow", function()
         currentParent = nil
+        lastTrailDirtyKey = nil
         wipe(livePoiCache)
         wipe(livePinCache)
         livePoiTime = 0

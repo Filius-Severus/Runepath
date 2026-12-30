@@ -19,6 +19,7 @@ Path.lastCalcAt = 0
 
 local nav3DRequested = false
 local nav3DContRequested = {} -- [instID] = true once continent LoadOnDemand pack has been requested
+local polyContRequested = {}  -- [instID] = true once Runepath_PolyEK/KAL has been requested
 local active3DJob = nil
 local active3DToken = 0
 
@@ -33,8 +34,49 @@ function Path.IsCustomForeverMap(mapID)
     return (mapID and CUSTOM_FOREVER_MAPS[mapID]) and true or false
 end
 
+local function EnsurePolyLoaded(instID)
+    if type(instID) ~= "number" or polyContRequested[instID] then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    local polyAddon = (instID == 0 and "Runepath_PolyEK")
+        or ((instID == 1 or instID == 2991) and "Runepath_PolyKAL")
+        or nil
+    if not polyAddon then return end
+    local loader = (C_AddOns and C_AddOns.LoadAddOn) or _G.LoadAddOn
+    local isLoadedFn = (C_AddOns and C_AddOns.IsAddOnLoaded) or _G.IsAddOnLoaded
+    polyContRequested[instID] = true
+    local t0p = debugprofilestop and debugprofilestop() or 0
+    local okP, loadedP, reasonP = false, false, "no_loader"
+    if loader then
+        okP, loadedP, reasonP = pcall(loader, polyAddon)
+    end
+    local loadedNow = (isLoadedFn and isLoadedFn(polyAddon)) and true or false
+    local tilesN = (WF.PolyNav and WF.PolyNav.TileCount) and WF.PolyNav.TileCount(instID) or -1
+    if _G.RunepathDB then
+        _G.RunepathDB._polyStatus = _G.RunepathDB._polyStatus or {}
+        _G.RunepathDB._polyStatus[instID] = {
+            addon = polyAddon,
+            pcallOk = okP,
+            loaded = loadedP,
+            reason = reasonP,
+            loadedNow = loadedNow,
+            tiles = tilesN,
+            at = date and date("%H:%M:%S") or "",
+        }
+    end
+    if WF.PerfMark then
+        WF.PerfMark("LOAD_POLY_CONT", (debugprofilestop and debugprofilestop() - t0p) or 0,
+            "inst=" .. tostring(instID) .. " ok=" .. tostring(okP) .. " r=" .. tostring(reasonP) .. " n=" .. tostring(tilesN))
+    end
+end
+
 function Path.Ensure3DLoaded(instID)
     if InCombatLockdown and InCombatLockdown() then return false end
+    EnsurePolyLoaded(instID)
+    -- Standalone PolyNav: once baked DotRecast tiles are loaded for this continent,
+    -- do NOT load legacy Runepath_Nav* meshes at all!
+    if WF.PolyNav and WF.PolyNav.HasAnyTiles and WF.PolyNav.HasAnyTiles(instID) then
+        return true
+    end
     local loader = (C_AddOns and C_AddOns.LoadAddOn) or _G.LoadAddOn
     if not _G.RunepathNav3D then
         if not nav3DRequested then
@@ -78,8 +120,11 @@ function Path.Ensure3DLoaded(instID)
     return true
 end
 
--- Pure non-blocking check so NavCore draws instant 2D/direct chevrons while 3D loads!
+-- Pure non-blocking check so NavCore uses PolyNav standalone (or legacy Runepath_Nav if present)
 function Path.Is3DReady(instID)
+    if WF.PolyNav and WF.PolyNav.HasAnyTiles and WF.PolyNav.HasAnyTiles(instID) then
+        return true
+    end
     local N3 = _G.RunepathNav3D
     if not (N3 and N3.HasMap) then return false end
     return N3.HasMap(instID) == true
@@ -97,20 +142,53 @@ end
 -- Returns true if an async 3D search was started, false if unavailable (use fallback).
 function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ, opts)
     local directDist = math.sqrt((gwx - swx) ^ 2 + (gwy - swy) ^ 2)
-    if directDist < 24 then
+    EnsurePolyLoaded(instID)
+    -- Try DotRecast 3D convex-polygon NavMesh first wherever covered (capitals + baked world tiles!)
+    if WF.PolyNav and WF.PolyNav.Find then
+        local hasCov = (not WF.PolyNav.HasCoverage) or WF.PolyNav.HasCoverage(instID, swx, swy, gwx, gwy)
+        if (opts and opts.isCity) or hasCov then
+            local goalZ = (opts and opts.goalZ ~= nil) and opts.goalZ or nil
+            local softZ = (opts and opts.softZ ~= nil) and opts.softZ or nil
+            local pPts, pDist = WF.PolyNav.Find(instID, swx, swy, gwx, gwy, fromZ, goalZ, softZ)
+            if pPts and #pPts >= 2 then
+                Path.CancelAsync()
+                if onDone then
+                    onDone(pPts, pDist, true, true, 0)
+                end
+                return true
+            end
+        end
+    end
+    -- Only shortcut < 24 yd when sightline is verified clear (prevents cutting through walls/caves!).
+    if directDist < 24 and (not Path.Is3DReady(instID)) and Path.HasWorldSight(instID, swx, swy, gwx, gwy) then
         Path.CancelAsync()
         if onDone then
-            onDone({ { wx = swx, wy = swy, wz = fromZ }, { wx = gwx, wy = gwy } }, directDist, true, false)
+            onDone({ { wx = swx, wy = swy, wz = fromZ }, { wx = gwx, wy = gwy, wz = fromZ } }, directDist, true, false, 0)
         end
         return true
     end
-    if not Path.Is3DReady(instID) then
-        return false
+    local N3 = _G.RunepathNav3D
+    if not (N3 and N3.HasMap and N3.HasMap(instID)) then
+        -- Standalone PolyNav fallback when a cross-zone link is missing (e.g. elevator/portal/island):
+        -- try embedded 2D AtlasMesh first, otherwise a clean direct pointer — NEVER crash or hang!
+        Path.CancelAsync()
+        local cPts, cDist, cComp, cFb = nil, directDist, false, 2
+        if Path.Compute then
+            local p2, d2, comp2, fb2 = Path.Compute(instID, swx, swy, gwx, gwy, false)
+            if p2 and #p2 >= 2 then
+                cPts, cDist, cComp, cFb = p2, d2, comp2, fb2 or 1
+            end
+        end
+        if not cPts then
+            local gz = (opts and opts.goalZ) or fromZ
+            cPts = { { wx = swx, wy = swy, wz = fromZ }, { wx = gwx, wy = gwy, wz = gz } }
+            cDist, cComp, cFb = directDist, false, 2
+        end
+        if onDone then onDone(cPts, cDist, cComp, false, cFb) end
+        return true
     end
-
     Path.CancelAsync()
     local myToken = active3DToken
-    local N3 = _G.RunepathNav3D
     -- If player is already swimming in water, avoid penalizing water so we swim straight across to the target shore
     local inWater = (IsSwimming and IsSwimming()) and true or false
     local function handleResult(pts, cost, retryStage)
@@ -118,16 +196,26 @@ function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ, opts)
         active3DJob = nil
         if type(pts) == "table" and #pts >= 2 then
             local total = 0
+            local isCity = (opts and opts.isCity) and true or false
             if WF.NavSmooth and WF.NavSmooth.Apply then
-                pts, total = WF.NavSmooth.Apply(instID, pts, true)
+                -- Runepath_Nav already ran road/water/hazard/wall-aware PathGrid.smooth;
+                -- skip FunnelPull so we don't hug walls at 0 yd clearance, and disable corner
+                -- rounding inside cities so minimap chevrons don't slide under overhanging roofs.
+                pts, total = WF.NavSmooth.Apply(instID, pts, true, {
+                    skipFunnel   = true,
+                    maxCornerDev = isCity and 0 or 1.8,
+                })
             else
                 for i = 1, #pts - 1 do
-                    local dx = pts[i + 1].wx - pts[i].wx
-                    local dy = pts[i + 1].wy - pts[i].wy
-                    total = total + math.sqrt(dx * dx + dy * dy)
+                    if not pts[i].jump then
+                        local dx = pts[i + 1].wx - pts[i].wx
+                        local dy = pts[i + 1].wy - pts[i].wy
+                        total = total + math.sqrt(dx * dx + dy * dy)
+                    end
                 end
             end
-            if onDone then onDone(pts, total, true, true) end
+            local fallbackLevel = (retryStage == 1) and 0 or 1
+            if onDone then onDone(pts, total, true, true, fallbackLevel) end
         elseif retryStage == 1 and fromZ ~= nil then
             -- If strict floor height Z failed to snap, retry once with auto-height while keeping surface preferences
             active3DJob = N3.Find(instID, swx, swy, gwx, gwy, function(pts2, cost2)
@@ -142,7 +230,7 @@ function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ, opts)
             -- Off-mesh or unreachable point: do NOT draw a straight fallback line across mountains/terrain
             local d = math.sqrt((gwx - swx) ^ 2 + (gwy - swy) ^ 2)
             if onDone then
-                onDone(nil, d, false, false)
+                onDone(nil, d, false, false, 2)
             end
         end
         if cost then return end
@@ -277,7 +365,7 @@ end
 
 -- Line-of-sight check on the grid (Supercover Bresenham) for smooth string-pulling
 -- Empty/missing cells (nil), blocked cells (0), and steep slopes (3) are all treated as blocked.
-local function HasLineOfSight(Atlas, instID, x0, y0, x1, y1)
+local function HasLineOfSight(Atlas, instID, x0, y0, x1, y1, checkBlocked)
     local dx = abs(x1 - x0)
     local dy = abs(y1 - y0)
     local sx = (x0 < x1) and 1 or -1
@@ -286,13 +374,19 @@ local function HasLineOfSight(Atlas, instID, x0, y0, x1, y1)
     local x, y = x0, y0
     local cost = 0
     local prevX, prevY = x, y
+    local penFn = (checkBlocked and WF.NavTelemetry and WF.NavTelemetry.GetBlockedPenalty) or nil
 
     while true do
         local c = Atlas.GetCell(instID, x, y)
         if c == nil or c == 0 or c == 3 then return false, 999999 end
         if x ~= prevX or y ~= prevY then
             local stepLen = (x ~= prevX and y ~= prevY) and 1.414 or 1.0
-            cost = cost + stepLen * (CELL_COST[c] or 1.0)
+            local hazPen = 0
+            if penFn then
+                local wx, wy = Atlas.CellToWorld(x, y)
+                hazPen = penFn(instID, wx, wy) or 0
+            end
+            cost = cost + stepLen * ((CELL_COST[c] or 1.0) + hazPen)
             prevX, prevY = x, y
         end
         if x == x1 and y == y1 then return true, cost end
@@ -356,8 +450,8 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
     local Atlas = WF.Atlas
     local directDist = sqrt((gwx - swx) ^ 2 + (gwy - swy) ^ 2)
 
-    -- Very short distance: direct segment is safe
-    if directDist < 32 then
+    -- Very short distance: only shortcut straight if line of sight is verified (or no mesh data exists)
+    if directDist < 32 and (not (Atlas and Atlas.HasDataForInstance(instID)) or Path.HasWorldSight(instID, swx, swy, gwx, gwy)) then
         if recordDiag then
             SaveDiag({
                 reason = "too_close",
@@ -366,7 +460,8 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
                 directDist = floor(directDist),
             })
         end
-        return { { wx = swx, wy = swy }, { wx = gwx, wy = gwy } }, directDist, true
+        local fb = (Atlas and Atlas.HasDataForInstance(instID)) and 0 or 2
+        return { { wx = swx, wy = swy }, { wx = gwx, wy = gwy } }, directDist, true, 0, fb
     end
 
     -- Custom Forever map without 3D nav, or no Atlas mesh: do NOT draw a fake straight line across the map
@@ -379,7 +474,7 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
                 directDist = floor(directDist),
             })
         end
-        return nil, directDist, false
+        return nil, directDist, false, 2
     end
 
     local sgx, sgy = Atlas.WorldToCell(swx, swy)
@@ -398,7 +493,7 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
                 grid = SampleAsciiGrid(Atlas, instID, sgx, sgy, 5),
             })
         end
-        return { { wx = swx, wy = swy }, { wx = gwx, wy = gwy } }, directDist, true
+        return { { wx = swx, wy = swy }, { wx = gwx, wy = gwy } }, directDist, true, 0
     end
 
     sgx, sgy = SnapWalkable(Atlas, instID, sgx, sgy)
@@ -416,7 +511,8 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
 
     local function H(x, y)
         local dx, dy = abs(ggx - x), abs(ggy - y)
-        return ((dx + dy) - 0.586 * math.min(dx, dy)) * 0.90
+        -- Strictly admissible for CELL_COST[2] = 0.88 (0.85 < 0.88)
+        return ((dx + dy) - 0.586 * math.min(dx, dy)) * 0.85
     end
 
     HeapPush(heapObj, startKey, H(sgx, sgy))
@@ -499,12 +595,30 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
     end
 
     if n < 2 then
-        return nil, directDist, false
+        return nil, directDist, false, 2
     end
 
-    -- Walkable-ground line-of-sight string-pulling:
-    -- Allow cutting straight whenever every intermediate cell is walkable ground (1 or 2),
-    -- instead of forcing artificial detours just because a road segment had a cheaper cost.
+    -- Cost-aware walkable string-pulling (pure cost parity, zero magic ratio):
+    -- Follows Classic roads naturally up to +13.6% length (1 / 0.88) and cuts straight ONLY when
+    -- the off-road straight chord is genuinely cheaper than the road sub-path!
+    local cumCost = { 0 }
+    local penFn = (WF.NavTelemetry and WF.NavTelemetry.GetBlockedPenalty) or nil
+    for i = 2, n do
+        local px0 = floor(rawPts[i - 1] / STRIDE)
+        local py0 = rawPts[i - 1] - px0 * STRIDE
+        local px1 = floor(rawPts[i] / STRIDE)
+        local py1 = rawPts[i] - px1 * STRIDE
+        local stepLen = (px0 ~= px1 and py0 ~= py1) and 1.414 or 1.0
+        local c = Atlas.GetCell(instID, px1, py1)
+        local mult = CELL_COST[c] or 1.00
+        local hazPen = 0
+        if penFn then
+            local nwx, nwy = Atlas.CellToWorld(px1, py1)
+            hazPen = penFn(instID, nwx, nwy) or 0
+        end
+        cumCost[i] = cumCost[i - 1] + stepLen * (mult + hazPen)
+    end
+
     wipe(smoothPts)
     local sn = 1
     smoothPts[1] = rawPts[1]
@@ -516,8 +630,9 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
         for probe = n, anchor + 2, -1 do
             local px = floor(rawPts[probe] / STRIDE)
             local py = rawPts[probe] - px * STRIDE
-            local clear = HasLineOfSight(Atlas, instID, ax, ay, px, py)
-            if clear then
+            local clear, chordCost = HasLineOfSight(Atlas, instID, ax, ay, px, py, true)
+            local rawCost = cumCost[probe] - cumCost[anchor]
+            if clear and chordCost < rawCost then
                 furthest = probe
                 break
             end
@@ -527,14 +642,35 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
         anchor = furthest
     end
 
-    local pts = { { wx = swx, wy = swy } }
+    local pts = {}
+    do
+        local s0x = floor(smoothPts[1] / STRIDE)
+        local s0y = smoothPts[1] - s0x * STRIDE
+        local r0x, r0y = Atlas.WorldToCell(swx, swy)
+        if HasLineOfSight(Atlas, instID, r0x, r0y, s0x, s0y) then
+            pts[1] = { wx = swx, wy = swy }
+        else
+            local wx0, wy0 = Atlas.CellToWorld(s0x, s0y)
+            pts[1] = { wx = wx0, wy = wy0 }
+        end
+    end
     for i = 2, sn - 1 do
         local sx = floor(smoothPts[i] / STRIDE)
         local sy = smoothPts[i] - sx * STRIDE
         local wx, wy = Atlas.CellToWorld(sx, sy)
         pts[#pts + 1] = { wx = wx, wy = wy }
     end
-    pts[#pts + 1] = { wx = gwx, wy = gwy }
+    do
+        local sLx = floor(smoothPts[sn] / STRIDE)
+        local sLy = smoothPts[sn] - sLx * STRIDE
+        local rGx, rGy = Atlas.WorldToCell(gwx, gwy)
+        if HasLineOfSight(Atlas, instID, sLx, sLy, rGx, rGy) then
+            pts[#pts + 1] = { wx = gwx, wy = gwy }
+        else
+            local wxL, wyL = Atlas.CellToWorld(sLx, sLy)
+            pts[#pts + 1] = { wx = wxL, wy = wyL }
+        end
+    end
 
     -- Anti-backtrack & smooth joining guard:
     -- Drop the 1st snapped vertex if player has clear sight straight to pts[3]
@@ -587,22 +723,29 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
         })
     end
 
-    return pts, total, found
+    return pts, total, found, found and 1 or 2
 end
 
--- Return the active steering point (next curve bend ahead of the player)
--- Stops at the first corner if the path changes elevation (>= 5 yd) so arrows never cut across ramps/cliffs.
-function Path.GetSteeringPoint(pts)
+-- Unified steering point (single source of truth for NavCore & Arrow):
+-- Stops before the first elevation corner (cumulative |dz| >= stopOnZDelta or per-step |dz| >= 2.5)
+-- so arrows never cut across spiral ramps, cliffs, towers, or cave mouths.
+function Path.GetSteeringPoint(pts, lookAheadYd, stopOnZDelta)
     if not pts or #pts < 2 then return nil end
+    local minAhead = lookAheadYd or 18
+    local zLim = stopOnZDelta or 3.5
     local p0 = pts[1]
     local z0 = p0.wz
+    local prevZ = z0
     for i = 2, #pts do
         local p = pts[i]
-        if i > 2 and z0 and p.wz and abs(p.wz - z0) >= 5.0 then
-            return pts[i - 1].wx, pts[i - 1].wy
+        if i > 2 and p.wz then
+            if (z0 and abs(p.wz - z0) >= zLim) or (prevZ and abs(p.wz - prevZ) >= 2.5) then
+                return pts[i - 1].wx, pts[i - 1].wy
+            end
         end
+        if p.wz then prevZ = p.wz end
         local d = sqrt((p.wx - p0.wx) ^ 2 + (p.wy - p0.wy) ^ 2)
-        if d >= 18 or i == #pts then
+        if d >= minAhead or i == #pts then
             return p.wx, p.wy
         end
     end

@@ -792,15 +792,34 @@ end)
 btnPause:ApplyTheme()
 
 btnSkip:SetScript("OnClick", function()
+    local nt = WF.Nav and WF.Nav.target
+    if nt and nt.isLocalCityTurnIn and nt.mapID and nt.questID and WF.Services and WF.Services.DismissCityTurnIn then
+        WF.Services.DismissCityTurnIn(nt.mapID, nt.questID)
+        if WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
+        if WF.Services.AutoRouteIfFar then
+            local st = (WF.Services.GetRoutableTargetStep and WF.Services.GetRoutableTargetStep())
+                or (WF.Router and WF.Router.steps and WF.Router.steps[1])
+            if st then WF.Services.AutoRouteIfFar(st) end
+        end
+        if GF and GF.Refresh then GF.Refresh() end
+        return
+    end
     if WF.Auto and WF.Auto.SkipOrAbandonCurrentStep then
         WF.Auto.SkipOrAbandonCurrentStep()
     end
 end)
 btnSkip:HookScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    GameTooltip:AddLine(WF.L("Skip / Abandon Current Step", "Omitir / Abandonar paso actual"), 1.0, 0.55, 0.52)
-    GameTooltip:AddLine(WF.L("Skips this quest in the guide. If it is already active in your log, asks confirmation before abandoning it.",
-                             "Omite esta misión de la guía. Si ya la llevas activa, te pide confirmación antes de abandonarla."), 0.90, 0.91, 0.94, true)
+    local nt = WF.Nav and WF.Nav.target
+    if nt and nt.isLocalCityTurnIn then
+        GameTooltip:AddLine(WF.L("Defer City Turn-In", "Posponer entrega en ciudad"), 1.0, 0.80, 0.36)
+        GameTooltip:AddLine(WF.L("Leaves this quest in your log and routes straight to your next leveling zone.",
+                                 "Deja esta misión en tu registro y te guía directo a tu siguiente zona."), 0.90, 0.91, 0.94, true)
+    else
+        GameTooltip:AddLine(WF.L("Skip / Abandon Current Step", "Omitir / Abandonar paso actual"), 1.0, 0.55, 0.52)
+        GameTooltip:AddLine(WF.L("Skips this quest in the guide. If it is already active in your log, asks confirmation before abandoning it.",
+                                 "Omite esta misión de la guía. Si ya la llevas activa, te pide confirmación antes de abandonarla."), 0.90, 0.91, 0.94, true)
+    end
     GameTooltip:Show()
 end)
 

@@ -1070,7 +1070,7 @@ local function GetRow(idx)
             GameTooltip:AddLine(string.format("%s  [%d-%d]", o.name or "?", o.minLevel or 1, o.maxLevel or 60), p.accent[1], p.accent[2], p.accent[3])
             GameTooltip:AddLine(tostring(o.verdictLabel or ""), vc[1], vc[2], vc[3])
             local oNow = o.availNow or 0
-            local oChain = o.availChain or math.max(0, (o.avail or 0) - oNow)
+            local oChain = (o.availChain or 0) + (o.availUnlockedByActive or 0)
             local oAvailTxt = (oChain > 0)
                 and string.format(WF.L("%d now (+%d chain)", "%d ya (+%d cad.)"), oNow, oChain)
                 or string.format(WF.L("%d now", "%d ya"), oNow)
@@ -1100,11 +1100,12 @@ local function GetRow(idx)
                      "Disponibles: |cFF44FF44%d|r  |  Activas: |cFF46DCC8%d|r  |  Hechas: %d/%d"),
                 ev.avail, ev.active, ev.done, ev.total
             ), 0.9, 0.9, 0.9)
-            if ev.availChain and ev.availChain > 0 then
+            local evChain = (ev.availChain or 0) + (ev.availUnlockedByActive or 0)
+            if evChain > 0 then
                 GameTooltip:AddLine(string.format(
                     WF.L("  Now: %d  |  Follow-up chains: %d",
                          "  Ahora mismo: %d  |  En cadena: %d"),
-                    ev.availNow or 0, ev.availChain
+                    ev.availNow or 0, evChain
                 ), 0.72, 0.88, 0.74)
             end
             local orchMap = WF.Orchestrator and WF.Orchestrator.GetZoneEvalMap and WF.Orchestrator.GetZoneEvalMap()
@@ -1614,7 +1615,7 @@ function RF.Refresh()
                 if (e.ready or 0) > 0 then parts[#parts + 1] = string.format("|cFF44EE88%d %s|r", e.ready, WF.L("ready", "listas")) end
                 if (e.active or 0) > 0 then parts[#parts + 1] = string.format("|cFF46DCC8%d %s|r", e.active, WF.L("act", "act")) end
                 local cNow = (e.availNow ~= nil) and e.availNow or (e.avail or 0)
-                local cChain = e.availChain or math.max(0, (e.avail or 0) - cNow)
+                local cChain = (e.availChain or 0) + (e.availUnlockedByActive or 0)
                 if cChain > 0 then
                     parts[#parts + 1] = string.format(
                         WF.L("|cFFFFDF6B%d now|r |cFF9AA0AA(+%d)|r", "|cFFFFDF6B%d ya|r |cFF9AA0AA(+%d)|r"),

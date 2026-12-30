@@ -63,17 +63,18 @@ local function IsQuestInActiveRoute(questID)
         return true
     end
 
-    -- For extra quests on the same NPC, never auto-accept +2 tough (in normal mode)
+    -- For extra quests on the same NPC, never auto-accept +3/+4 tough (in normal mode)
     -- or cross-map turn-in quests (leave open for manual choice).
     if q then
         local qlvl = tonumber(q.level)
-        if mode == "normal" and qlvl and qlvl >= (pLvl + 2) then
+        if mode == "normal" and qlvl and qlvl > (pLvl + 2) then
             return false
         end
     end
     local z = activeMap and WF.ZoneIndex and WF.ZoneIndex.zones and WF.ZoneIndex.zones[activeMap] or nil
     local entry = z and z.questById and z.questById[questID] or nil
-    if entry and entry.finishPt and entry.finishPt.mapID and entry.finishPt.mapID ~= activeMap then
+    if entry and entry.finishPt and entry.finishPt.mapID and entry.finishPt.mapID ~= activeMap
+        and not (WF.Engine and WF.Engine.IsBorderReallyOnMap and WF.Engine.IsBorderReallyOnMap(entry.finishPt, activeMap, entry.finishBorderRehomed)) then
         return false
     end
 

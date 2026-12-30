@@ -16,7 +16,7 @@ WF.NpcFloor = NpcFloor
 local SECONDS = 15
 local REACH_SQ = 30 * 30
 local TALK_SQ = 10 * 10
-local LEVEL_TOL = 10.0
+local LEVEL_TOL = 6.5 -- tighten from 10.0 so stacked 6-9 yd city floors aren't blurred
 local RING_SIZE = 8
 local WORLD_CACHE_LIMIT = 64
 

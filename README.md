@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-2.3.0-2ECC71?style=for-the-badge" alt="Version 2.3.0" />
+  <img src="https://img.shields.io/badge/Version-2.4.0-2ECC71?style=for-the-badge" alt="Version 2.4.0" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -34,7 +34,19 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
 
 ---
 
-## What's New in Runepath 2.3.0
+## What's New in Runepath 2.4.0
+
+- **Standalone 3D Convex-Polygon NavMesh (`PolyNav`) Across All of Azeroth:** Replaces legacy `Runepath_Nav`, `Runepath_NavEK`, and `Runepath_NavKAL` with **`Runepath_PolyEK`** and **`Runepath_PolyKAL`** (DotRecast 3D convex polygons covering Eastern Kingdoms, Kalimdor, Riverglades, Mount Hyjal, and Zephras Isle). Adds `holes_high_res` cave/gate support (including Ironforge Great Gate), multi-floor `softZ` height tracking (Ironforge, Undercity, Stormwind Harbor piers), road preference, and slope/ramp cost weighting so chevrons follow real streets and mountain switchbacks instead of cutting through walls or cliffs.
+- **Same-Continent Island Ferry Routing (Feralas):** Detects when you and your target are on opposite sides of the Feathermoon Stronghold channel and routes you to the ferry dock (`Feathermoon Stronghold <-> Forgotten Coast`) instead of drawing a swim line across the ocean, automatically resuming your quest once you cross.
+- **5 FPS Indoor Fallback Loop Fix:** Eliminated a critical 12.5 Hz A\* recompute loop triggered on disconnected upper floors where a truncated 2D fallback path sat `< 160 yd` away. Progressive retry backoff (`2.2 s -> 4.4 s -> 8.8 s -> 12 s`) keeps frame rates silky smooth while snapping back to full 3D chevrons in `0.08 s` the moment you step down a floor or move `>= 12 yd`.
+- **Field Bug Reporter (`/rp navbug [note]`):** Logs your exact position, Z height, tile, facing, active target, route status, and note into `RunepathDB._navReports` (also supports `/rp navbug list` and `/rp navbug clear`).
+- **Wayfinder Optimization & Stability Pass:** Improved XP/time Orchestrator zone scoring for longer stays, stricter over-level/elite filtering and quest overlap handling in `Router`, road/detour ETA accuracy in `Services`, hazard avoidance, and minimap/world-map trail stability.
+
+> **Upgrade Note:** Legacy `Runepath_Nav`, `Runepath_NavEK`, and `Runepath_NavKAL` folders are no longer needed and can be safely removed from your `Interface\AddOns\` folder.
+
+---
+
+## Previously in Runepath 2.3.0
 
 - **`ArmoryLens 2.0` — Built-In `Equip:` Stat Scanner &amp; 21 Spec Profiles:** Scans real Classic/Forever item tooltips (EN + ES, cached per `itemLink`) for Crit%, Spell Crit%, Hit%, Spell Hit%, Dodge%, Parry%, Block%, Block Value, Defense, MP5, AP/RAP, Spell Power, Healing, spell schools (Fire/Frost/Shadow/Nature/Arcane), and weapon DPS/Speed. Now features **21 tailored spec profiles** (Warrior Arms/Fury/Tank, Druid Cat/Bear/Balance/Heal, Mage Fire/Frost/Arcane, etc.) with accurate multi-API talent detection (`GetTalentInfo`, `GetSpecialization`, `GetTalentTabInfo`, and full-tree `C_Traits`).
 - **Live Tooltip Upgrade Lines &amp; Clickable Role Pill:** Adds a clean, cached `+X%` / `NEW` (or muted downgrade `%`) line directly on item tooltips across bags, loot, vendors, AH, and chat links. `ArmoryPopup` now shows the active profile as a clickable pill to cycle **`Auto / DPS / Tank / Heal`** live and labels BoE items clearly as **`Bind &amp; Equip`**.

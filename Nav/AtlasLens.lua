@@ -27,7 +27,9 @@ local function GetSafeMaxLevel()
     local pLvl = UnitLevel("player") or 1
     local mode = (WF.db and WF.db.mode) or "normal"
     local safeMobs = true
-    local maxLvl = (mode == "normal") and (pLvl + 1) or (pLvl + 4)
+    local maxLvl = (WF.Engine and WF.Engine.GetSafeMaxMobLevel)
+        and WF.Engine.GetSafeMaxMobLevel(pLvl, mode)
+        or ((mode == "normal") and (pLvl + 2) or (pLvl + 4))
     return pLvl, safeMobs, maxLvl, mode
 end
 
@@ -227,6 +229,7 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
             local mobMin = rec.minLevel
             local mobMax = rec.maxLevel or mobMin
             local mobRank = tonumber(rec.rank) or 0
+            local isRareMob = (mobRank == 4)
             local isEliteMob = (mobRank == 1 or mobRank == 2 or mobRank == 3)
             local chance = c.chance
 
@@ -253,8 +256,13 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
                                     minLvl  = mobMin,
                                     maxLvl  = mobMax,
                                     isElite = isEliteMob,
+                                    isRare  = isRareMob,
                                     chance  = chance,
                                 }
+                            end
+                            if not isRareMob then
+                                if mobMin and (not cl.normMinLvl or mobMin < cl.normMinLvl) then cl.normMinLvl = mobMin end
+                                if mobMax and (not cl.normMaxLvl or mobMax > cl.normMaxLvl) then cl.normMaxLvl = mobMax end
                             end
                             if mobMin and (not cl.minLvl or mobMin < cl.minLvl) then cl.minLvl = mobMin end
                             if mobMax and (not cl.maxLvl or mobMax > cl.maxLvl) then cl.maxLvl = mobMax end
@@ -266,20 +274,22 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
 
                     if not placed then
                         clusters[#clusters + 1] = {
-                            x         = sx,
-                            y         = sy,
-                            sumX      = sx,
-                            sumY      = sy,
-                            count     = 1,
-                            pts       = { sx, sy },
-                            primary   = recName,
-                            minLvl    = mobMin,
-                            maxLvl    = mobMax,
-                            hasElite  = isEliteMob,
-                            maxChance = chance,
-                            sourceMap = { [recName] = true },
-                            sources   = {
-                                { name = recName, minLvl = mobMin, maxLvl = mobMax, isElite = isEliteMob, chance = chance },
+                            x          = sx,
+                            y          = sy,
+                            sumX       = sx,
+                            sumY       = sy,
+                            count      = 1,
+                            pts        = { sx, sy },
+                            primary    = recName,
+                            minLvl     = mobMin,
+                            maxLvl     = mobMax,
+                            normMinLvl = (not isRareMob) and mobMin or nil,
+                            normMaxLvl = (not isRareMob) and mobMax or nil,
+                            hasElite   = isEliteMob,
+                            maxChance  = chance,
+                            sourceMap  = { [recName] = true },
+                            sources    = {
+                                { name = recName, minLvl = mobMin, maxLvl = mobMax, isElite = isEliteMob, isRare = isRareMob, chance = chance },
                             },
                         }
                     end
@@ -340,13 +350,34 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
         local hullPts = BuildPaddedConvexHull(cl.pts, cl.x, cl.y)
         local fillPts = hullPts and SampleFillPoints(cl.pts) or nil
 
+        -- Prevent a single rare mob (rank==4, e.g. Bloodroar the Stalker Lv48) from poisoning
+        -- the entire camp's level range when normal mobs (e.g. Yetis Lv43-46) are present.
+        -- Keep a dedicated flag so tooltips can still warn about the wandering rare!
+        if cl.normMaxLvl then
+            if cl.maxLvl and maxMobLvl and cl.maxLvl > maxMobLvl and cl.normMaxLvl <= maxMobLvl then
+                cl.hasRareOverLevel = true
+            end
+            cl.maxLvl = cl.normMaxLvl
+            if cl.normMinLvl then cl.minLvl = cl.normMinLvl end
+        end
+
         local nearDanger, dangerReason = false, nil
         if safeMobs and Engine and Engine.IsNearDangerSpot then
             nearDanger, dangerReason = Engine.IsNearDangerSpot(mapID, cl.x, cl.y, maxMobLvl)
         end
         local highLvl = false
         if safeMobs then
-            if cl.hasElite or (cl.maxLvl and cl.maxLvl > maxMobLvl) or nearDanger then
+            local unsafeByRec
+            if Engine and Engine.IsMobUnsafe then
+                unsafeByRec = Engine.IsMobUnsafe({
+                    rank     = cl.hasElite and 1 or 0,
+                    maxLevel = cl.maxLvl,
+                    minLevel = cl.minLvl,
+                }, maxMobLvl, true)
+            else
+                unsafeByRec = cl.hasElite or (cl.maxLvl and cl.maxLvl > maxMobLvl)
+            end
+            if unsafeByRec or nearDanger then
                 highLvl = true
             end
         end
@@ -435,9 +466,10 @@ local function ClusterObjectiveSpawns(mapID, questID, questTitle, questLvl, objK
             spawnCount   = cl.count,
             maxCampCount = maxCount,
             farmTier     = farmTier,
-            isPreFarm    = isPreFarm and true or false,
-            isHighLevel  = highLvl,
-            dangerReason = cl.hasElite and "elite" or dangerReason,
+            isPreFarm        = isPreFarm and true or false,
+            isHighLevel      = highLvl,
+            hasRareOverLevel = cl.hasRareOverLevel and true or false,
+            dangerReason     = cl.hasElite and "elite" or dangerReason,
         }
         emitted = emitted + 1
     end

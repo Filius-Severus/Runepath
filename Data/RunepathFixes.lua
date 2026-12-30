@@ -23,6 +23,16 @@ WF.RunepathFixes = {
         [95753] = 64,
     },
 
+    -- questID -> profession skillID (material/craft profession chains omitted from upstream reqSkill).
+    -- Excluded from open-world leveling routes so e.g. Warriors aren't sent 2,400+ yd for Leatherworking.
+    professionQuests = {
+        -- Leatherworking (165): Wild Leather chain (Feralas, Alliance & Horde)
+        [2847] = 165, [2848] = 165, [2849] = 165, [2850] = 165,
+        [2851] = 165, [2852] = 165, [2853] = 165, [82657] = 165,
+        [2854] = 165, [2855] = 165, [2856] = 165, [2857] = 165,
+        [2858] = 165, [2859] = 165, [2860] = 165, [82656] = 165,
+    },
+
     -- itemID -> { vendors = { npcID, ... }, npcDrops = { npcID, ... }, objectDrops = { objID, ... } }
     -- All entity IDs verified directly against spawned WoW Forever Riverglades (map 2548) records.
     itemSources = {

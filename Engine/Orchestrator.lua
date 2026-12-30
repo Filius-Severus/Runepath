@@ -37,9 +37,9 @@ local WIND_DOWN_MAX  = 2     -- show discreet "NextZone" pre-notice only when <=
 local NEAR_DONE_PCT  = 0.70  -- hold off jumping if an active field quest is >= 70% complete
 local SPREAD_YD      = 780   -- avg centroid spread above which leftovers are scattered
 local READY_EFFORT_S = 10    -- seconds per ready turn-in stop
-local SAME_CAP_SEC   = 480   -- cap travel sec in denominator so far rich zones stay reachable
-local CROSS_CAP_SEC  = 540   -- cap cross-continent boat travel sec in denominator
-local DEFAULT_CROSS_S = 330  -- fallback boat ETA (~5.5m)
+local SAME_CAP_SEC   = 540   -- 9m cap travel sec in denominator so far rich zones stay reachable
+local CROSS_CAP_SEC  = 750   -- 12.5m cap cross-continent travel sec (with noFp inside cap!)
+local DEFAULT_CROSS_S = 600  -- 10m fallback boat ETA matching label
 
 local function EffortPerQuestSec(playerLvl)
     local lvl = tonumber(playerLvl) or 1
@@ -143,21 +143,35 @@ local function AnalyzeZoneHub(ev, activeMapPoints, mapID)
     local hasChain = (ev.availChain or 0) > 0
     local canCheckPre = (WF.Engine and WF.Engine.ArePrereqsMet) and true or false
 
-    local function PushPoint(pt, isOpenNow)
+    local function PushPoint(pt, isOpenNow, qMetaEntry)
         if not (pt and pt.x and pt.y) then return end
         n = n + 1
-        pts[n] = { x = pt.x, y = pt.y, mapID = pt.mapID or mapID, open = isOpenNow and true or false }
+        pts[n] = {
+            x          = pt.x,
+            y          = pt.y,
+            mapID      = pt.mapID or mapID,
+            open       = isOpenNow and true or false,
+            depth      = (qMetaEntry and qMetaEntry.depth) or (isOpenNow and 0 or 99),
+            toughGated = (qMetaEntry and qMetaEntry.toughGated) or false,
+            extGated   = (qMetaEntry and qMetaEntry.extGated) or false,
+        }
     end
 
     if ev.reachable then
-        for _, entry in pairs(ev.reachable) do
-            local isOpen = (not canCheckPre) or (entry.prereqs == nil) or WF.Engine.ArePrereqsMet(entry.prereqs, nil)
-            PushPoint(entry.startPt or entry.finishPt, isOpen)
+        for qId, entry in pairs(ev.reachable) do
+            local m = ev.qMeta and ev.qMeta[qId]
+            local isOpen
+            if m then
+                isOpen = (m.depth == 0) and (not m.extGated)
+            else
+                isOpen = (not canCheckPre) or (entry.prereqs == nil) or WF.Engine.ArePrereqsMet(entry.prereqs, nil)
+            end
+            PushPoint(entry.startPt or entry.finishPt, isOpen, m)
         end
     end
     if activeMapPoints then
         for i = 1, #activeMapPoints do
-            PushPoint(activeMapPoints[i], true)
+            PushPoint(activeMapPoints[i], true, nil)
         end
     end
 
@@ -184,7 +198,17 @@ local function AnalyzeZoneHub(ev, activeMapPoints, mapID)
             if p.mapID then
                 local inst, wx, wy = WF.Nav.MapToWorld(p.mapID, p.x, p.y)
                 if inst and wx and wy then
-                    tmp[i] = { inst = inst, wx = wx, wy = wy, x = p.x, y = p.y, open = p.open }
+                    tmp[i] = {
+                        inst       = inst,
+                        wx         = wx,
+                        wy         = wy,
+                        x          = p.x,
+                        y          = p.y,
+                        open       = p.open,
+                        depth      = p.depth,
+                        toughGated = p.toughGated,
+                        extGated   = p.extGated,
+                    }
                     local cnt = (instCount[inst] or 0) + 1
                     instCount[inst] = cnt
                     if cnt > bestCnt then bestCnt, bestInst = cnt, inst end
@@ -206,29 +230,37 @@ local function AnalyzeZoneHub(ev, activeMapPoints, mapID)
         end
     end
 
-    -- Hub detection among open/active points (Polestar hubOf style)
+    -- Two-stage hub detection: ONLY open/active/ready-unlocked nodes may be hub anchors (valid travel target!),
+    -- while unblocked depth 1-2 chained follow-ups contribute +0.50 density credit.
     local bestHubN, bestHubX, bestHubY, bestHubWX, bestHubWY = 0, cx, cy, cwx, cwy
+    local bestHubWeight = 0
     local useWorld = (wn >= 2 and cwx and cwy)
     local src = useWorld and wpts or pts
     local cnt = useWorld and wn or n
     for i = 1, cnt do
         local a = src[i]
         if a.open then
-            local localN = 0
+            local localW, localRaw = 0, 0
             for j = 1, cnt do
                 local b = src[j]
-                if b.open then
-                    local d
-                    if useWorld then
-                        d = math.sqrt((a.wx - b.wx) ^ 2 + (a.wy - b.wy) ^ 2)
-                    else
-                        d = math.sqrt(((a.x - b.x) * YARDS_PER_PCT) ^ 2 + ((a.y - b.y) * YARDS_PER_PCT) ^ 2)
+                local d
+                if useWorld then
+                    d = math.sqrt((a.wx - b.wx) ^ 2 + (a.wy - b.wy) ^ 2)
+                else
+                    d = math.sqrt(((a.x - b.x) * YARDS_PER_PCT) ^ 2 + ((a.y - b.y) * YARDS_PER_PCT) ^ 2)
+                end
+                if d <= HUB_RADIUS_YD then
+                    localRaw = localRaw + 1
+                    if b.open then
+                        localW = localW + 1.00
+                    elseif (not b.extGated) and (not b.toughGated) and (b.depth or 99) <= 2 then
+                        localW = localW + 0.50
                     end
-                    if d <= HUB_RADIUS_YD then localN = localN + 1 end
                 end
             end
-            if localN > bestHubN then
-                bestHubN = localN
+            if localW > bestHubWeight then
+                bestHubWeight = localW
+                bestHubN = math.max(1, math.floor(localW + 0.5))
                 bestHubX, bestHubY = a.x, a.y
                 if useWorld then bestHubWX, bestHubWY = a.wx, a.wy end
             end
@@ -303,7 +335,7 @@ local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy, cInst,
             if distYd and distYd < 1200 then
                 return 25, math.floor(netSec + 0.5), "same", WF.L("Nearby", "Cerca")
             end
-            local mins = math.max(0.5, math.min(10.0, netSec / 60))
+            local mins = math.max(0.5, math.min(14.0, netSec / 60))
             local eta
             if info and info.hasNearFP == false then
                 eta = string.format(WF.L("~%dm (no FP)", "~%dm (sin vuelo)"), math.floor(mins + 0.5))
@@ -317,12 +349,21 @@ local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy, cInst,
             local effSec = math.min(SAME_CAP_SEC, netSec) + ((info and info.hasNearFP == false) and 45 or 0)
             return effSec, math.floor(netSec + 0.5), "same", eta
         elseif netSec and netMode == "cross" then
-            local mins = math.max(1.5, math.min(12.0, netSec / 60))
+            local mins = math.max(1.5, math.min(18.0, netSec / 60))
             local isZepp = info and info.portKind == "zeppelin"
-            local eta = isZepp
-                and string.format(WF.L("Zeppelin ~%dm", "Zepelín ~%dm"), math.floor(mins + 0.5))
-                or  string.format(WF.L("Boat ~%dm", "Barco ~%dm"), math.floor(mins + 0.5))
-            return math.min(CROSS_CAP_SEC, netSec), math.floor(netSec + 0.5), "cross", eta
+            local noFp = (info and info.hasNearFP == false)
+            local eta
+            if noFp then
+                eta = isZepp
+                    and string.format(WF.L("Zeppelin ~%dm (no FP)", "Zepelín ~%dm (sin vuelo)"), math.floor(mins + 0.5))
+                    or  string.format(WF.L("Boat ~%dm (no FP)", "Barco ~%dm (sin vuelo)"), math.floor(mins + 0.5))
+            else
+                eta = isZepp
+                    and string.format(WF.L("Zeppelin ~%dm", "Zepelín ~%dm"), math.floor(mins + 0.5))
+                    or  string.format(WF.L("Boat ~%dm", "Barco ~%dm"), math.floor(mins + 0.5))
+            end
+            local effSec = math.min(CROSS_CAP_SEC, netSec + (noFp and 45 or 0))
+            return effSec, math.floor(netSec + 0.5), "cross", eta
         end
     end
 
@@ -360,7 +401,7 @@ local function EstimateTravel(zone, cx, cy, pMap, pCont, pInst, pwx, pwy, cInst,
         end
         return math.min(SAME_CAP_SEC, sec), sec, "same", eta
     else
-        return DEFAULT_CROSS_S, DEFAULT_CROSS_S, "cross", WF.L("Boat ~5m", "Barco ~5m")
+        return DEFAULT_CROSS_S, DEFAULT_CROSS_S, "cross", WF.L("Boat ~10m", "Barco ~10m")
     end
 end
 
@@ -372,17 +413,19 @@ local function ClassifyVerdict(entry)
         return "skip", WF.L("Skip / Low", "No compensa"), { 0.92, 0.44, 0.40 }
     end
     local openNow = entry.availNow or 0
-    if (entry.comfyAvail == nil or entry.comfyAvail >= 8) and openNow >= 5 and entry.score >= 380 then
+    local stayDepth = openNow + (entry.availUnlockedByActive or 0) + (entry.availChain or 0)
+    -- Never label a thin cross-continent stop (few effective/total quests) as "Good Pick"!
+    if entry.score < 120 or (entry.travelTier == "cross" and (entry.effective or 0) < 6 and stayDepth < 8) then
+        return "skip", WF.L("Skip / Low", "No compensa"), { 0.92, 0.44, 0.40 }
+    end
+    if (entry.comfyAvail == nil or entry.comfyAvail >= 8) and stayDepth >= 6 and entry.score >= 380 then
         return "prime", WF.L("Prime Zone", "Muy rentable"), { 0.96, 0.78, 0.30 }
     end
-    if entry.score >= 220 and (entry.effective >= 4.5 or openNow >= 4) then
+    if entry.score >= 220 and (entry.effective >= 4.5 or openNow >= 4 or stayDepth >= 7) then
         return "good", WF.L("Good Pick", "Buena opción"), { 0.38, 0.88, 0.84 }
     end
     if entry.travelTier ~= "cross" and entry.totalRem >= 1 and entry.totalRem <= 6 and entry.score >= 120 then
         return "quick", WF.L("Quick Stop", "De paso"), { 0.68, 0.80, 0.96 }
-    end
-    if entry.score < 120 or (entry.travelTier == "cross" and (entry.effective or 0) < 6) then
-        return "skip", WF.L("Skip / Low", "No compensa"), { 0.92, 0.44, 0.40 }
     end
     return "good", WF.L("Good Pick", "Buena opción"), { 0.38, 0.88, 0.84 }
 end
@@ -397,7 +440,7 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
     local yellow = ev.yellow or 0
     local green  = ev.green or 0
     local grey   = ev.grey or 0
-    local chain  = ev.availChain or math.max(0, avail - availNow)
+    local chain  = ev.availChain or math.max(0, avail - availNow - (ev.availUnlockedByActive or 0))
     local totalRem = active + avail
     if totalRem <= 0 and zone.mapID ~= pMap then
         return nil
@@ -425,63 +468,59 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
     local minL = zone.minLevel or 1
     local maxL = zone.maxLevel or 60
 
-    local actionable = (availNow > 0) or (ready > 0) or (activeNotReady > 0)
+    local unlockedByReady = ev.availUnlockedByActive or 0
+    local actionable = (availNow > 0) or (ready > 0) or (activeNotReady > 0) or (unlockedByReady > 0)
     local score = 0
     local expiringSoon = false
     if actionable then
-        -- ONLY open-now quests (plus gentle credit for immediate chain potential up to openNow) earn XP value!
-        local usableAvail = math.min(weightedAvail, availNow + math.min(chain, availNow))
-        if availNow == 0 then usableAvail = 0 end
+        -- Single canonical BFS depth-weighted stay value from Engine.EvaluateZone (zero unit mismatch, zero double-count!)
+        local usableAvail = (ev.usableAvail ~= nil) and ev.usableAvail or math.min(weightedAvail, availNow + unlockedByReady)
         local hubMult = 1.0 + math.min(0.45, math.max(0, hubCount - 1) * 0.08)
         local densityMult = math.max(0.70, math.min(1.25, density))
 
-        -- Expiration cadence factor: prioritize zones turning green->grey (delta 5..7) before XP expires!
+        -- Gentle expiration cadence factor: avoid letting tiny green cleanup stops outrank fresh yellow hubs!
         local expireMult = 1.0
         if ev.medianLevel and ev.medianLevel > 0 then
             local delta = playerLvl - ev.medianLevel
-            if (comfyAvail == nil or comfyAvail >= 4) and delta >= 2 and delta <= 7 then
-                if delta == 2 then expireMult = 1.06
-                elseif delta == 3 then expireMult = 1.10
-                elseif delta == 4 then expireMult = 1.14
-                elseif delta == 5 then expireMult = 1.20
-                elseif delta == 6 then expireMult = 1.26
-                else expireMult = 1.32 end
-                expiringSoon = (delta >= 4)
+            if (comfyAvail == nil or comfyAvail >= 6) and delta >= 2 and delta <= 7 then
+                if delta == 2 then expireMult = 1.04
+                elseif delta == 3 then expireMult = 1.06
+                elseif delta == 4 then expireMult = 1.08
+                elseif delta == 5 then expireMult = 1.10
+                elseif delta == 6 then expireMult = 1.12
+                else expireMult = 1.14 end
+                expiringSoon = (delta >= 5)
             elseif delta < -1 then
                 expireMult = math.max(0.60, 1.0 - ((-delta - 1) * 0.14))
             end
         end
 
-        -- extAvail is already excluded from Engine.EvaluateZone's in-zone counts (avail/availNow/orange/yellow/green)
-
         local totalValXP = ((usableAvail * baseXP * xpRatio * hubMult * densityMult * expireMult)
             + (ready * baseXP * 1.15)
             + (activeNotReady * baseXP * xpRatio * 0.72))
 
-        -- Work duration in seconds + weighted travel time
         local workCount = math.max(0, usableAvail)
         local effortSec = (workCount * qEffort) + (ready * READY_EFFORT_S) + (activeNotReady * qEffort * 0.55)
         local denomMin = math.max(0.5, (travelEffSec * WALK_WEIGHT + effortSec) / 60)
 
-        -- Scale cleanly into readable integer range (~0..600+, where 100 = 0.05 quests-of-XP/min)
         local xpPerMin = totalValXP / denomMin
         score = math.max(1, math.floor((xpPerMin / math.max(1, baseXP * 0.0005)) + 0.5))
-        -- Stay-depth factor: a tiny 1-2 open-quest stop (e.g. 1 open + 4 chained behind it) must not
-        -- beat a rich prime hub just because the flight is shorter. Never penalizes active/ready work!
+        -- Canonical stay-depth metric (no double-count of unlockedByReady!)
+        local stayEff = usableAvail
         if ready == 0 and activeNotReady < 2 then
-            if availNow == 1 then
+            if stayEff < 1.5 then
                 score = math.floor(score * 0.62 + 0.5)
-            elseif availNow == 2 then
+            elseif stayEff < 2.8 then
                 score = math.floor(score * 0.80 + 0.5)
-            elseif availNow == 3 then
+            elseif stayEff < 4.0 then
                 score = math.floor(score * 0.92 + 0.5)
             end
         end
-        -- Keep fresh rich hubs slightly preferred over dying 1-2 leftover stops when XP/min is close
+        -- Keep fresh rich hubs preferred over dying 1-2 leftover stops when XP/min is close
         local totalQ = ev.total or 0
         local doneFrac = (totalQ > 0) and ((ev.done or 0) / totalQ) or 0
-        if availNow >= 6 and doneFrac < 0.35 then
-            score = math.floor(score * 1.10 + 0.5)
+        if stayEff >= 6.0 and doneFrac < 0.35 then
+            score = math.floor(score * 1.12 + 0.5)
         end
         -- Tough-only (+2/+3) zone penalty so comfortable zones always rank ahead
         if ready == 0 and comfyAvail ~= nil and comfyAvail == 0 and toughAvail ~= nil and toughAvail > 0 then
@@ -507,8 +546,13 @@ local function EvaluateSingleZone(zone, ev, activePts, playerLvl, pMap, pCont, p
         activeTough  = ev.activeTough or 0,
         ready        = ready,
         avail        = avail,
-        availNow     = availNow,
-        availChain   = chain,
+        availNow              = availNow,
+        availUnlockedByActive = unlockedByReady,
+        comfyUnlockedByActive = ev.comfyUnlockedByActive or 0,
+        availChain            = chain,
+        comfyOpenNow          = ev.comfyOpenNow,
+        comfyChainUnblocked   = ev.comfyChainUnblocked,
+        usableAvail           = ev.usableAvail,
         done         = ev.done or 0,
         total        = ev.total or 0,
         orange       = orange,
@@ -563,7 +607,10 @@ local function ComputeContinentBlocks(scored, playerLvl)
                 }
                 blocks[ck] = b
             end
-            local inBand = (e.minLevel <= maxBand) and (e.maxLevel >= minBand)
+            local medLvl = e.ev and e.ev.medianLevel
+            local inBand = ((e.comfyAvail or 0) >= 4)
+                or (medLvl ~= nil and medLvl >= (playerLvl - 7) and medLvl <= (playerLvl + 2))
+                or ((e.minLevel <= maxBand) and (e.maxLevel >= minBand))
             local isGood = IsActionableZone(e) and (e.verdict == "prime" or e.verdict == "good" or e.verdict == "ready"
                 or ((e.comfyAvail or 0) >= 6 and (e.availNow or 0) >= 4))
             if inBand and isGood and (e.totalRem or 0) > 0 then
@@ -789,10 +836,16 @@ local function EvaluateTransition(sorted, curMapID, blocks, pCont, contFilter)
         shouldJump = true
     elseif (cur.ready or 0) == 0 and (cur.activeLocal or cur.active or 0) <= 2 then
         local rem = (cur.avail or 0) + (cur.activeLocal or cur.active or 0)
+        local comfyActiveLocal = math.max(0, (cur.activeLocal or 0) - (cur.activeTough or 0))
+        local hasLiveRoot = ((cur.comfyOpenNow or cur.availNow or 0) + (cur.comfyUnlockedByActive or 0) + comfyActiveLocal) >= 1
+        local hasLiveChain = hasLiveRoot
+            and (cur.comfyAvail or 0) >= 3
+            and (cur.comfyChainUnblocked or cur.availChain or 0) >= 2
+            and not IsRouterUnplayable(activeZoneMap)
         local isDepleted = (rem <= HARD_LEFTOVER)
             or (rem <= MAX_LEFTOVER and (cur.avgSpread or 0) >= SPREAD_YD)
-            or (rem <= MAX_LEFTOVER and (cur.availNow or 0) <= 2)
-            or ((cur.comfyAvail ~= nil) and cur.comfyAvail <= 2 and (bestAlt.comfyAvail or 0) >= 8 and (bestAlt.availNow or 0) >= 4)
+            or (rem <= MAX_LEFTOVER and (cur.availNow or 0) <= 2 and not hasLiveChain)
+            or ((not hasLiveChain) and (cur.comfyAvail ~= nil) and cur.comfyAvail <= 2 and (bestAlt.comfyAvail or 0) >= 8 and (bestAlt.availNow or 0) >= 4)
         if isDepleted and not HasNearlyDoneQuest(activeZoneMap) then
             local curScore = math.max(1, cur.score or 1)
             if (bestAlt.score or 0) >= (curScore * HOLD_RATIO) then
@@ -1036,10 +1089,11 @@ function Orch.Recalculate(force)
     end
 
     local activePtsByMap = CollectActivePointsByMap()
+    local globalReadyIds = (WF.Engine and WF.Engine.BuildGlobalReadyActiveSet) and WF.Engine.BuildGlobalReadyActiveSet() or nil
     local scored, byMap = {}, {}
 
     for _, zone in ipairs(WF.ZoneIndex.zoneList) do
-        local ev = WF.Engine.EvaluateZone(zone, playerLvl, mode, elites, escorts)
+        local ev = WF.Engine.EvaluateZone(zone, playerLvl, mode, elites, escorts, globalReadyIds)
         if ev then
             local entry = EvaluateSingleZone(zone, ev, activePtsByMap[zone.mapID], playerLvl, pMap, pCont, pInst, pwx, pwy)
             if entry then
@@ -1170,6 +1224,12 @@ function Orch.JumpToZone(mapID, abandonFromMapID)
         end
     end
     if WF.char then WF.char.orchPinnedMap = mapID end
+    if WF.Services and WF.Services.DismissAllCityTurnIns and WF.Data and WF.Data.CITY_MAPS then
+        local pMap = WF.Engine and WF.Engine.GetPlayerPosition and WF.Engine.GetPlayerPosition() or nil
+        if pMap and WF.Data.CITY_MAPS[pMap] then
+            WF.Services.DismissAllCityTurnIns(pMap)
+        end
+    end
     Orch.suggestion = nil
     ApplyZoneSwitch(mapID, false)
     Orch.Recalculate(true)

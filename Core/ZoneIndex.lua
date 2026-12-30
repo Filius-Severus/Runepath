@@ -250,10 +250,26 @@ function Index.BuildAsync()
 
         if cursor > total then
             self:SetScript("OnUpdate", nil)
-            -- Normalize min/max levels and remove tiny 1-quest noise buckets
+            -- Normalize min/max levels using gap-based outlier trimming (drops isolated stray Lv1/Lv62
+            -- outliers >= 8 levels from neighbor without clipping legitimate zone brackets) and remove 1-quest buckets.
             local cleanList = {}
             for _, z in ipairs(Index.zoneList) do
                 if #z.quests >= 2 then
+                    if #z.quests >= 4 then
+                        local lvls = {}
+                        for _, qe in ipairs(z.quests) do
+                            local lv = tonumber(qe.level) or 0
+                            if lv > 0 then lvls[#lvls + 1] = lv end
+                        end
+                        if #lvls >= 4 then
+                            table.sort(lvls)
+                            local lo, hi = 1, #lvls
+                            while (lo < hi - 1) and ((lvls[lo + 1] - lvls[lo]) >= 8) do lo = lo + 1 end
+                            while (hi > lo + 1) and ((lvls[hi] - lvls[hi - 1]) >= 8) do hi = hi - 1 end
+                            z.minLevel = lvls[lo]
+                            z.maxLevel = lvls[hi]
+                        end
+                    end
                     if z.minLevel == 99 then z.minLevel = 1 end
                     if z.maxLevel == 0 then z.maxLevel = 60 end
                     cleanList[#cleanList + 1] = z

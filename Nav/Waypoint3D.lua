@@ -77,6 +77,7 @@ function WP3D.Sync(force)
     local t = WF.Nav and WF.Nav.target
     if not (t and type(t.mapID) == "number" and type(t.x) == "number" and type(t.y) == "number")
         or WF.IsSecret(t.mapID) or WF.IsSecret(t.x) or WF.IsSecret(t.y) then
+        WP3D.Clear()
         return
     end
 

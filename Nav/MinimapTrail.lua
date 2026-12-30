@@ -477,30 +477,48 @@ local function ClampToEdge(x, y, halfW, halfH, isSq)
     end
 end
 
--- Clamp segment (x1,y1)->(x2,y2) to minimap face (returns nil if completely outside)
+-- Analytic segment clipping against round (quadratic circle) or square (Liang-Barsky rect) minimap face.
+-- Handles long segments passing straight THROUGH the minimap with both endpoints outside!
 local function ClipSegmentToFace(x1, y1, x2, y2, halfW, halfH, isSq)
-    local in1 = IsInsideMinimap(x1, y1, halfW, halfH, isSq)
-    local in2 = IsInsideMinimap(x2, y2, halfW, halfH, isSq)
-    if in1 and in2 then return x1, y1, x2, y2 end
-    if not in1 and not in2 then return nil end
-
-    local lo, hi = 0.0, 1.0
-    for _ = 1, 8 do
-        local mid = (lo + hi) * 0.5
-        local mx = x1 + (x2 - x1) * mid
-        local my = y1 + (y2 - y1) * mid
-        if IsInsideMinimap(mx, my, halfW, halfH, isSq) == in1 then
-            lo = mid
-        else
-            hi = mid
+    local dx, dy = x2 - x1, y2 - y1
+    if isSq then
+        local limX, limY = halfW - 6, halfH - 6
+        local t0, t1 = 0.0, 1.0
+        local function clip(p, q)
+            if p == 0 then return q >= 0 end
+            local r = q / p
+            if p < 0 then
+                if r > t1 then return false end
+                if r > t0 then t0 = r end
+            else
+                if r < t0 then return false end
+                if r < t1 then t1 = r end
+            end
+            return true
         end
-    end
-    local cx = x1 + (x2 - x1) * lo
-    local cy = y1 + (y2 - y1) * lo
-    if in1 then
-        return x1, y1, cx, cy
+        if clip(-dx, x1 + limX) and clip(dx, limX - x1)
+            and clip(-dy, y1 + limY) and clip(dy, limY - y1) then
+            return x1 + dx * t0, y1 + dy * t0, x1 + dx * t1, y1 + dy * t1
+        end
+        return nil
     else
-        return cx, cy, x2, y2
+        local r = math.min(halfW, halfH) - 6
+        local a = dx * dx + dy * dy
+        if a < 0.0001 then
+            if (x1 * x1 + y1 * y1) <= (r * r) then return x1, y1, x2, y2 end
+            return nil
+        end
+        local b = 2 * (x1 * dx + y1 * dy)
+        local c = (x1 * x1 + y1 * y1) - (r * r)
+        local disc = b * b - 4 * a * c
+        if disc < 0 then return nil end
+        local sq = math.sqrt(disc)
+        local t0 = (-b - sq) / (2 * a)
+        local t1 = (-b + sq) / (2 * a)
+        if t1 < 0 or t0 > 1 then return nil end
+        if t0 < 0 then t0 = 0 end
+        if t1 > 1 then t1 = 1 end
+        return x1 + dx * t0, y1 + dy * t0, x1 + dx * t1, y1 + dy * t1
     end
 end
 
@@ -568,18 +586,20 @@ overlay:SetScript("OnUpdate", function(_, dt)
     local halfW = overlay._mmHalfW
     local halfH = overlay._mmHalfH
     local mmRadiusYd = overlay._mmRadius
-    local pxPerYard = halfW / mmRadiusYd
+    local pxPerYardX = halfW / mmRadiusYd
+    local pxPerYardY = halfH / mmRadiusYd
     local isSq = overlay._mmSq
 
     local function WorldToPx(wx, wy)
         local dNorth = wx - pwx
         local dEast  = -(wy - pwy)
         if rotateMM then
-            local rx = dEast * cosF - dNorth * sinF
-            local ry = dEast * sinF + dNorth * cosF
+            -- WoW facing increases CCW from North; rotate world offsets CW (-facing) to keep player facing UP!
+            local rx =  dEast * cosF + dNorth * sinF
+            local ry = -dEast * sinF + dNorth * cosF
             dEast, dNorth = rx, ry
         end
-        return dEast * pxPerYard, dNorth * pxPerYard
+        return dEast * pxPerYardX, dNorth * pxPerYardY
     end
 
     local p = WF.Theme.Get()
@@ -758,45 +778,82 @@ overlay:SetScript("OnUpdate", function(_, dt)
     local cDng = p.isLight and LIGHT_MAP_DANGER or p.danger
     local col = (t.kind == "turnin") and cOk or ((t.kind == "corpse") and cDng or cAcc)
     local style = (WF.db and WF.db.trailStyle) or "chevron"
-    local showRouteLine = (N.distance and N.distance > 12)
+    local rk = N.routeKind
+    local fbLvl = N.fallbackLevel or 0
+    local isDirectLike = (rk == "direct" or rk == "reentry" or (N.isProvisional and rk ~= "atlas"))
+    local isAtlas = (rk == "atlas")
+    local isDegraded3D = (rk == "3d") and (fbLvl > 0 or N.complete == false)
+    local hideForState = (rk == "computing" or rk == "unreachable")
+    local showRouteLine = (not hideForState) and (N.distance and N.distance > 12)
+    local trackedZ = N.GetTrackedZ and N.GetTrackedZ() or nil
+
+    -- Resolve exact goal screen position upfront for smooth endpoint feather fade
+    local goalWX, goalWY = pts[#pts].wx, pts[#pts].wy
+    if t and t.mapID and t.x and t.y and N.MapToWorld then
+        local gKey = tostring(t.mapID) .. ":" .. tostring(t.x) .. ":" .. tostring(t.y)
+        if overlay._goalKey ~= gKey then
+            overlay._goalKey = gKey
+            local gi, gxW, gyW = N.MapToWorld(t.mapID, t.x, t.y)
+            overlay._goalInst, overlay._goalWX, overlay._goalWY = gi, gxW, gyW
+        end
+        if overlay._goalInst == pInst and overlay._goalWX and overlay._goalWY then
+            goalWX, goalWY = overlay._goalWX, overlay._goalWY
+        end
+    end
+    local gx, gy = WorldToPx(goalWX, goalWY)
 
     if showRouteLine then
-        if style == "ribbon" then
+        local effStyle = isDirectLike and "diamond" or ((isAtlas and style == "ribbon") and "dash" or style)
+        local lineAlpha = isDegraded3D and 0.72 or 0.92
+        local sizeMul = isDirectLike and 0.70 or (isAtlas and 0.85 or (isDegraded3D and 0.95 or 1.0))
+        local spaceMul = isDirectLike and 1.60 or (isAtlas and 1.25 or (isDegraded3D and 1.25 or 1.0))
+        local baseAlpha = isDirectLike and 0.42 or (isAtlas and 0.62 or (isDegraded3D and 0.72 or 1.0))
+        local animateWave = (not isDirectLike)
+
+        if effStyle == "ribbon" then
             HideMarkers()
             local segIdx = 0
             local visSegs = {}
             local totalVisLen = 0
 
-            -- Anchor ribbon cleanly to the player's live arrow when slightly off-center (<= 26 px)
             local lx1, ly1 = WorldToPx(pts[1].wx, pts[1].wy)
             local leadLen = math.sqrt(lx1 * lx1 + ly1 * ly1)
-            local rStart = (leadLen > 1.5 and leadLen <= 26) and 0 or 1
+            local leadYd = math.sqrt((pts[1].wx - pwx) ^ 2 + (pts[1].wy - pwy) ^ 2)
+            overlay._mmLeadLenPx = leadLen
+            -- Scale-independent lead-in: connect player -> pts[1] within <= 10 yd (clamped to <= 44 px)
+            local rStart = (leadLen > 1.5 and leadYd <= 10 and leadLen <= 44) and 0 or 1
 
             for i = rStart, #pts - 1 do
-                local x1, y1, x2, y2
-                if i == 0 then
-                    x1, y1, x2, y2 = 0, 0, lx1, ly1
-                else
-                    x1, y1 = WorldToPx(pts[i].wx, pts[i].wy)
-                    x2, y2 = WorldToPx(pts[i + 1].wx, pts[i + 1].wy)
-                end
-                local cx1, cy1, cx2, cy2 = ClipSegmentToFace(x1, y1, x2, y2, halfW, halfH, isSq)
-                if cx1 and segIdx < MAX_SEGS then
-                    local len = math.sqrt((cx2 - cx1) ^ 2 + (cy2 - cy1) ^ 2)
-                    if len > 1.5 then
-                        segIdx = segIdx + 1
-                        local l = lines[segIdx]
-                        l.bg:SetStartPoint("CENTER", overlay, cx1, cy1)
-                        l.bg:SetEndPoint("CENTER", overlay, cx2, cy2)
-                        l.bg:Show()
+                -- Never draw a line across a drop/teleport departure edge
+                if not (i > 0 and pts[i].jump) then
+                    local x1, y1, x2, y2
+                    if i == 0 then
+                        x1, y1, x2, y2 = 0, 0, lx1, ly1
+                    else
+                        x1, y1 = WorldToPx(pts[i].wx, pts[i].wy)
+                        x2, y2 = WorldToPx(pts[i + 1].wx, pts[i + 1].wy)
+                    end
+                    local cx1, cy1, cx2, cy2 = ClipSegmentToFace(x1, y1, x2, y2, halfW, halfH, isSq)
+                    if cx1 and segIdx < MAX_SEGS then
+                        local len = math.sqrt((cx2 - cx1) ^ 2 + (cy2 - cy1) ^ 2)
+                        if len > 1.5 then
+                            segIdx = segIdx + 1
+                            local l = lines[segIdx]
+                            local segZ = (i > 0) and pts[i].wz or nil
+                            local zAlpha = (segZ and trackedZ and math.abs(segZ - trackedZ) > 8) and 0.35 or 1.0
+                            l.bg:SetColorTexture(0, 0, 0, 0.72 * zAlpha)
+                            l.bg:SetStartPoint("CENTER", overlay, cx1, cy1)
+                            l.bg:SetEndPoint("CENTER", overlay, cx2, cy2)
+                            l.bg:Show()
 
-                        l.fg:SetStartPoint("CENTER", overlay, cx1, cy1)
-                        l.fg:SetEndPoint("CENTER", overlay, cx2, cy2)
-                        l.fg:SetColorTexture(col[1], col[2], col[3], 0.92)
-                        l.fg:Show()
+                            l.fg:SetStartPoint("CENTER", overlay, cx1, cy1)
+                            l.fg:SetEndPoint("CENTER", overlay, cx2, cy2)
+                            l.fg:SetColorTexture(col[1], col[2], col[3], lineAlpha * zAlpha)
+                            l.fg:Show()
 
-                        visSegs[segIdx] = { x1 = cx1, y1 = cy1, x2 = cx2, y2 = cy2, len = len }
-                        totalVisLen = totalVisLen + len
+                            visSegs[segIdx] = { x1 = cx1, y1 = cy1, x2 = cx2, y2 = cy2, len = len }
+                            totalVisLen = totalVisLen + len
+                        end
                     end
                 end
             end
@@ -838,17 +895,18 @@ overlay:SetScript("OnUpdate", function(_, dt)
             end
         else
             HideRibbon()
-            local tex, sz, shSz, spacing, useRot
-            if style == "diamond" then
-                tex, sz, shSz, spacing, useRot = TEX_DIAMOND, 7.5, 10.5, 11, false
-            elseif style == "dash" then
-                tex, sz, shSz, spacing, useRot = TEX_DASH, 8.5, 11.0, 12, true
+            local tex, sz, shSz, baseSpacing, useRot
+            if effStyle == "diamond" then
+                tex, sz, shSz, baseSpacing, useRot = TEX_DIAMOND, 7.5 * sizeMul, 10.5 * sizeMul, 11 * spaceMul, false
+            elseif effStyle == "dash" then
+                tex, sz, shSz, baseSpacing, useRot = TEX_DASH, 8.5 * sizeMul, 11.0 * sizeMul, 12 * spaceMul, true
             else
-                tex, sz, shSz, spacing, useRot = TEX_CHEVRON, 9.0, 11.5, 11, true
+                tex, sz, shSz, baseSpacing, useRot = TEX_CHEVRON, 9.0 * sizeMul, 11.5 * sizeMul, 11 * spaceMul, true
             end
 
-            if appliedStyle ~= style then
-                appliedStyle = style
+            local styleSig = effStyle .. ":" .. tostring(math.floor(sizeMul * 100))
+            if appliedStyle ~= styleSig then
+                appliedStyle = styleSig
                 for k = 1, MAX_MARKERS do
                     markers[k].shadow:SetTexture(tex)
                     markers[k].shadow:SetSize(shSz, shSz)
@@ -857,53 +915,79 @@ overlay:SetScript("OnUpdate", function(_, dt)
                 end
             end
 
-            flowPhase = (flowPhase + stepDt * 20) % spacing
-            local mIdx = 0
-            local carry = 4 + flowPhase
-
-            -- Lead-in from live player arrow (0,0) to corridor start when close (<= 26 px)
-            -- so chevrons/dots stay anchored to the player instead of drifting off on wide roads (zero alloc!).
+            -- Pre-clip segments to minimap face so dynamic spacing covers the whole visible trail
             local lx1, ly1 = WorldToPx(pts[1].wx, pts[1].wy)
             local leadLen = math.sqrt(lx1 * lx1 + ly1 * ly1)
-            local mStart = (leadLen > 1.5 and leadLen <= 26) and 0 or 1
-
+            local leadYd = math.sqrt((pts[1].wx - pwx) ^ 2 + (pts[1].wy - pwy) ^ 2)
+            overlay._mmLeadLenPx = leadLen
+            -- Scale-independent lead-in: connect player -> pts[1] within <= 10 yd (clamped to <= 44 px)
+            local mStart = (leadLen > 1.5 and leadYd <= 10 and leadLen <= 44) and 0 or 1
+            local clippedSegs, totalVisPx = {}, 0
             for i = mStart, #pts - 1 do
-                local x1, y1, x2, y2
-                if i == 0 then
-                    x1, y1, x2, y2 = 0, 0, lx1, ly1
-                else
-                    x1, y1 = WorldToPx(pts[i].wx, pts[i].wy)
-                    x2, y2 = WorldToPx(pts[i + 1].wx, pts[i + 1].wy)
-                end
-                local dx, dy = x2 - x1, y2 - y1
-                local segLen = math.sqrt(dx * dx + dy * dy)
-
-                if segLen > 0.5 then
-                    local dirX, dirY = dx / segLen, dy / segLen
-                    local rot = useRot and math.atan2(-dirX, dirY) or 0
-                    local pos = carry
-                    while pos <= segLen and mIdx < MAX_MARKERS do
-                        local px = x1 + dirX * pos
-                        local py = y1 + dirY * pos
-                        if IsInsideMinimap(px, py, halfW, halfH, isSq) then
-                            mIdx = mIdx + 1
-                            local m = markers[mIdx]
-                            local wave = 0.68 + 0.32 * math.sin(waveT - mIdx * 0.65)
-
-                            m.shadow:SetRotation(rot)
-                            m.shadow:SetPoint("CENTER", overlay, "CENTER", px, py)
-                            m.shadow:SetVertexColor(0, 0, 0, 0.72 * wave)
-                            m.shadow:Show()
-
-                            m.core:SetRotation(rot)
-                            m.core:SetPoint("CENTER", overlay, "CENTER", px, py)
-                            m.core:SetVertexColor(col[1], col[2], col[3], wave)
-                            m.core:Show()
-                        end
-                        pos = pos + spacing
+                -- Never draw chevrons across a drop/teleport departure edge
+                if not (i > 0 and pts[i].jump) then
+                    local x1, y1, x2, y2
+                    if i == 0 then
+                        x1, y1, x2, y2 = 0, 0, lx1, ly1
+                    else
+                        x1, y1 = WorldToPx(pts[i].wx, pts[i].wy)
+                        x2, y2 = WorldToPx(pts[i + 1].wx, pts[i + 1].wy)
                     end
-                    carry = pos - segLen
+                    local cx1, cy1, cx2, cy2 = ClipSegmentToFace(x1, y1, x2, y2, halfW, halfH, isSq)
+                    if cx1 then
+                        local len = math.sqrt((cx2 - cx1) ^ 2 + (cy2 - cy1) ^ 2)
+                        if len > 0.5 then
+                            local segZ = (i > 0) and pts[i].wz or nil
+                            clippedSegs[#clippedSegs + 1] = { x1 = cx1, y1 = cy1, x2 = cx2, y2 = cy2, len = len, wz = segZ }
+                            totalVisPx = totalVisPx + len
+                        end
+                    end
                 end
+            end
+
+            local spacing = math.max(baseSpacing, totalVisPx / math.max(1, MAX_MARKERS - 1))
+            if animateWave then
+                flowPhase = (flowPhase + stepDt * 20) % spacing
+            else
+                flowPhase = 0
+            end
+            local mIdx = 0
+            local carry = animateWave and (4 + flowPhase) or (spacing * 0.5)
+
+            for si = 1, #clippedSegs do
+                local s = clippedSegs[si]
+                local dirX, dirY = (s.x2 - s.x1) / s.len, (s.y2 - s.y1) / s.len
+                local rot = useRot and math.atan2(-dirX, dirY) or 0
+                local zAlpha = (s.wz and trackedZ and math.abs(s.wz - trackedZ) > 8) and 0.35 or 1.0
+                local pos = carry
+                while pos <= s.len and mIdx < MAX_MARKERS do
+                    local px = s.x1 + dirX * pos
+                    local py = s.y1 + dirY * pos
+                    local dPl = math.sqrt(px * px + py * py)
+                    local dGoal = math.sqrt((px - gx) ^ 2 + (py - gy) ^ 2)
+                    -- Feather fade near player arrow (8..20 px) and target pin (8..18 px)
+                    local fadePl = math.max(0, math.min(1, (dPl - 8) / 12))
+                    local fadeGl = math.max(0, math.min(1, (dGoal - 8) / 10))
+                    local fAlpha = fadePl * fadeGl * zAlpha
+                    if fAlpha > 0.04 then
+                        mIdx = mIdx + 1
+                        local m = markers[mIdx]
+                        local wave = animateWave and (0.68 + 0.32 * math.sin(waveT - mIdx * 0.65)) or 1.0
+                        local aFinal = baseAlpha * wave * fAlpha
+
+                        m.shadow:SetRotation(rot)
+                        m.shadow:SetPoint("CENTER", overlay, "CENTER", px, py)
+                        m.shadow:SetVertexColor(0, 0, 0, 0.72 * aFinal)
+                        m.shadow:Show()
+
+                        m.core:SetRotation(rot)
+                        m.core:SetPoint("CENTER", overlay, "CENTER", px, py)
+                        m.core:SetVertexColor(col[1], col[2], col[3], aFinal)
+                        m.core:Show()
+                    end
+                    pos = pos + spacing
+                end
+                carry = pos - s.len
                 if mIdx >= MAX_MARKERS then break end
             end
 
@@ -920,20 +1004,6 @@ overlay:SetScript("OnUpdate", function(_, dt)
     -- =========================================================================
     -- 3. Primary Target Badge + Radar Arrival Pulse (or Edge Directional Pointer)
     -- =========================================================================
-    -- Cache exact target world coords so our primary pin matches Blizzard's 3D UserWaypoint diamond pixel-for-pixel!
-    local goalWX, goalWY = pts[#pts].wx, pts[#pts].wy
-    if t and t.mapID and t.x and t.y and N.MapToWorld then
-        local gKey = tostring(t.mapID) .. ":" .. tostring(t.x) .. ":" .. tostring(t.y)
-        if overlay._goalKey ~= gKey then
-            overlay._goalKey = gKey
-            local gi, gxW, gyW = N.MapToWorld(t.mapID, t.x, t.y)
-            overlay._goalInst, overlay._goalWX, overlay._goalWY = gi, gxW, gyW
-        end
-        if overlay._goalInst == pInst and overlay._goalWX and overlay._goalWY then
-            goalWX, goalWY = overlay._goalWX, overlay._goalWY
-        end
-    end
-    local gx, gy = WorldToPx(goalWX, goalWY)
     if IsInsideMinimap(gx, gy, halfW, halfH, isSq) then
         edgeShadow:Hide()
         edgeArrow:Hide()
@@ -998,6 +1068,17 @@ overlay:SetScript("OnUpdate", function(_, dt)
         edgeArrow:Show()
     end
 end)
+
+function Trail.GetDebugInfo()
+    return {
+        radiusYd  = overlay._mmRadius and (math.floor(overlay._mmRadius * 100 + 0.5) / 100) or nil,
+        halfW     = overlay._mmHalfW and (math.floor(overlay._mmHalfW * 10 + 0.5) / 10) or nil,
+        halfH     = overlay._mmHalfH and (math.floor(overlay._mmHalfH * 10 + 0.5) / 10) or nil,
+        rotate    = overlay._mmRotate,
+        square    = overlay._mmSq,
+        leadLenPx = overlay._mmLeadLenPx and (math.floor(overlay._mmLeadLenPx * 10 + 0.5) / 10) or nil,
+    }
+end
 
 function Trail.Invalidate()
     cacheDirty = true

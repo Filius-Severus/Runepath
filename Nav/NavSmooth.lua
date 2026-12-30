@@ -56,44 +56,55 @@ local function FunnelPull(instID, pts, is3D, nav3D)
         end
     end
 
-    local out = { { wx = pts[1].wx, wy = pts[1].wy, wz = pts[1].wz } }
+    local out = { { wx = pts[1].wx, wy = pts[1].wy, wz = pts[1].wz, jump = pts[1].jump } }
     local anchor = 1
     local maxLook = is3D and 10 or 8
 
     while anchor < n do
         local aPt = pts[anchor]
-        local furthest = anchor + 1
-        local upper = math.min(n, anchor + maxLook)
+        if aPt.jump then
+            -- Never pull across a drop/teleport departure edge
+            local nextPt = pts[anchor + 1]
+            out[#out + 1] = { wx = nextPt.wx, wy = nextPt.wy, wz = nextPt.wz, jump = nextPt.jump }
+            anchor = anchor + 1
+        else
+            local furthest = anchor + 1
+            local upper = math.min(n, anchor + maxLook)
 
-        -- Never skip across a cave mouth transition or major elevation change
-        for i = anchor + 1, upper do
-            if isCave[i] ~= isCave[anchor] then
-                upper = i
-                break
-            end
-            if not SameFloor(aPt, pts[i], 3.5) then
-                upper = i
-                break
-            end
-            if Dist2D(aPt, pts[i]) > 120 then
-                upper = i
-                break
-            end
-        end
-
-        for probe = upper, anchor + 2, -1 do
-            local pPt = pts[probe]
-            if SameFloor(aPt, pPt, 2.5) and isCave[probe] == isCave[anchor] then
-                if HasSafeSight(instID, aPt, pPt, is3D, nav3D) then
-                    furthest = probe
+            -- Never skip across a cave mouth transition, jump edge, or major elevation change
+            for i = anchor + 1, upper do
+                if isCave[i] ~= isCave[anchor] then
+                    upper = i
+                    break
+                end
+                if not SameFloor(aPt, pts[i], 3.5) then
+                    upper = i
+                    break
+                end
+                if Dist2D(aPt, pts[i]) > 120 then
+                    upper = i
+                    break
+                end
+                if pts[i].jump then
+                    upper = i
                     break
                 end
             end
-        end
 
-        local nextPt = pts[furthest]
-        out[#out + 1] = { wx = nextPt.wx, wy = nextPt.wy, wz = nextPt.wz }
-        anchor = furthest
+            for probe = upper, anchor + 2, -1 do
+                local pPt = pts[probe]
+                if SameFloor(aPt, pPt, 2.5) and isCave[probe] == isCave[anchor] then
+                    if HasSafeSight(instID, aPt, pPt, is3D, nav3D) then
+                        furthest = probe
+                        break
+                    end
+                end
+            end
+
+            local nextPt = pts[furthest]
+            out[#out + 1] = { wx = nextPt.wx, wy = nextPt.wy, wz = nextPt.wz, jump = nextPt.jump }
+            anchor = furthest
+        end
     end
 
     return out
@@ -110,7 +121,7 @@ local function RoundCorners(instID, pts, is3D, nav3D, maxDev)
     local out = { pts[1] }
     for i = 2, n - 1 do
         local prev, cur, nxt = pts[i - 1], pts[i], pts[i + 1]
-        local canRound = SameFloor(prev, cur, 2.5) and SameFloor(cur, nxt, 2.5)
+        local canRound = (not prev.jump) and (not cur.jump) and SameFloor(prev, cur, 2.5) and SameFloor(cur, nxt, 2.5)
 
         if canRound and is3D and nav3D and nav3D.IsCavePoint then
             local cPrev = IsProtectedPoint(nav3D, instID, prev)
@@ -133,19 +144,29 @@ local function RoundCorners(instID, pts, is3D, nav3D, maxDev)
 
             -- Only round moderate bends (18 deg .. 105 deg); leave straight lines and sharp hairpins untouched
             if ang >= 0.31 and ang <= 1.83 then
-                local cut = math.min(maxDev * 2.2, d1 * 0.28, d2 * 0.28)
+                -- Exact trig clamp: guarantees true corner-to-chord deviation <= maxDev at every angle!
+                local halfSin = math.max(0.15, math.sin(ang * 0.5))
+                local cut = math.min(maxDev / halfSin, d1 * 0.28, d2 * 0.28)
+                local t1, t2 = cut / d1, cut / d2
                 local q1 = {
                     wx = cur.wx - ux * cut,
                     wy = cur.wy - uy * cut,
-                    wz = cur.wz,
+                    wz = (prev.wz and cur.wz) and (cur.wz + (prev.wz - cur.wz) * t1) or cur.wz,
                 }
                 local q2 = {
                     wx = cur.wx + vx * cut,
                     wy = cur.wy + vy * cut,
-                    wz = cur.wz,
+                    wz = (nxt.wz and cur.wz) and (cur.wz + (nxt.wz - cur.wz) * t2) or cur.wz,
                 }
-                -- Verify chord stays safe (no clipping walls, cliffs, or water!)
-                if HasSafeSight(instID, q1, q2, is3D, nav3D) then
+                -- Reject corner rounding if it spikes into a hazard camp
+                local hazSpike = false
+                if WF.NavHazards and WF.NavHazards.GetPenalty then
+                    local pCur = WF.NavHazards.GetPenalty(instID, cur.wx, cur.wy) or 0
+                    local pMid = WF.NavHazards.GetPenalty(instID, (q1.wx + q2.wx) * 0.5, (q1.wy + q2.wy) * 0.5) or 0
+                    if pMid > pCur + 0.25 then hazSpike = true end
+                end
+                -- Verify chord stays safe (no clipping walls, cliffs, water, or hazards!)
+                if (not hazSpike) and HasSafeSight(instID, q1, q2, is3D, nav3D) then
                     out[#out + 1] = q1
                     out[#out + 1] = q2
                 else
@@ -181,26 +202,35 @@ local function AnnotateTurns(pts)
 end
 
 -- Main entry point: returns smoothed polyline and updated total yard distance
-function Smooth.Apply(instID, pts, is3D)
+-- Optional opts: { skipFunnel = bool, maxCornerDev = number (0 disables RoundCorners) }
+function Smooth.Apply(instID, pts, is3D, opts)
     if type(pts) ~= "table" or #pts < 2 then return pts, 0 end
     local nav3D = _G.RunepathNav3D
+    local skipFunnel = opts and opts.skipFunnel == true
+    local maxCornerDev = (opts and opts.maxCornerDev ~= nil) and opts.maxCornerDev or 3.0
 
     -- Copy to keep caller inputs clean
     local work = {}
     for i = 1, #pts do
         local p = pts[i]
-        work[i] = { wx = p.wx, wy = p.wy, wz = p.wz }
+        work[i] = { wx = p.wx, wy = p.wy, wz = p.wz, jump = p.jump }
     end
 
     if #work >= 3 then
-        work = FunnelPull(instID, work, is3D == true, nav3D)
-        work = RoundCorners(instID, work, is3D == true, nav3D, 3.0)
+        if not skipFunnel then
+            work = FunnelPull(instID, work, is3D == true, nav3D)
+        end
+        if maxCornerDev > 0 then
+            work = RoundCorners(instID, work, is3D == true, nav3D, maxCornerDev)
+        end
     end
     AnnotateTurns(work)
 
     local total = 0
     for i = 1, #work - 1 do
-        total = total + Dist2D(work[i], work[i + 1])
+        if not work[i].jump then
+            total = total + Dist2D(work[i], work[i + 1])
+        end
     end
     return work, total
 end

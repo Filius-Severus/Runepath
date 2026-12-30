@@ -46,7 +46,7 @@ Places.DUNGEONS = {
     { key = "smarm", en = "SM: Armory",                  es = "ME: Armería",                         lvl = "36-44", minL = 36, mapID = 1420, x = 82.6, y = 33.8, cont = "EK" },
     { key = "rfd",   en = "Razorfen Downs",              es = "Zahúrda Rajacieno",                   lvl = "37-46", minL = 37, mapID = 1413, x = 50.0, y = 92.0, cont = "KAL" },
     { key = "smcat", en = "SM: Cathedral",               es = "ME: Catedral",                        lvl = "38-46", minL = 38, mapID = 1420, x = 82.6, y = 33.8, cont = "EK" },
-    { key = "kds",   en = "Krol'dok Stronghold",         es = "Bastión Krol'dok",                    lvl = "40-47", minL = 40, mapID = 2548, x = 37.5, y = 37.3, cont = "KAL", isNew = true },
+    { key = "kds",   en = "Krol'dok Stronghold",         es = "Bastión Krol'dok",                    lvl = "40-47", minL = 40, mapID = 2548, x = 37.5, y = 37.3, cont = "EK",  isNew = true },
     { key = "ulda",  en = "Uldaman",                     es = "Uldaman",                             lvl = "41-51", minL = 41, mapID = 1418, x = 44.3, y = 12.0, cont = "EK" },
     { key = "zf",    en = "Zul'Farrak",                  es = "Zul'Farrak",                          lvl = "44-54", minL = 44, mapID = 1446, x = 38.7, y = 20.0, cont = "KAL" },
     { key = "mara",  en = "Maraudon",                    es = "Maraudon",                            lvl = "46-55", minL = 46, mapID = 1443, x = 29.1, y = 62.5, cont = "KAL" },

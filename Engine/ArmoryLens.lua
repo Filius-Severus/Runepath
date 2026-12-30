@@ -526,7 +526,7 @@ local function ParseTooltipLine(raw, out)
     -- Attack Power / Ranged AP
     n = s:match("ranged attack power by (%d+)") or s:match("poder de ataque a distancia.-(%d+)")
     if n then AddNum(out, "RP_RAP", n); return end
-    n = s:match("(%d+) attack power") or s:match("poder de ataque.-(%d+)")
+    n = s:match("attack power by (%d+)") or s:match("(%d+) attack power") or s:match("poder de ataque.-(%d+)")
     if n then AddNum(out, "RP_AP", n); return end
 
     -- School spell damage
@@ -801,12 +801,30 @@ function AL.EquipCurrent()
     end
     local bag, slot, link = AL.FindItemInBags(entry.itemID)
     if bag and slot then
-        if C_Container and C_Container.UseContainerItem then
-            pcall(C_Container.UseContainerItem, bag, slot)
-        elseif UseContainerItem then
-            pcall(UseContainerItem, bag, slot)
-        elseif EquipItemByName and link then
-            pcall(EquipItemByName, link)
+        local tgtSlot = entry.equipSlot
+        local equippedExact = false
+        local cursorBusy = (CursorHasItem and CursorHasItem()) and true or false
+        if (not cursorBusy) and tgtSlot and EquipCursorItem and ((C_Container and C_Container.PickupContainerItem) or PickupContainerItem) then
+            local okP = pcall((C_Container and C_Container.PickupContainerItem) or PickupContainerItem, bag, slot)
+            if okP and (not CursorHasItem or CursorHasItem()) then
+                local okE = pcall(EquipCursorItem, tgtSlot)
+                if okE and not (CursorHasItem and CursorHasItem()) then
+                    equippedExact = true
+                elseif ClearCursor then
+                    pcall(ClearCursor)
+                end
+            elseif ClearCursor then
+                pcall(ClearCursor)
+            end
+        end
+        if not equippedExact then
+            if C_Container and C_Container.UseContainerItem then
+                pcall(C_Container.UseContainerItem, bag, slot)
+            elseif UseContainerItem then
+                pcall(UseContainerItem, bag, slot)
+            elseif EquipItemByName and link then
+                pcall(EquipItemByName, link)
+            end
         end
     end
     queuedSet[entry.itemID] = nil
@@ -1157,16 +1175,20 @@ local function EnsureTooltipHooks()
     if _G.TooltipDataProcessor and _G.Enum and _G.Enum.TooltipDataType and _G.TooltipDataProcessor.AddTooltipPostCall then
         pcall(_G.TooltipDataProcessor.AddTooltipPostCall, _G.Enum.TooltipDataType.Item, function(tip)
             if not (tip and tip.GetItem) then return end
-            local _, link = tip:GetItem()
-            if link then AddRunepathTooltipLine(tip, link) end
+            local ok, _, link = pcall(tip.GetItem, tip)
+            if ok and type(link) == "string" and not (WF.IsSecret and WF.IsSecret(link)) then
+                AddRunepathTooltipLine(tip, link)
+            end
         end)
     else
         local tips = { _G.GameTooltip, _G.ItemRefTooltip, _G.ShoppingTooltip1, _G.ShoppingTooltip2 }
         for _, tip in ipairs(tips) do
             if tip and tip.HookScript then
                 pcall(tip.HookScript, tip, "OnTooltipSetItem", function(self)
-                    local _, link = self:GetItem()
-                    if link then AddRunepathTooltipLine(self, link) end
+                    local ok, _, link = pcall(self.GetItem, self)
+                    if ok and type(link) == "string" and not (WF.IsSecret and WF.IsSecret(link)) then
+                        AddRunepathTooltipLine(self, link)
+                    end
                 end)
             end
         end
@@ -1278,8 +1300,10 @@ function AL.HandleSlash(sub)
     if low:sub(1, 4) == "test" then
         local link = s:match("(|c%x+|Hitem:.-|h%[.-%]|h|r)")
         if not link and GameTooltip and GameTooltip.GetItem then
-            local _, hLink = GameTooltip:GetItem()
-            link = hLink
+            local ok, _, hLink = pcall(GameTooltip.GetItem, GameTooltip)
+            if ok and type(hLink) == "string" and not (WF.IsSecret and WF.IsSecret(hLink)) then
+                link = hLink
+            end
         end
         if not link then
             -- Fallback: test equipped main-hand or chest so user sees live breakdown instantly!

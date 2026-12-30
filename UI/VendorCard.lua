@@ -20,7 +20,7 @@ local subLbl = nil
 local footerLbl = nil
 
 local function GetItemIDFromLink(link)
-    if type(link) ~= "string" then return nil end
+    if type(link) ~= "string" or (WF.IsSecret and WF.IsSecret(link)) then return nil end
     return tonumber(link:match("item:(%d+)"))
 end
 
@@ -108,8 +108,16 @@ local function BuildCard()
             if d.numAvailable and d.numAvailable > 0 then
                 clicks = math.min(clicks, d.numAvailable)
             end
-            for _ = 1, math.min(clicks, 10) do
+            local runClicks = math.min(clicks, 10)
+            for _ = 1, runClicks do
                 pcall(BuyMerchantItem, d.slot, 1)
+            end
+            if clicks > 10 and WF.Print then
+                WF.Print(string.format(
+                    WF.L("Bought %d/%d stacks — click Buy again for the rest.",
+                         "Compradas %d/%d pilas — pulsa Comprar otra vez para el resto."),
+                    runClicks, clicks
+                ))
             end
             if C_Timer and C_Timer.After then
                 C_Timer.After(0.25, function() VC.Refresh() end)

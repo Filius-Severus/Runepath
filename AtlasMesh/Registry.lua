@@ -3,11 +3,10 @@
 -- Stores ultra-compact RLE-encoded walkability tiles per WoW ADT (533.33 yd)
 -- and decodes them lazily on demand ONLY for the tiles around the player.
 --
--- Cell encoding (per cell in NxN grid, default N = 32 -> ~16.67 yd/cell):
 --   0 = Blocked (cliff > 50 deg, deep water, void)
---   1 = Walkable terrain (normal cost 1.0)
---   2 = Road / Bridge / Preferred path (low cost 0.65)
---   3 = Steep / Shallow water (high cost 1.8)
+--   1 = Walkable terrain (normal cost 1.00)
+--   2 = Road / Bridge / Preferred path (low cost 0.88)
+--   3 = Steep / Shallow water (blocked by default; last-resort retry only)
 -- =============================================================================
 
 local _, WF = ...
@@ -80,8 +79,8 @@ function Atlas.HasDataForInstance(instID)
     return Atlas.rawTiles[instID] ~= nil and next(Atlas.rawTiles[instID]) ~= nil
 end
 
--- Sample cell walkability type (0=blocked, 1=walkable, 2=road, 3=slow)
--- Returns nil if no tile is baked for that coordinate (fallback to open terrain)
+-- Sample cell walkability type (0=blocked, 1=walkable, 2=road, 3=steep/shallow)
+-- Returns nil if no tile is baked for that coordinate (treated as BLOCKED by PathEngine).
 function Atlas.GetCell(instID, gx, gy)
     local instRaw = Atlas.rawTiles[instID]
     if not instRaw then return nil end

@@ -14,7 +14,7 @@ WF.NavTelemetry = Tel
 
 local CELL_YD = 8.0
 local MAX_BLOCKED = 400
-local MAX_EDGES = 600
+local BLOCK_TTL_SEC = 1800 -- decay stale stuck-cell flags after 30 minutes
 local STUCK_TIME = 4.5
 local STUCK_RADIUS_SQ = 3.5 * 3.5
 local BLOCK_PENALTY = 3.5 -- extra cost multiplier applied to verified stuck cells
@@ -24,22 +24,21 @@ local floor = math.floor
 -- Runtime tracking state
 local anchorWX, anchorWY, anchorInst = nil, nil, nil
 local anchorAt = 0
-local lastCellKey = nil
 local lastCellGX, lastCellGY = nil, nil
 local lastMoveInst, lastMoveWX, lastMoveWY = nil, nil, nil
 local lastBlockReportAt = -100
-local blockedCount, edgeCount = nil, nil
+local blockedCount = nil
 local blockedVersion = 0
 
 local function EnsureStore()
     if not WF.db then return nil end
     local st = WF.db.navTelemetry
     if type(st) ~= "table" then
-        st = { blocked = {}, edges = {}, stats = { blockedHits = 0, edgeHits = 0, detours = 0 } }
+        st = { blocked = {}, stats = { blockedHits = 0, edgeHits = 0, detours = 0 } }
         WF.db.navTelemetry = st
     end
     if type(st.blocked) ~= "table" then st.blocked = {} end
-    if type(st.edges) ~= "table" then st.edges = {} end
+    if st.edges ~= nil then st.edges = nil end -- drop dead write-only SavedVars bloat
     if type(st.stats) ~= "table" then st.stats = { blockedHits = 0, edgeHits = 0, detours = 0 } end
     return st
 end
@@ -89,23 +88,6 @@ local function RecordBlocked(instID, wx, wy)
     end
 end
 
-local function RecordEdge(keyA, keyB)
-    local st = EnsureStore()
-    if not st or keyA == keyB then return end
-    if edgeCount == nil then edgeCount = CountMap(st.edges) end
-    local eKey = (keyA < keyB) and (keyA .. ">" .. keyB) or (keyB .. ">" .. keyA)
-    local now = time and time() or 0
-    local rec = st.edges[eKey]
-    if rec then
-        rec.c = (rec.c or 1) + 1
-        rec.t = now
-    else
-        st.edges[eKey] = { c = 1, t = now }
-        edgeCount = TrimMap(st.edges, edgeCount + 1, MAX_EDGES, function(v) return (v.c or 1) * 1000000 + (v.t or 0) end)
-    end
-    st.stats.edgeHits = (st.stats.edgeHits or 0) + 1
-end
-
 function Tel.GetBlockedVersion()
     return blockedVersion
 end
@@ -114,10 +96,20 @@ end
 function Tel.GetBlockedPenalty(instID, wx, wy)
     local st = WF.db and WF.db.navTelemetry
     if not (st and st.blocked and instID and wx and wy) then return 0 end
-    local rec = st.blocked[CellKey(instID, wx, wy)]
+    local key = CellKey(instID, wx, wy)
+    local rec = st.blocked[key]
     if not rec then return 0 end
+    local now = time and time() or 0
+    if now > 0 and (rec.t or 0) > 0 and (now - rec.t) > BLOCK_TTL_SEC then
+        st.blocked[key] = nil
+        if blockedCount and blockedCount > 0 then blockedCount = blockedCount - 1 end
+        blockedVersion = blockedVersion + 1
+        if _G.RunepathNav3D and _G.RunepathNav3D.BumpHazardVersion then
+            _G.RunepathNav3D.BumpHazardVersion()
+        end
+        return 0
+    end
     local hits = rec.c or 1
-    -- Ramp penalty softly: 1 stuck = +1.8x, 2+ stucks = +3.5x
     return (hits >= 2) and BLOCK_PENALTY or (BLOCK_PENALTY * 0.52)
 end
 
@@ -125,10 +117,28 @@ function Tel.IsBlocked(instID, wx, wy)
     return Tel.GetBlockedPenalty(instID, wx, wy) >= BLOCK_PENALTY
 end
 
+-- Self-healing: clear/decrement a previously blocked cell when player walks cleanly straight across it!
+local function UnblockWalkedCell(instID, wx, wy)
+    local st = WF.db and WF.db.navTelemetry
+    if not (st and st.blocked) then return end
+    local key = CellKey(instID, wx, wy)
+    local rec = st.blocked[key]
+    if not rec then return end
+    if (rec.c or 1) <= 1 then
+        st.blocked[key] = nil
+        if blockedCount and blockedCount > 0 then blockedCount = blockedCount - 1 end
+    else
+        rec.c = rec.c - 1
+    end
+    blockedVersion = blockedVersion + 1
+    if _G.RunepathNav3D and _G.RunepathNav3D.BumpHazardVersion then
+        _G.RunepathNav3D.BumpHazardVersion()
+    end
+end
+
 -- Called from NavCore OnUpdate when player is following a route
 function Tel.Update(instID, wx, wy, now, hasTarget, arrived)
     if not (instID and wx and wy) then return end
-    -- Skip conditions where staying still is completely normal
     if (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player"))
         or (UnitAffectingCombat and UnitAffectingCombat("player"))
         or (UnitOnTaxi and UnitOnTaxi("player"))
@@ -141,31 +151,28 @@ function Tel.Update(instID, wx, wy, now, hasTarget, arrived)
         return
     end
 
-    -- 1. Confirmed walkable edge recording (integer cell compare first = ZERO string GC while inside same cell!)
+    local speed = GetUnitSpeed and GetUnitSpeed("player") or 0
+    if WF.IsSecret and WF.IsSecret(speed) then speed = 0 end
+
+    -- 1. Self-healing walk-through check (ZERO string GC while inside same cell!)
     local gx, gy = floor(wx / CELL_YD), floor(wy / CELL_YD)
     if lastMoveInst == instID and lastMoveWX and lastMoveWY then
         if gx ~= lastCellGX or gy ~= lastCellGY then
             local mdSq = (wx - lastMoveWX) ^ 2 + (wy - lastMoveWY) ^ 2
-            local cKey = instID .. ":" .. gx .. ":" .. gy
-            if mdSq >= 16 and mdSq <= 900 then -- 4..30 yd smooth walk (skip teleports!)
-                if lastCellKey and lastCellKey ~= cKey then
-                    RecordEdge(lastCellKey, cKey)
-                end
+            if mdSq >= 16 and mdSq <= 900 and type(speed) == "number" and speed >= 5.5 then
+                -- Heal the cell the player just walked cleanly OUT OF (never the cell they just entered!)
+                UnblockWalkedCell(instID, lastMoveWX, lastMoveWY)
             end
             lastCellGX, lastCellGY = gx, gy
-            lastCellKey = cKey
             lastMoveWX, lastMoveWY = wx, wy
         end
     else
         lastMoveInst = instID
         lastMoveWX, lastMoveWY = wx, wy
         lastCellGX, lastCellGY = gx, gy
-        lastCellKey = instID .. ":" .. gx .. ":" .. gy
     end
 
     -- 2. Stuck-spot detection (only while actively trying to move toward a route target)
-    local speed = GetUnitSpeed and GetUnitSpeed("player") or 0
-    if WF.IsSecret and WF.IsSecret(speed) then speed = 0 end
     if not hasTarget or arrived or type(speed) ~= "number" or speed < 2.0 then
         anchorWX, anchorWY, anchorInst = nil, nil, nil
         return
@@ -193,30 +200,28 @@ end
 
 function Tel.GetStats()
     local st = EnsureStore()
-    local nBlocked, nEdges = 0, 0
+    local nBlocked = 0
     if st then
         for _ in pairs(st.blocked) do nBlocked = nBlocked + 1 end
-        for _ in pairs(st.edges) do nEdges = nEdges + 1 end
     end
-    return nBlocked, nEdges, st and st.stats.blockedHits or 0, st and st.stats.edgeHits or 0
+    return nBlocked, 0, st and st.stats.blockedHits or 0, 0
 end
 
 function Tel.Clear()
     if WF.db then
-        WF.db.navTelemetry = { blocked = {}, edges = {}, stats = { blockedHits = 0, edgeHits = 0, detours = 0 } }
+        WF.db.navTelemetry = { blocked = {}, stats = { blockedHits = 0, edgeHits = 0, detours = 0 } }
     end
     anchorWX, anchorWY, anchorInst = nil, nil, nil
-    lastCellKey = nil
     lastCellGX, lastCellGY = nil, nil
-    blockedCount, edgeCount = 0, 0
+    blockedCount = 0
     blockedVersion = blockedVersion + 1
 end
 
 function Tel.PrintStats()
-    local nb, ne, bh, eh = Tel.GetStats()
+    local nb, _, bh = Tel.GetStats()
     WF.Print(string.format(
-        WF.L("Nav telemetry: %d blocked cells (%d hits) | %d confirmed edges (%d walks).",
-             "Telemetría nav: %d celdas bloqueadas (%d eventos) | %d aristas confirmadas (%d pasos)."),
-        nb, bh, ne, eh
+        WF.L("Nav telemetry: %d active blocked cells (%d hits, TTL 30m + auto-heal).",
+             "Telemetría nav: %d celdas bloqueadas activas (%d eventos, TTL 30m + autocuración)."),
+        nb, bh
     ))
 end

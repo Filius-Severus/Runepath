@@ -133,8 +133,12 @@ local function UpdateQuestNpcSkip(activeQuestID)
                     end
                 end
             end
-            if q.finisher and q.finisher.kind == "npc" and q.finisher.id then
-                questNpcSkip[q.finisher.id] = true
+            if type(q.finish) == "table" then
+                for _, fEnt in ipairs(q.finish) do
+                    if fEnt and fEnt.kind == "npc" and fEnt.id then
+                        questNpcSkip[fEnt.id] = true
+                    end
+                end
             end
         end
     end
@@ -152,7 +156,7 @@ function Hazards.Rebuild(mapID, instID, activeQuestID, goalMapID)
         and cachedLevel == pLvl and cachedSafeMobs == safeOn then
         return
     end
-    local needNpcScan = (cachedMapID ~= mapID or cachedInstID ~= instID or cachedLevel ~= pLvl or cachedSafeMobs ~= safeOn)
+    local needNpcScan = (cachedMapID ~= mapID or cachedGoalMapID ~= gMap or cachedInstID ~= instID or cachedLevel ~= pLvl or cachedSafeMobs ~= safeOn)
     cachedMapID, cachedGoalMapID, cachedInstID, cachedLevel, cachedSafeMobs = mapID, gMap, instID, pLvl, safeOn
 
     if not safeOn then
@@ -180,66 +184,77 @@ function Hazards.Rebuild(mapID, instID, activeQuestID, goalMapID)
     local pFac = (UnitFactionGroup and UnitFactionGroup("player")) or "Alliance"
     local friendlyCode = (pFac == "Horde") and "H" or "A"
 
-    local listFn = WF.Data.GetMapHostiles
-    local npcs = listFn and listFn(mapID) or nil
-    local usedRawNpcs = false
-    if type(npcs) ~= "table" and WF.Data.GetMapNpcs then
-        npcs = WF.Data.GetMapNpcs(mapID)
-        usedRawNpcs = (type(npcs) == "table")
+    local mapsToScan = { mapID }
+    if gMap and gMap ~= mapID then
+        mapsToScan[#mapsToScan + 1] = gMap
     end
-    if type(npcs) ~= "table" then
-        -- Wait for the async map-bucketed NPC index instead of scanning 15,369 NPCs synchronously!
-        cachedMapID = nil
-        if WF.Data.BuildNpcMapIndexAsync then
-            WF.Data.BuildNpcMapIndexAsync()
+    for mi = 1, #mapsToScan do
+        local scanMap = mapsToScan[mi]
+        local listFn = WF.Data.GetMapHostiles
+        local npcs = listFn and listFn(scanMap) or nil
+        local usedRawNpcs = false
+        if type(npcs) ~= "table" and WF.Data.GetMapNpcs then
+            npcs = WF.Data.GetMapNpcs(scanMap)
+            usedRawNpcs = (type(npcs) == "table")
         end
-        return
-    end
-    if usedRawNpcs then
-        for i = 1, #npcs do
-            local npc = npcs[i]
-            local npcID = npc and npc.id
-            local coords = npc and type(npc.spawns) == "table" and npc.spawns[mapID] or nil
-            if coords and #coords >= 2 then
-                local rank = npc.rank or 0
-                local minL = npc.minLevel or 0
-                local fac  = npc.friendTo
-                local friendly = (type(fac) == "string" and fac:find(friendlyCode, 1, true) ~= nil)
-                local dangerous = (not friendly) and ((rank >= 1 and minL >= pLvl - 1) or (minL >= pLvl + 3))
-                if dangerous then
-                    local pen = (rank >= 1) and 1.8 or ((minL >= pLvl + 5) and 1.6 or 0.9)
-                    local maxPts = math.min(#coords, 12)
-                    for s = 1, maxPts - 1, 2 do
-                        local x, y = coords[s], coords[s + 1]
-                        if x and y then
-                            local cInst, wx, wy = WF.Nav.MapToWorld(mapID, x, y)
-                            if cInst == instID and wx and wy then
-                                local bk = BucketKey(floor(wx / BUCKET), floor(wy / BUCKET))
-                                local list = buckets[bk]
-                                if not list then list = {}; buckets[bk] = list end
-                                list[#list + 1] = { wx = wx, wy = wy, pen = pen, npcId = npcID }
-                                hazardCount = hazardCount + 1
+        if type(npcs) ~= "table" then
+            if mi == 1 then
+                cachedMapID = nil
+                if WF.Data.BuildNpcMapIndexAsync then
+                    WF.Data.BuildNpcMapIndexAsync()
+                end
+                return
+            end
+        elseif usedRawNpcs then
+            for i = 1, #npcs do
+                local npc = npcs[i]
+                local npcID = npc and npc.id
+                local coords = npc and type(npc.spawns) == "table" and npc.spawns[scanMap] or nil
+                if coords and #coords >= 2 then
+                    local rank = npc.rank or 0
+                    local isElite = (rank == 1 or rank == 2 or rank == 3)
+                    local minL = npc.minLevel or 0
+                    local maxL = npc.maxLevel or minL
+                    local fac  = npc.friendTo
+                    local friendly = (type(fac) == "string" and fac:find(friendlyCode, 1, true) ~= nil)
+                    local dangerous = (not friendly) and ((isElite and maxL >= pLvl - 1) or (minL >= pLvl + 3) or (maxL >= pLvl + 4))
+                    if dangerous then
+                        local pen = isElite and 1.8 or ((minL >= pLvl + 5) and 1.6 or 0.9)
+                        local maxPts = math.min(#coords, 12)
+                        for s = 1, maxPts - 1, 2 do
+                            local x, y = coords[s], coords[s + 1]
+                            if x and y then
+                                local cInst, wx, wy = WF.Nav.MapToWorld(scanMap, x, y)
+                                if cInst == instID and wx and wy then
+                                    local bk = BucketKey(floor(wx / BUCKET), floor(wy / BUCKET))
+                                    local list = buckets[bk]
+                                    if not list then list = {}; buckets[bk] = list end
+                                    list[#list + 1] = { wx = wx, wy = wy, pen = pen, npcId = npcID }
+                                    hazardCount = hazardCount + 1
+                                end
                             end
                         end
                     end
                 end
             end
-        end
-    else
-        for _, n in ipairs(npcs) do
-            if n then
-                local rank = n.rank or 0
-                local minL = n.minLvl or 0
-                local dangerous = (rank >= 1 and minL >= pLvl - 1) or (minL >= pLvl + 3)
-                if dangerous and n.x and n.y then
-                    local cInst, wx, wy = WF.Nav.MapToWorld(mapID, n.x, n.y)
-                    if cInst == instID and wx and wy then
-                        local pen = (rank >= 1) and 1.8 or ((minL >= pLvl + 5) and 1.6 or 0.9)
-                        local bk = BucketKey(floor(wx / BUCKET), floor(wy / BUCKET))
-                        local list = buckets[bk]
-                        if not list then list = {}; buckets[bk] = list end
-                        list[#list + 1] = { wx = wx, wy = wy, pen = pen, npcId = n.id }
-                        hazardCount = hazardCount + 1
+        else
+            for _, n in ipairs(npcs) do
+                if n then
+                    local rank = n.rank or 0
+                    local isElite = (rank == 1 or rank == 2 or rank == 3)
+                    local minL = n.minLvl or 0
+                    local maxL = n.maxLvl or minL
+                    local dangerous = (isElite and maxL >= pLvl - 1) or (minL >= pLvl + 3) or (maxL >= pLvl + 4)
+                    if dangerous and n.x and n.y then
+                        local cInst, wx, wy = WF.Nav.MapToWorld(scanMap, n.x, n.y)
+                        if cInst == instID and wx and wy then
+                            local pen = isElite and 1.8 or ((minL >= pLvl + 5) and 1.6 or 0.9)
+                            local bk = BucketKey(floor(wx / BUCKET), floor(wy / BUCKET))
+                            local list = buckets[bk]
+                            if not list then list = {}; buckets[bk] = list end
+                            list[#list + 1] = { wx = wx, wy = wy, pen = pen, npcId = n.id }
+                            hazardCount = hazardCount + 1
+                        end
                     end
                 end
             end

@@ -603,7 +603,8 @@ local function MakeStep(kind, questID, level, mapID, pt, extra)
         y                = pt and pt.y or nil,
         npcName          = pt and pt.name or nil,
         npcId            = pt and pt.id or nil,
-        mobMax           = pt and pt.maxLvl or nil,
+        mobMax           = (kind == "objective" and pt and pt.maxLvl) or nil,
+        targetMobMax     = extra and extra.targetMobMax or nil,
         farmTier         = pt and pt.farmTier or nil,
         isComboSpot      = pt and pt.isComboSpot or false,
         spawnCount       = pt and pt.spawnCount or nil,
@@ -618,6 +619,7 @@ local function MakeStep(kind, questID, level, mapID, pt, extra)
         unlocksLocal     = extra and extra.unlocksLocal or false,
         isLowXpTurnIn    = extra and extra.isLowXpTurnIn or false,
         overlapsField    = extra and extra.overlapsField or false,
+        overlapObjIDs    = extra and extra.overlapObjIDs or nil,
         finishPt         = extra and extra.finishPt or nil,
         isPassiveGather  = extra and extra.isPassiveGather or false,
         isOverLevel      = extra and extra.isOverLevel or false,
@@ -940,8 +942,8 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     end
                 end
             end
-            local overByQuest = (not isTalkOnly) and qlvl and (qlvl >= (playerLvl + 2))
-            local overByMob = mobMax and (mobMax >= (playerLvl + 2))
+            local overByQuest = (not isTalkOnly) and qlvl and (qlvl > (playerLvl + 2))
+            local overByMob = mobMax and (mobMax > (playerLvl + 2))
             local isOverSafe = (mode == "normal") and (overByQuest or overByMob or (objPt and objPt.isOverLevel == true))
             local fp = aq.entry and aq.entry.finishPt or nil
             local finBorderOk = aq.entry and aq.entry.finishBorderRehomed
@@ -993,35 +995,78 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                             end
                         end
                         local qlvl = tonumber(entry.level)
-                        local isHighAccept = qlvl and (qlvl >= (playerLvl + 2))
-                        local candObj = WF.Engine.ResolveObjectivePoint(entry.id, mapID, playerLvl, mode, safeMobs)
+                        local isHighAccept = qlvl and (qlvl >= (playerLvl + 3))
+                        local profOk = (not (WF.Engine and WF.Engine.IsQuestAllowedForProfessions))
+                            or WF.Engine.IsQuestAllowedForProfessions(entry.id)
+                        local candObj = profOk and WF.Engine.ResolveObjectivePoint(entry.id, mapID, playerLvl, mode, safeMobs) or nil
                         local candMobMax = candObj and tonumber(candObj.maxLvl) or nil
                         -- Don't ask the player to pick up quests whose real target mobs are +4 or higher
                         -- in normal mode (prevents accepting e.g. Noxious Lair Lv50 mobs at Lv45 and deferring it!).
                         local skipTooDangerous = (mode == "normal") and candMobMax and (candMobMax >= (playerLvl + 4))
-                        if not skipTooDangerous then
+                        if profOk and not skipTooDangerous then
                             local overlaps = false
-                            if not isBC and not isHighAccept and #fieldWork > 0 and dFromPlayer <= 160 then
+                            local overlapObjIDs = nil
+                            if not isBC and not isHighAccept and #fieldWork > 0 then
                                 if candObj and candObj.mapID == mapID and candObj.x and candObj.y then
                                     for _, fw in ipairs(fieldWork) do
                                         if (candObj.id and fw.npcId and candObj.id == fw.npcId)
                                             or (fw.x and fw.y and DistYards(candObj.x, candObj.y, fw.x, fw.y) <= 140) then
-                                            overlaps = true
-                                            break
+                                            if dFromPlayer <= 160 then
+                                                overlaps = true
+                                            end
+                                            if fw.questID then
+                                                overlapObjIDs = overlapObjIDs or {}
+                                                overlapObjIDs[fw.questID] = true
+                                            end
                                         end
                                     end
                                 end
                             end
                             local otherObjMap = (not candObj and WF.Engine and WF.Engine.GetObjectiveOtherMap)
                                 and WF.Engine.GetObjectiveOtherMap(entry.id, mapID) or nil
+                            -- Tightened trade-good check: require item exists in DB, is NOT a quest item,
+                            -- and carries a positive trade-good/consumable/vendor/recipe/worldDrop signal
+                            -- so missing-DB Forever custom drop quests are never buried!
+                            local isTradeGoodAccept = false
+                            if (not candObj) and (not otherObjMap) and WF.Data and WF.Data.GetQuest and WF.Data.GetItem then
+                                local aqData = WF.Data.GetQuest(entry.id)
+                                if aqData and type(aqData.objectives) == "table" and #aqData.objectives > 0 then
+                                    local allTrade = true
+                                    for oi = 1, #aqData.objectives do
+                                        local obj = aqData.objectives[oi]
+                                        if not (obj and obj.kind == "item" and obj.target) then
+                                            allTrade = false
+                                            break
+                                        end
+                                        local itRec = WF.Data.GetItem(obj.target)
+                                        if not itRec or itRec.questItem == true or itRec.class == 12 then
+                                            allTrade = false
+                                            break
+                                        end
+                                        local hasSignal = (itRec.class == 7) or (itRec.class == 0)
+                                            or (itRec.worldDrop == true)
+                                            or (type(itRec.vendors) == "table" and #itRec.vendors > 0)
+                                            or (type(itRec.recipes) == "table" and #itRec.recipes > 0)
+                                        if not hasSignal then
+                                            allTrade = false
+                                            break
+                                        end
+                                    end
+                                    isTradeGoodAccept = allTrade
+                                end
+                            end
                             accepts[#accepts + 1] = MakeStep("accept", entry.id, entry.level, mapID, pt, {
                                 isGroup          = entry.isGroup,
                                 isBreadcrumb     = isBC,
                                 crossMapTurnIn   = false,
                                 turnInMapID      = nil,
                                 objOtherMapID    = otherObjMap,
+                                targetMobMax     = candMobMax,
+                                isPassiveGather  = isTradeGoodAccept,
                                 overlapsField    = overlaps,
-                                inCurrentSubZone = (not isBC) and (dFromPlayer <= 360),
+                                overlapObjIDs    = overlapObjIDs,
+                                unlocksLocal     = (unlocksLocalMap[entry.id] or 0) > 0,
+                                inCurrentSubZone = (not isBC) and (not isTradeGoodAccept) and (dFromPlayer <= 360),
                                 forceInZone      = entry.borderRehomed and true or false,
                             })
                         end
@@ -1054,18 +1099,6 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
     for idx, s in ipairs(fieldWork) do
         s.loopRank = idx
     end
-    highField = OrderNearest(highField, startX, startY)
-    table.sort(highField, function(a, b)
-        local pa = a.isPassiveGather and 1 or 0
-        local pb = b.isPassiveGather and 1 or 0
-        if pa ~= pb then return pa < pb end
-        local la = tonumber(a.mobMax) or tonumber(a.level) or 999
-        local lb = tonumber(b.mobMax) or tonumber(b.level) or 999
-        if la ~= lb then return la < lb end
-        local da = (a.x and a.y) and DistYards(startX, startY, a.x, a.y) or 9999
-        local db = (b.x and b.y) and DistYards(startX, startY, b.x, b.y) or 9999
-        return da < db
-    end)
 
     -- Determine whether the player still has local mini-zone / hub work to finish
     -- (strictly bounded within 550 yd so a zone-wide Quest Log header never pulls 1500 yd away!)
@@ -1236,14 +1269,17 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                     -- cleanly while already standing at the same NPC, building, or town hub (<= 185 yd,
                     -- smoothly ramped out to 260 yd so wide plazas like Gadgetzan never hit a cliff).
                     local qlvl = tonumber(s.level)
-                    local isSlightlyHigh = qlvl and qlvl >= (playerLvl + 2) and qlvl <= (playerLvl + 3)
+                    local isSlightlyHigh = qlvl and qlvl == (playerLvl + 3)
                     local isTooHigh      = qlvl and qlvl >= (playerLvl + 4)
+                    if s.isPassiveGather and not (sameGiver or sameSpot) then
+                        bias = bias + (s.unlocksLocal and 400 or 1200)
+                    end
                     if isSlightlyHigh and (sameGiver or sameSpot or nearHub) then
                         bias = bias + 25
                     elseif isSlightlyHigh and d < 260 and mode == "normal" then
                         local t = (d - 185) / 75
                         bias = bias + math.floor(25 + t * 875)
-                    elseif mode == "normal" and qlvl and qlvl >= (playerLvl + 2) then
+                    elseif mode == "normal" and qlvl and qlvl >= (playerLvl + 3) then
                         bias = bias + 900
                     elseif qlvl and (isSlightlyHigh or isTooHigh) and minLocalLvl <= playerLvl and localRemaining then
                         bias = bias + 280
@@ -1275,8 +1311,9 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                 if effLvl > 0 then
                     if effLvl <= playerLvl then
                         bias = bias - math.min(160, (playerLvl - effLvl + 1) * 40)
-                    elseif effLvl == (playerLvl + 1) and minLocalLvl <= playerLvl then
-                        bias = bias + 110
+                    elseif effLvl > playerLvl then
+                        -- Monotonic level bias: +1 => +110, +2 => +220 (never lets +2 beat +1!)
+                        bias = bias + (effLvl - playerLvl) * 110
                     end
                 end
                 if s.crossMapTurnIn then
@@ -1331,7 +1368,42 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
             prevKind  = nil
         end
     end
-    AppendList(highField)
+    -- Chain highField by nearest-neighbor from the LAST actual step (cx, cy) instead of startX/startY
+    -- while keeping passive-gather / AH quests last, eliminating massive backtracks across the map.
+    if #highField > 0 then
+        local activeHigh, passiveHigh = {}, {}
+        for hi = 1, #highField do
+            local hs = highField[hi]
+            if hs.isPassiveGather then
+                passiveHigh[#passiveHigh + 1] = hs
+            else
+                activeHigh[#activeHigh + 1] = hs
+            end
+        end
+        if #activeHigh > 0 then
+            -- Danger-aware nearest-neighbor chain from (cx, cy): prevents skull/red quests from
+            -- jumping ahead of a nearby +3 quest while eliminating West->East backtracks!
+            local rem = {}
+            for ai = 1, #activeHigh do rem[ai] = activeHigh[ai] end
+            while #rem > 0 do
+                local bestI, bestCost = 1, math.huge
+                for ri = 1, #rem do
+                    local s = rem[ri]
+                    local d = (s.x and s.y) and DistYards(cx, cy, s.x, s.y) or 9999
+                    local effLvl = math.max(tonumber(s.mobMax) or 0, tonumber(s.level) or 0)
+                    local cost = d + math.max(0, effLvl - (playerLvl + 2)) * 450
+                    if cost < bestCost then bestCost, bestI = cost, ri end
+                end
+                local pickH = table.remove(rem, bestI)
+                Router.steps[#Router.steps + 1] = pickH
+                if pickH.x and pickH.y then cx, cy = pickH.x, pickH.y end
+            end
+        end
+        if #passiveHigh > 0 then
+            passiveHigh = OrderNearest(passiveHigh, cx, cy)
+            AppendList(passiveHigh)
+        end
+    end
 
     -- Innovation 4C: Lightweight 2-opt TSP refinement over consecutive active field objectives
     -- (leaves step #1 untouched so hysteresis lock stays rock-solid; reduces cross-zone zig-zag!).
@@ -1356,27 +1428,77 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
                         local curLen = StepDist(before, a) + (after and StepDist(b, after) or 0)
                         local newLen = StepDist(before, b) + (after and StepDist(a, after) or 0)
                         if newLen + 15 < curLen then
+                            -- Invariant guard: never push an overlapping accept AFTER its objective,
+                            -- and never split an adjacent sameGiver NPC cluster!
+                            local okSwap = true
                             local l, r = i, j
-                            while l < r do
-                                Router.steps[l], Router.steps[r] = Router.steps[r], Router.steps[l]
-                                l = l + 1
-                                r = r - 1
+                            local prevStep = (i > 1) and Router.steps[i - 1] or nil
+                            local nextStep = (j < #Router.steps) and Router.steps[j + 1] or nil
+                            local prevGiver = prevStep and prevStep.npcId
+                            local curIGiver = a and a.npcId
+                            local nextGiver = nextStep and nextStep.npcId
+                            local curJGiver = b and b.npcId
+                            local prevIsNpc = prevStep and (prevStep.kind == "accept" or prevStep.kind == "turnin")
+                            local nextIsNpc = nextStep and (nextStep.kind == "accept" or nextStep.kind == "turnin")
+                            if (prevIsNpc and prevGiver and prevGiver == curIGiver and a.kind == "accept")
+                                or (nextIsNpc and nextGiver and nextGiver == curJGiver and b.kind == "accept") then
+                                okSwap = false
                             end
-                            improved = true
+                            if okSwap then
+                                local posOf = {}
+                                for k = i0, i1 do
+                                    local mapped = (k >= i and k <= j) and (i + j - k) or k
+                                    local stK = Router.steps[k]
+                                    if stK and stK.kind == "objective" and stK.questID then
+                                        posOf[stK.questID] = mapped
+                                    end
+                                end
+                                for k = i, j do
+                                    local stK = Router.steps[k]
+                                    if stK and stK.kind == "accept" and stK.overlapObjIDs then
+                                        local newPos = i + j - k
+                                        for objQid in pairs(stK.overlapObjIDs) do
+                                            if posOf[objQid] and newPos > posOf[objQid] then
+                                                okSwap = false
+                                                break
+                                            end
+                                        end
+                                        if not okSwap then break end
+                                    end
+                                end
+                            end
+                            if okSwap then
+                                while l < r do
+                                    Router.steps[l], Router.steps[r] = Router.steps[r], Router.steps[l]
+                                    l = l + 1
+                                    r = r - 1
+                                end
+                                improved = true
+                            end
                         end
                     end
                 end
             end
         end
+        local runKey = nil
         for idx = 2, #Router.steps do
             local st = Router.steps[idx]
-            local eligible = st and st.kind == "objective" and not st.isPassiveGather and not st.isLocalHub and st.x and st.y
-            if eligible then
-                if not runStart then runStart = idx end
+            local eligible = st and (st.kind == "objective" or st.kind == "accept")
+                and not st.isPassiveGather and not st.isLocalHub
+                and not st.crossMapTurnIn and not st.isBreadcrumb
+                and st.x and st.y
+            local curKey = eligible and (st.isOverLevel and "H" or "N") or nil
+            if curKey then
+                if not runStart then
+                    runStart, runKey = idx, curKey
+                elseif curKey ~= runKey then
+                    OptimizeRun(runStart, idx - 1)
+                    runStart, runKey = idx, curKey
+                end
             else
                 if runStart then
                     OptimizeRun(runStart, idx - 1)
-                    runStart = nil
+                    runStart, runKey = nil, nil
                 end
             end
         end

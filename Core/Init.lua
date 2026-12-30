@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "2.3.0"
+WF.Version = "2.4.0"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -197,7 +197,8 @@ end)
 SLASH_RUNEPATH1 = "/rp"
 SLASH_RUNEPATH2 = "/runepath"
 SlashCmdList["RUNEPATH"] = function(msg)
-    local cmd = strtrim((msg or ""):lower())
+    local origMsg = strtrim(msg or "")
+    local cmd = origMsg:lower()
     if cmd == "guide" or cmd == "g" then
         if WF.GuideFrame then WF.GuideFrame.Toggle() end
     elseif cmd == "welcome" or cmd == "setup" then
@@ -267,6 +268,109 @@ SlashCmdList["RUNEPATH"] = function(msg)
                 _G.RunepathNav3D.BumpHazardVersion()
             end
             WF.Print(WF.L("Nav telemetry cleared.", "Telemetría de navegación borrada."))
+        end
+    elseif cmd == "navbug" or cmd:sub(1, 7) == "navbug " then
+        if not WF.db then return end
+        local arg = strtrim(origMsg:sub(7))
+        local argLow = arg:lower()
+        if argLow == "clear" then
+            WF.db._navReports = {}
+            WF.Print(WF.L("Saved navigation reports cleared.", "Reportes de navegación borrados."))
+        elseif argLow == "list" then
+            local reps = WF.db._navReports or {}
+            WF.Print(string.format(WF.L("Saved nav reports: %d (in SavedVariables\\Runepath.lua -> _navReports)",
+                "Reportes de nav guardados: %d (en SavedVariables\\Runepath.lua -> _navReports)"), #reps))
+            for i = math.max(1, #reps - 2), #reps do
+                local r = reps[i]
+                WF.Print(string.format("  #%d [%s] %s/%s: %s", i, tostring(r.at), tostring(r.zone), tostring(r.subzone),
+                    (r.note and r.note ~= "") and r.note or "(sin nota)"))
+            end
+        else
+            WF.db._navReports = WF.db._navReports or {}
+            local reps = WF.db._navReports
+            local r1 = function(v) return (type(v) == "number") and (math.floor(v * 10 + 0.5) / 10) or nil end
+            local pInst, pwx, pwy, pMap = nil, nil, nil, nil
+            local px, py = nil, nil
+            if WF.Nav and WF.Nav.GetPlayerWorldPos then
+                pInst, pwx, pwy, pMap = WF.Nav.GetPlayerWorldPos()
+            end
+            if WF.Engine and WF.Engine.GetPlayerPosition then
+                local m2, x2, y2 = WF.Engine.GetPlayerPosition()
+                if not pMap then pMap = m2 end
+                px, py = x2, y2
+            end
+            local ax, ay = nil, nil
+            if type(pwx) == "number" and type(pwy) == "number" then
+                local ts = 533.3333333333334
+                local orig = 32 * ts
+                ax = math.floor((orig - pwy) / ts)
+                ay = math.floor((orig - pwx) / ts)
+            end
+            local facing = (GetPlayerFacing and GetPlayerFacing()) or nil
+            local outRaw = IsOutdoors and IsOutdoors()
+            local swimRaw = IsSwimming and IsSwimming()
+            local fallRaw = IsFalling and IsFalling()
+            local rec = {
+                at       = (date and date("%Y-%m-%d %H:%M:%S")) or "",
+                note     = arg,
+                zone     = (GetZoneText and GetZoneText()) or "",
+                subzone  = (GetSubZoneText and GetSubZoneText()) or "",
+                mapID    = pMap,
+                x        = r1(px),
+                y        = r1(py),
+                instID   = pInst,
+                wx       = r1(pwx),
+                wy       = r1(pwy),
+                trackedZ = r1(WF.Nav and WF.Nav.GetTrackedZ and WF.Nav.GetTrackedZ() or nil),
+                tile     = (ax and ay) and (ax .. "," .. ay) or nil,
+                indoors  = (outRaw ~= nil and not WF.IsSecret(outRaw)) and (not outRaw) or nil,
+                swimming = (swimRaw ~= nil and not WF.IsSecret(swimRaw)) and (swimRaw and true or false) or false,
+                falling  = (fallRaw ~= nil and not WF.IsSecret(fallRaw)) and (fallRaw and true or false) or false,
+                facing   = facing and math.floor(math.deg(facing) + 0.5) or nil,
+            }
+            local t = WF.Nav and WF.Nav.target
+            if t then
+                rec.target = {
+                    title    = t.title or t.name or "",
+                    kind     = t.kind,
+                    service  = t.service,
+                    questID  = t.questID,
+                    mapID    = t.mapID,
+                    x        = r1(t.x),
+                    y        = r1(t.y),
+                    wz       = r1(t.wz),
+                    dist     = r1(WF.Nav.distance),
+                    targetZ  = r1(WF.Nav.targetZ),
+                    deltaZ   = r1(WF.Nav.targetDeltaZ),
+                    source   = WF.Nav.routeSource,
+                    fallback = WF.Nav.routeFallbackLevel,
+                }
+            end
+            local poly = WF.Nav and WF.Nav.polyline
+            if poly and #poly > 0 then
+                rec.ptsCount = #poly
+                rec.headPts = {}
+                for i = 1, math.min(12, #poly) do
+                    local pt = poly[i]
+                    rec.headPts[i] = { wx = r1(pt.wx), wy = r1(pt.wy), wz = r1(pt.wz) }
+                end
+            end
+            local plog = WF.db._polyLog
+            if plog and #plog > 0 then
+                local lp = plog[#plog]
+                rec.lastPoly = {
+                    at = lp.at, ok = lp.ok, reason = lp.reason,
+                    spZ = lp.spZ, gpZ = lp.gpZ, fromZ = lp.fromZ, goalZ = lp.goalZ,
+                    dist = lp.dist, tc = lp.tileChanges, w = lp.waterInPath, ms = lp.ms,
+                }
+            end
+            reps[#reps + 1] = rec
+            while #reps > 200 do table.remove(reps, 1) end
+            WF.Print(string.format(
+                WF.L("Nav bug #%d saved (%s / %s). It writes to disk on /reload or logout.",
+                     "Reporte de nav #%d guardado (%s / %s). Se guarda en disco al hacer /reload o salir."),
+                #reps, rec.zone, rec.subzone
+            ))
         end
     elseif cmd == "pause" or cmd == "play" or cmd == "resume" then
         if WF.db then
@@ -409,8 +513,8 @@ SlashCmdList["RUNEPATH"] = function(msg)
         end
     elseif cmd == "help" then
         WF.Print(WF.L(
-            "Commands: /rp (Map Radar), /rp wayfinder (Wayfinder tab), /rp setup (Setup Wizard), /rp unskip (restore skipped quests), /rp pause (Pause/Play), /rp guide (toggle HUD), /rp reset (reset positions)",
-            "Comandos: /rp (Radar de Mapas), /rp wayfinder (pestaña Wayfinder), /rp setup (Asistente inicial), /rp unskip (restaurar omitidas), /rp pause (Pausa/Play), /rp guide (mostrar/ocultar HUD), /rp reset (restablecer posiciones)"
+            "Commands: /rp (Map Radar), /rp wayfinder (Wayfinder tab), /rp setup (Setup Wizard), /rp navbug [note] (report nav bug), /rp unskip (restore skipped quests), /rp pause (Pause/Play), /rp guide (toggle HUD), /rp reset (reset positions)",
+            "Comandos: /rp (Radar de Mapas), /rp wayfinder (pestaña Wayfinder), /rp setup (Asistente inicial), /rp navbug [nota] (reportar fallo de nav), /rp unskip (restaurar omitidas), /rp pause (Pausa/Play), /rp guide (mostrar/ocultar HUD), /rp reset (restablecer posiciones)"
         ))
     else
         if WF.RadarFrame then WF.RadarFrame.Toggle() end
@@ -529,6 +633,7 @@ function WF.SaveSnapshot()
             zoneEval    = ev and {
                 avail      = ev.avail,
                 availNow   = ev.availNow,
+                availUnl   = ev.availUnlockedByActive,
                 availChain = ev.availChain,
                 active     = ev.active,
                 ready      = ev.ready,
@@ -563,14 +668,40 @@ function WF.SaveSnapshot()
         local t = WF.Nav.target
         local mt = WF.Nav.manualTarget
         local j = WF.Services and WF.Services.journey
+        local poly = WF.Nav.polyline
+        local polyHead = nil
+        if type(poly) == "table" and #poly > 0 then
+            polyHead = {}
+            for pi = 1, math.min(6, #poly) do
+                local v = poly[pi]
+                polyHead[pi] = {
+                    wx   = v.wx and (math.floor(v.wx * 10 + 0.5) / 10) or nil,
+                    wy   = v.wy and (math.floor(v.wy * 10 + 0.5) / 10) or nil,
+                    wz   = v.wz and (math.floor(v.wz * 10 + 0.5) / 10) or nil,
+                    jump = v.jump,
+                }
+            end
+        end
+        local pInstNow = (WF.Nav.GetPlayerWorldPos and select(1, WF.Nav.GetPlayerWorldPos())) or nil
         snap.nav = {
-            distance     = WF.Nav.distance and math.floor(WF.Nav.distance + 0.5) or nil,
-            arrived      = WF.Nav.arrived,
-            sameMap      = WF.Nav.sameMap,
-            target       = t and { kind = t.kind, questID = t.questID, title = t.title, mapID = t.mapID, x = t.x, y = t.y } or nil,
-            manualTarget = mt and { kind = mt.kind, service = mt.service, questID = mt.questID, npcName = mt.npcName, title = mt.title, mapID = mt.mapID } or nil,
-            journey      = j and { stage = j.stage, isAuto = j.isAuto, destFM = j.destFM and { id = j.destFM.id, name = j.destFM.name, mapID = j.destFM.mapID } or nil } or nil,
-            tempTravel   = WF.Places and WF.Places.tempTravel or false,
+            distance      = WF.Nav.distance and math.floor(WF.Nav.distance + 0.5) or nil,
+            arrived       = WF.Nav.arrived,
+            sameMap       = WF.Nav.sameMap,
+            routeKind     = WF.Nav.routeKind,
+            fallbackLevel = WF.Nav.fallbackLevel,
+            isProvisional = WF.Nav.isProvisional,
+            complete      = WF.Nav.complete,
+            endpointGapYd = WF.Nav.endpointGapYd and (math.floor(WF.Nav.endpointGapYd * 10 + 0.5) / 10) or nil,
+            trackedZ      = (WF.Nav.GetTrackedZ and WF.Nav.GetTrackedZ()) or nil,
+            targetZ       = WF.Nav.targetZ,
+            is3DReady     = (pInstNow ~= nil and WF.PathEngine and WF.PathEngine.Is3DReady and WF.PathEngine.Is3DReady(pInstNow)) and true or false,
+            polyCount     = poly and #poly or 0,
+            polyHead      = polyHead,
+            mm            = WF.MinimapTrail and WF.MinimapTrail.GetDebugInfo and WF.MinimapTrail.GetDebugInfo() or nil,
+            target        = t and { kind = t.kind, questID = t.questID, title = t.title, mapID = t.mapID, x = t.x, y = t.y } or nil,
+            manualTarget  = mt and { kind = mt.kind, service = mt.service, questID = mt.questID, npcName = mt.npcName, title = mt.title, mapID = mt.mapID } or nil,
+            journey       = j and { stage = j.stage, isAuto = j.isAuto, destFM = j.destFM and { id = j.destFM.id, name = j.destFM.name, mapID = j.destFM.mapID } or nil } or nil,
+            tempTravel    = WF.Places and WF.Places.tempTravel or false,
         }
     end
 

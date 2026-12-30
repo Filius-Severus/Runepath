@@ -330,8 +330,107 @@ function Engine.IsBorderReallyOnMap(pt, targetMapID, flag)
     return true
 end
 
--- Evaluate a zone's live quest counts (for Map Radar)
-function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscorts)
+-- Single source of truth for quest/mob danger threshold across Engine, AtlasLens, Router & live scanner.
+function Engine.GetSafeMaxMobLevel(playerLvl, mode)
+    local pLvl = tonumber(playerLvl) or (UnitLevel and UnitLevel("player")) or 1
+    local m = mode or (WF.db and WF.db.mode) or "normal"
+    return (m == "normal") and (pLvl + 2) or (pLvl + 4)
+end
+
+-- Locale-safe Classic/Forever + Retail profession check (keyed by canonical skillID -> base spellID).
+local PROF_SPELLS = {
+    [165] = 2108, -- Leatherworking
+    [164] = 2018, -- Blacksmithing
+    [171] = 2259, -- Alchemy
+    [202] = 4036, -- Engineering
+    [197] = 3908, -- Tailoring
+    [333] = 7411, -- Enchanting
+    [185] = 2550, -- Cooking
+    [356] = 7620, -- Fishing
+    [129] = 3273, -- First Aid
+}
+local profCache, profCacheValid = {}, false
+
+function Engine.InvalidateProfessions()
+    wipe(profCache)
+    profCacheValid = false
+end
+
+local function RefreshProfessions()
+    wipe(profCache)
+    local foundAny = false
+    if GetNumSkillLines and GetSkillLineInfo then
+        local byName = {}
+        for sid, spId in pairs(PROF_SPELLS) do
+            local name = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spId))
+                or (GetSpellInfo and GetSpellInfo(spId))
+            if type(name) == "string" and name ~= "" and not (WF.IsSecret and WF.IsSecret(name)) then
+                byName[name:lower()] = sid
+            end
+        end
+        local n = GetNumSkillLines() or 0
+        if n > 0 then
+            foundAny = true
+            for i = 1, n do
+                local name, isHeader = GetSkillLineInfo(i)
+                if (not isHeader) and type(name) == "string" and name ~= "" and not (WF.IsSecret and WF.IsSecret(name)) then
+                    local clean = name:gsub("%s*%b()%s*$", ""):lower()
+                    local sid = byName[clean]
+                    if sid then profCache[sid] = true end
+                end
+            end
+        end
+        if foundAny then profCacheValid = true end
+        return
+    end
+    if GetProfessions and GetProfessionInfo then
+        local list = { GetProfessions() }
+        for i = 1, #list do
+            local idx = list[i]
+            if idx then
+                foundAny = true
+                local sid = select(7, GetProfessionInfo(idx))
+                if sid then profCache[sid] = true end
+            end
+        end
+        if foundAny then profCacheValid = true end
+    end
+end
+
+function Engine.HasProfession(skillID)
+    if not skillID then return true end
+    if not profCacheValid then RefreshProfessions() end
+    return profCache[skillID] == true
+end
+
+function Engine.IsQuestAllowedForProfessions(qId)
+    local map = WF.RunepathFixes and WF.RunepathFixes.professionQuests
+    local reqSkill = map and map[qId]
+    if not reqSkill then return true end
+    return Engine.HasProfession(reqSkill)
+end
+
+-- Build global set of ALL active quests ready to turn in (covers cross-zone breadcrumbs unlocking local chains!)
+function Engine.BuildGlobalReadyActiveSet()
+    local set = {}
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then
+        return set
+    end
+    local n = C_QuestLog.GetNumQuestLogEntries() or 0
+    for i = 1, n do
+        local info = C_QuestLog.GetInfo(i)
+        if info and not info.isHeader and not info.isHidden and info.questID and not (WF.IsSecret and WF.IsSecret(info.questID)) then
+            local qId = info.questID
+            if Engine.IsQuestReadyToTurnIn(qId) then
+                set[qId] = true
+            end
+        end
+    end
+    return set
+end
+
+-- Evaluate a zone's live quest counts (for Map Radar & Wayfinder)
+function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscorts, globalReadyIds)
     if includeEscorts == nil then
         includeEscorts = (not WF.db) or (WF.db.escorts ~= false)
     end
@@ -344,6 +443,7 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
     local hiddenOpt, hiddenHigh, hiddenGrey, hiddenPre = 0, 0, 0, 0
 
     local greyMax = Engine.GetGreyMaxLevel(playerLvl)
+    local readyActiveIds = globalReadyIds or Engine.BuildGlobalReadyActiveSet()
 
     for _, entry in ipairs(zone.quests) do
         local qId = entry.id
@@ -353,8 +453,6 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
             local skipped = WF.char and WF.char.skippedQuests and WF.char.skippedQuests[qId]
             if not skipped then
                 if Engine.IsQuestReadyToTurnIn(qId) then
-                    -- Only count ready turn-ins that actually finish on THIS map!
-                    -- (Prevents e.g. Dalaran/Theramore turn-ins from trapping Orchestrator inside STV.)
                     local fp = entry.finishPt
                     local finBorderOk = Engine.IsBorderReallyOnMap(fp, zone.mapID, entry.finishBorderRehomed)
                     if (not fp) or (not fp.mapID) or fp.mapID == zone.mapID or finBorderOk then
@@ -369,7 +467,7 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
                         activeCount = activeCount + 1
                         activeLocal = activeLocal + 1
                         local ql = tonumber(entry.level)
-                        if ql and ql >= (playerLvl + 2) then
+                        if ql and ql > (playerLvl + 2) then
                             activeTough = activeTough + 1
                         end
                     end
@@ -389,6 +487,8 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
                     hiddenOpt = hiddenOpt + 1
                 elseif entry.isEscort and not includeEscorts then
                     hiddenOpt = hiddenOpt + 1
+                elseif not Engine.IsQuestAllowedForProfessions(qId) then
+                    hiddenOpt = hiddenOpt + 1
                 elseif entry.minLevel and entry.minLevel > playerLvl then
                     hiddenHigh = hiddenHigh + 1
                 elseif not Engine.IsQuestInMode(ql, playerLvl, mode) then
@@ -404,7 +504,6 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
         end
     end
 
-    -- Iterative reachability pass (handles chains inside the same zone)
     local reachable = {}
     local changed = true
     while changed do
@@ -417,52 +516,54 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
         end
     end
 
+    local isExtMap, isToughMap, isGreyMap, qWeightMap = {}, {}, {}, {}
     local orange, yellow, green, grey = 0, 0, 0, 0
     local comfyAvail, toughAvail = 0, 0
     local localAvail, extAvail = 0, 0
     local availLevels = {}
-    local availNow = 0
     local expectedXp = Engine.ExpectedQuestXP(playerLvl)
-    local xpKnownCount = 0
-    local estXpTotal = 0
-    local rawNonGreyW = 0
-    local xpNonGreyW = 0
+    local xpKnownCount, estXpTotal, rawNonGreyW, xpNonGreyW = 0, 0, 0, 0
+
     for _, entry in ipairs(candidates) do
         if reachable[entry.id] then
+            local qId = entry.id
             local fp = entry.finishPt
             local finBorderOk = Engine.IsBorderReallyOnMap(fp, zone.mapID, entry.finishBorderRehomed)
-            local isExtTurnIn = (fp and fp.mapID and fp.mapID ~= zone.mapID and (not finBorderOk)) and true or false
+            local isExt = (fp and fp.mapID and fp.mapID ~= zone.mapID and (not finBorderOk)) and true or false
             local col = Engine.GetDifficultyColor(entry.level, playerLvl)
             local qlvl = tonumber(entry.level)
-            if isExtTurnIn then
-                -- Keep cross-zone turn-ins out of in-zone counts/scoring (matches Router.lua strictly In-Site!)
-                if col ~= "grey" then
-                    extAvail = extAvail + 1
-                end
+            local isTough = (qlvl and qlvl > (playerLvl + 2)) and true or false
+            local isGrey = (col == "grey")
+
+            isExtMap[qId]   = isExt
+            isToughMap[qId] = isTough
+            isGreyMap[qId]  = isGrey
+
+            local w
+            if isGrey then w = 0.15
+            elseif isTough then w = 0.35
+            elseif col == "green" then w = 0.82
+            elseif col == "orange" then w = 1.00
+            else w = 1.10 end
+            qWeightMap[qId] = w
+
+            if isExt then
+                if not isGrey then extAvail = extAvail + 1 end
             else
-                if Engine.ArePrereqsMet(entry.prereqs, nil) then
-                    availNow = availNow + 1
-                end
                 if col == "orange" then orange = orange + 1
                 elseif col == "yellow" then yellow = yellow + 1
                 elseif col == "green" then green = green + 1
                 else grey = grey + 1 end
-                if col ~= "grey" then
+                if not isGrey then
                     localAvail = localAvail + 1
-                    if qlvl and qlvl >= (playerLvl + 2) then
-                        toughAvail = toughAvail + 1
-                    else
-                        comfyAvail = comfyAvail + 1
-                    end
-                    if qlvl and qlvl > 0 then
-                        availLevels[#availLevels + 1] = qlvl
-                    end
+                    if isTough then toughAvail = toughAvail + 1 else comfyAvail = comfyAvail + 1 end
+                    if qlvl and qlvl > 0 then availLevels[#availLevels + 1] = qlvl end
                     local rawXp = tonumber(entry.xp)
                     if rawXp == nil and WF.Data and WF.Data.GetQuest then
-                        local qd = WF.Data.GetQuest(entry.id)
+                        local qd = WF.Data.GetQuest(qId)
                         rawXp = qd and tonumber(qd.xp) or 0
                     end
-                    local baseW = (qlvl and qlvl >= (playerLvl + 2)) and 0.35 or ((col == "green") and 0.78 or 1.15)
+                    local baseW = isTough and 0.35 or ((col == "green") and 0.78 or 1.15)
                     local mult = 1.0
                     if rawXp and rawXp > 0 then
                         xpKnownCount = xpKnownCount + 1
@@ -480,6 +581,149 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
         end
     end
 
+    -- BFS prerequisite depth & bottleneck propagation (unified units, zero double-count!)
+    local qMeta = {}
+    local function ComputeMetaFor(entry)
+        local qId = entry.id
+        local extSelf = isExtMap[qId] == true
+        local toughSelf = isToughMap[qId] == true
+        local pres = entry.prereqs
+        if type(pres) ~= "table" or #pres == 0 then
+            return { depth = 0, readyUnlock = false, toughGated = toughSelf, extGated = extSelf }
+        end
+        local maxDepth, hasAny, anyDone = 0, false, false
+        local anyReadyUnlock, anyToughGate, anyExtGate = false, false, false
+        local bestAnyDepth, bestAnyReady, bestAnyTough, bestAnyExt = 999, false, true, true
+        local neededAll = false
+
+        for _, p in ipairs(pres) do
+            local pid = p and p.quest
+            if pid and not p.breadcrumb then
+                local pCompleted = Engine.IsCompleted(pid)
+                local pReady = (not pCompleted) and (readyActiveIds[pid] == true)
+                local pOnQuest = (not pCompleted) and (not pReady) and Engine.IsOnQuest(pid)
+                local pReach = (not pCompleted) and (not pReady) and (not pOnQuest) and (qMeta[pid] ~= nil)
+                local pDepth, pReadyUnl, pTough, pExt
+                if pCompleted then
+                    pDepth, pReadyUnl, pTough, pExt = -1, false, false, false
+                elseif pReady then
+                    pDepth, pReadyUnl, pTough, pExt = -1, true, false, false
+                elseif pOnQuest then
+                    local pqEntry = zone.questById and zone.questById[pid]
+                    local pqLvl = pqEntry and tonumber(pqEntry.level) or nil
+                    local pIsTough = (pqLvl and pqLvl > (playerLvl + 2)) and true or false
+                    pDepth, pReadyUnl, pTough, pExt = 0, false, pIsTough, false
+                elseif pReach then
+                    local pm = qMeta[pid]
+                    pDepth, pReadyUnl, pTough, pExt = pm.depth, pm.readyUnlock, pm.toughGated, pm.extGated
+                end
+
+                if p.mode == "any" then
+                    hasAny = true
+                    if pDepth ~= nil then
+                        anyDone = true
+                        local candD = pDepth + 1
+                        local better = (not pExt and bestAnyExt)
+                            or (pExt == bestAnyExt and not pTough and bestAnyTough)
+                            or (pExt == bestAnyExt and pTough == bestAnyTough and candD < bestAnyDepth)
+                        if better then
+                            bestAnyDepth, bestAnyReady, bestAnyTough, bestAnyExt = candD, pReadyUnl, pTough, pExt
+                        end
+                    end
+                else
+                    if pDepth == nil then return nil end
+                    neededAll = true
+                    if pDepth + 1 > maxDepth then maxDepth = pDepth + 1 end
+                    if pReadyUnl then anyReadyUnlock = true end
+                    if pTough then anyToughGate = true end
+                    if pExt then anyExtGate = true end
+                end
+            end
+        end
+        if hasAny then
+            if not anyDone then return nil end
+            if (not neededAll) or bestAnyDepth > maxDepth then maxDepth = bestAnyDepth end
+            if bestAnyReady then anyReadyUnlock = true end
+            if bestAnyTough then anyToughGate = true end
+            if bestAnyExt then anyExtGate = true end
+        end
+        return {
+            depth       = maxDepth,
+            readyUnlock = (maxDepth == 0) and anyReadyUnlock or false,
+            toughGated  = toughSelf or anyToughGate,
+            extGated    = extSelf or anyExtGate,
+        }
+    end
+
+    local metaChanged, metaPass = true, 0
+    while metaChanged and metaPass < 16 do
+        metaChanged = false
+        metaPass = metaPass + 1
+        for _, entry in ipairs(candidates) do
+            if reachable[entry.id] and not qMeta[entry.id] then
+                local m = ComputeMetaFor(entry)
+                if m then
+                    qMeta[entry.id] = m
+                    metaChanged = true
+                end
+            end
+        end
+    end
+
+    local availNow = 0
+    local availUnlockedByActive = 0
+    local comfyUnlockedByActive = 0
+    local comfyOpenNow = 0
+    local comfyChainUnblocked = 0
+    local usableAvail = 0
+
+    for _, entry in ipairs(candidates) do
+        if reachable[entry.id] and not isExtMap[entry.id] then
+            local qId = entry.id
+            local m = qMeta[qId]
+            local isTough = isToughMap[qId] == true
+            local isGrey  = isGreyMap[qId] == true
+            -- Unresolved cycles/deep chains (>16 hops) default to deep depth (NEVER 0 / availNow!)
+            local depth = m and m.depth or 16
+            local readyUnl = m and m.readyUnlock or false
+            local toughGated = m and m.toughGated or isTough
+            local extGated = m and m.extGated or false
+
+            if depth == 0 and not readyUnl then
+                availNow = availNow + 1
+                if (not isTough) and (not isGrey) then
+                    comfyOpenNow = comfyOpenNow + 1
+                end
+            elseif depth == 0 and readyUnl then
+                availUnlockedByActive = availUnlockedByActive + 1
+                if (not isTough) and (not isGrey) then
+                    comfyUnlockedByActive = comfyUnlockedByActive + 1
+                end
+            elseif (not isTough) and (not isGrey) and (not toughGated) and (not extGated) then
+                comfyChainUnblocked = comfyChainUnblocked + 1
+            end
+
+            local dM
+            if extGated then
+                dM = 0.00
+            elseif depth == 0 then
+                dM = readyUnl and 0.95 or 1.00
+            elseif depth == 1 then
+                dM = 0.80
+            elseif depth == 2 then
+                dM = 0.65
+            elseif depth == 3 then
+                dM = 0.50
+            else
+                dM = 0.35
+            end
+            if toughGated and (not isTough) then
+                dM = dM * 0.40
+            end
+            usableAvail = usableAvail + ((qWeightMap[qId] or 0) * dM)
+        end
+    end
+
     local xpRatio = 1.0
     if xpKnownCount >= 2 and rawNonGreyW > 0 then
         xpRatio = math.max(0.45, math.min(1.25, xpNonGreyW / rawNonGreyW))
@@ -494,33 +738,39 @@ function Engine.EvaluateZone(zone, playerLvl, mode, includeElites, includeEscort
 
     local avail = orange + yellow + green + grey
     return {
-        zone         = zone,
-        avail        = avail,
-        availNow     = availNow,
-        availChain   = math.max(0, avail - availNow),
-        localAvail   = localAvail,
-        extAvail     = extAvail,
-        medianLevel  = medianLevel,
-        xpKnownCount = xpKnownCount,
-        estXpTotal   = math.floor(estXpTotal + 0.5),
-        xpRatio      = xpRatio,
-        active       = activeCount,
-        activeLocal  = activeLocal,
-        activeTough  = activeTough,
-        ready        = readyCount,
-        done         = doneCount,
-        total        = #zone.quests,
-        orange       = orange,
-        yellow       = yellow,
-        green        = green,
-        grey         = grey,
-        comfyAvail   = comfyAvail,
-        toughAvail   = toughAvail,
-        hiddenOpt    = hiddenOpt,
-        hiddenHigh   = hiddenHigh,
-        hiddenGrey   = hiddenGrey,
-        hiddenPre    = hiddenPre,
-        reachable    = reachable,
+        zone                  = zone,
+        avail                 = avail,
+        availNow              = availNow,
+        availUnlockedByActive = availUnlockedByActive,
+        comfyUnlockedByActive = comfyUnlockedByActive,
+        availChain            = math.max(0, avail - availNow - availUnlockedByActive),
+        comfyOpenNow          = comfyOpenNow,
+        comfyChainUnblocked   = comfyChainUnblocked,
+        usableAvail           = usableAvail,
+        localAvail            = localAvail,
+        extAvail              = extAvail,
+        medianLevel           = medianLevel,
+        xpKnownCount          = xpKnownCount,
+        estXpTotal            = math.floor(estXpTotal + 0.5),
+        xpRatio               = xpRatio,
+        active                = activeCount,
+        activeLocal           = activeLocal,
+        activeTough           = activeTough,
+        ready                 = readyCount,
+        done                  = doneCount,
+        total                 = #zone.quests,
+        orange                = orange,
+        yellow                = yellow,
+        green                 = green,
+        grey                  = grey,
+        comfyAvail            = comfyAvail,
+        toughAvail            = toughAvail,
+        hiddenOpt             = hiddenOpt,
+        hiddenHigh            = hiddenHigh,
+        hiddenGrey            = hiddenGrey,
+        hiddenPre             = hiddenPre,
+        reachable             = reachable,
+        qMeta                 = qMeta,
     }
 end
 
@@ -530,11 +780,14 @@ local DANGER_RADIUS_SQ = 4.2 * 4.2
 local liveDangerSpots = {}    -- [mapID] = { { x, y, reason }, ... }
 local zoneDangerCache = {}    -- [mapID .. ":" .. maxLvl] = { { x, y, reason }, ... }
 
-function Engine.IsMobUnsafe(rec, maxMobLvl)
-    if not rec then return false end
+function Engine.IsMobUnsafe(rec, maxMobLvl, ignoreRare)
+    if not rec then return false, nil end
     local r = tonumber(rec.rank) or 0
     if r == 1 or r == 2 or r == 3 then
         return true, "elite"
+    end
+    if r == 4 and ignoreRare then
+        return false, nil
     end
     local mobMax = rec.maxLevel or rec.minLevel
     if mobMax and maxMobLvl and mobMax > maxMobLvl then
@@ -653,7 +906,7 @@ end
 function Engine.ResolveObjectivePoint(questID, targetMapID, playerLvl, mode, safeMobs)
     local DB = WF.Data
     local q = DB.GetQuest(questID)
-    local maxMobLvl = (mode == "normal") and (playerLvl + 1) or (playerLvl + 4)
+    local maxMobLvl = Engine.GetSafeMaxMobLevel(playerLvl, mode)
     local pMap, px, py = Engine.GetPlayerPosition()
     local refX = (pMap == targetMapID and px) or 50
     local refY = (pMap == targetMapID and py) or 50
@@ -721,7 +974,7 @@ function Engine.ResolveObjectivePoint(questID, targetMapID, playerLvl, mode, saf
                     local rec = c.rec
                     local sp = rec.spawns and rec.spawns[targetMapID]
                     if type(sp) == "table" and #sp >= 2 then
-                        local mobUnsafe = safeMobs and Engine.IsMobUnsafe(rec, maxMobLvl)
+                        local mobUnsafe = safeMobs and Engine.IsMobUnsafe(rec, maxMobLvl, true)
                         -- Evaluate EVERY spawn pair on this map, weighting local camp density so we prefer
                         -- rich farming spots over lonely 1-mob outliers!
                         for k = 1, #sp - 1, 2 do
@@ -982,6 +1235,9 @@ watcher:RegisterEvent("BAG_UPDATE_DELAYED")
 pcall(watcher.RegisterEvent, watcher, "GROUP_ROSTER_UPDATE")
 watcher:RegisterEvent("PLAYER_TARGET_CHANGED")
 watcher:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+pcall(watcher.RegisterEvent, watcher, "SKILL_LINES_CHANGED")
+pcall(watcher.RegisterEvent, watcher, "TRADE_SKILL_LIST_UPDATE")
+pcall(watcher.RegisterEvent, watcher, "PLAYER_ENTERING_WORLD")
 
 local function InspectUnitForDanger(unit)
     if IsInInstance and select(1, IsInInstance()) then return end
@@ -1000,7 +1256,7 @@ local function InspectUnitForDanger(unit)
 
     local pLvl = UnitLevel("player") or 1
     local mode = (WF.db and WF.db.mode) or "normal"
-    local maxMobLvl = (mode == "normal") and (pLvl + 2) or (pLvl + 4)
+    local maxMobLvl = Engine.GetSafeMaxMobLevel(pLvl, mode)
 
     local isElite = (cls == "elite" or cls == "rareelite" or cls == "worldboss")
     local isOver = (type(lvl) == "number") and (lvl < 0 or lvl > maxMobLvl)
@@ -1028,6 +1284,11 @@ watcher:SetScript("OnEvent", function(_, event)
         return
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         WF.Emit("ZONE_CHANGED")
+    elseif event == "SKILL_LINES_CHANGED" or event == "TRADE_SKILL_LIST_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+        Engine.InvalidateProfessions()
+        if event == "PLAYER_ENTERING_WORLD" then
+            WF.Emit("STATE_CHANGED")
+        end
     end
     if not pendingRefresh then
         pendingRefresh = true
