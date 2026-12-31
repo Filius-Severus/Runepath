@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-2.4.1-2ECC71?style=for-the-badge" alt="Version 2.4.1" />
+  <img src="https://img.shields.io/badge/Version-2.4.2-2ECC71?style=for-the-badge" alt="Version 2.4.2" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -34,7 +34,13 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
 
 ---
 
-## What's New in Runepath 2.4.1
+## What's New in Runepath 2.4.2
+
+- **Harbor Pier Routing Fix (`PolyNav`):** Fixed an issue where boat destinations slightly off the edge of wooden piers (such as **Menethil Harbor → Theramore**) snapped to the sloped seabed polygon underneath instead of the pier deck above. Un-Z'd destinations sitting above low seabed geometry now expand the deck search radius to `14 yd` and only swap when height genuinely improves — routing straight down the wooden pier (**`285.0 yd` backtracking underwater → `96.1 yd` across the pier**, `4 pts`, `0` water). Protects docks and piers across all of Azeroth.
+
+---
+
+## Previously in Runepath 2.4.1
 
 - **`Runepath_Data` Database Update (`2026.12.31.1`):** Updated our unified database with **+67,591** additional real kill samples (`377,343` → **`444,934`**), **+231** new items with verified drop rates (`2,644` → **`2,875`**), **+526** new drop sources across **`6,073`** updated items, **+12** newly classified world-drop items (`4,891` → **`4,903`**), **+184** new real 3D Z-heights (**`1,406`** total: `1,104` NPCs & `302` objects, plus `128` refined heights), and **+7** new in-game recordings (`78` → **`85`**) — all in just **`+0.02 MB`** (`7.38 MB` total).
 - **Cross-Tile Seam Detour Fix (`PolyNav`):** When two neighboring tiles share multiple linked edges, the pathfinder now always picks the **longest shared seam** instead of stopping at the first short corner edge. Eliminates unnecessary boomerang detours (e.g. Forgotten Coast corpse run in Feralas dropped from **`454.8 yd` → `213.6 yd`**).

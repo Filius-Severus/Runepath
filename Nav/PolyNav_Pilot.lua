@@ -515,13 +515,16 @@ local function FindPoly(d, wx, wy, refZ, maxDist, softZ)
             end
         end
     end
-    -- If direct hit is dry and either we have an exact refZ OR it agrees reasonably with softZ (<= 20 yd), accept it!
+    -- If direct hit is dry and either we have an exact refZ OR it agrees reasonably with softZ, accept it!
+    -- Also catch boat piers where a seabed poly (pcz < 2.0, often sloped up near shore so SoftZDist looks
+    -- small) sits well below an elevated wooden pier (softZ >= 3.0, e.g. Menethil Harbor & Stormwind Harbor).
     if bucketHit and bucketArea ~= 1 then
-        if refZ or (not softZ) or SoftZDist(bucketHit) <= 20.0 then
+        local seabedUnderPier = (not refZ) and softZ and d.pcz[bucketHit] < 2.0 and softZ >= 3.0 and (softZ - d.pcz[bucketHit]) >= 8.0
+        if refZ or (not softZ) or (not seabedUnderPier and SoftZDist(bucketHit) <= 20.0) then
             return bucketHit, true
         end
     end
-    local md = maxDist or 6.0
+    local md = (bucketHit and (not refZ) and softZ) and math.max(maxDist or 6.0, 14.0) or (maxDist or 6.0)
     local maxD2 = md * md
     local cx0 = floor((wx - md) * GRID_INV) + GRID_BIAS
     local cx1 = floor((wx + md) * GRID_INV) + GRID_BIAS
@@ -570,9 +573,9 @@ local function FindPoly(d, wx, wy, refZ, maxDist, softZ)
             break
         end
     end
-    -- If we rejected a far-off bucketHit (e.g. seabed -46 under pier +5), only replace it with a deck matching softZ!
+    -- If we rejected a far-off bucketHit (e.g. seabed -46/-9 under pier +5/+8), only replace it with a deck matching softZ!
     if bucketHit then
-        if radBest and (not softZ or radZGap <= 12.0) then
+        if radBest and (not softZ or (radZGap <= 12.0 and (radZGap + 2.0 < SoftZDist(bucketHit) or abs(d.pcz[radBest] - softZ) + 4.0 < abs(d.pcz[bucketHit] - softZ)))) then
             return radBest, false
         end
         return bucketHit, true
