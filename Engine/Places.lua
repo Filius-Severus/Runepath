@@ -123,19 +123,36 @@ function Places.IsTempTravelActive()
     return Places.tempTravel == true
 end
 
-function Places.GetTempTitle()
-    local t = WF.Nav and WF.Nav.target
-    if t and (t.service == "flight" or t.service == "boat" or t.service == "zeppelin") and t.title then
-        return t.title
+function Places.GetTempDestination()
+    local j = WF.Services and WF.Services.journey
+    if j and j.finalStep and j.finalStep.title and j.finalStep.title ~= "" then
+        return j.finalStep.title, j.finalStep.mapID
     end
     if Places.allyUnit and Places.allyName then
-        return WF.L("Ally: ", "Aliado: ") .. Places.allyName
+        return WF.L("Ally: ", "Aliado: ") .. Places.allyName, Places.allyLastMap
     end
+    local mt = WF.Nav and WF.Nav.manualTarget
+    if mt and mt.title and mt.title ~= "" then
+        return mt.title, mt.mapID
+    end
+    local pend = Places._pendingSaved
+    if pend and pend.title and pend.title ~= "" then
+        return pend.title, pend.mapID
+    end
+    local t = WF.Nav and WF.Nav.target
+    return (t and t.title) or WF.L("Destination", "Destino"), t and t.mapID
+end
+
+function Places.GetTempTitle()
+    local dest = Places.GetTempDestination()
+    if dest and dest ~= "" then return dest end
+    local t = WF.Nav and WF.Nav.target
     return (t and t.title) or WF.L("Destination", "Destino")
 end
 
 local function SaveRecent(entry)
     if not (WF.db and entry and entry.mapID and entry.x and entry.y) then return end
+    if entry.noRecent then return end
     WF.db.recentPlaces = WF.db.recentPlaces or {}
     local list = WF.db.recentPlaces
     local rec = {
@@ -174,9 +191,7 @@ local function RefreshNavVisuals()
     if WF.GuideFrame and WF.GuideFrame.UpdateXpStrip then WF.GuideFrame.UpdateXpStrip() end
 end
 
-function Places.ClearState()
-    Places.tempTravel = false
-    Places.autoPaused = false
+function Places.ClearAlly()
     Places.allyUnit = nil
     Places.allyGUID = nil
     Places.allyName = nil
@@ -185,6 +200,37 @@ function Places.ClearState()
     Places.allyLastMap = nil
     Places.allyStep = nil
     Places.allyArrived = false
+end
+
+function Places.SaveTempTravel(step)
+    local store = WF.charDb or WF.db
+    if not (store and step and step.mapID and step.x and step.y) then return end
+    store.activeTempTravel = {
+        kind       = step.kind or "service",
+        service    = step.service or "place",
+        title      = step.title,
+        npcName    = step.npcName,
+        npcId      = step.npcId,
+        mapID      = step.mapID,
+        x          = step.x,
+        y          = step.y,
+        autoPaused = (Places.autoPaused == true),
+        savedAt    = (time and time()) or 0,
+    }
+end
+
+function Places.ClearState()
+    Places.tempTravel = false
+    Places.autoPaused = false
+    Places._pendingSaved = nil
+    if WF.charDb then WF.charDb.activeTempTravel = nil end
+    if WF.db then WF.db.activeTempTravel = nil end
+    Places.ClearAlly()
+    if WF.DungeonPrep and WF.DungeonPrep.ClearQueue then
+        if not (WF.DungeonPrep.IsRoutingPrep and WF.DungeonPrep.IsRoutingPrep()) then
+            WF.DungeonPrep.ClearQueue()
+        end
+    end
 end
 
 function Places.BeginTempTravel()
@@ -202,7 +248,18 @@ end
 
 function Places.CancelTempTravel(silent)
     local hadAny = Places.tempTravel or (Places.allyUnit ~= nil)
-    local wasAutoPaused = (Places.autoPaused == true)
+    local dpCfg = WF.DungeonPrep and WF.DungeonPrep.GetActivePrepConfig and WF.DungeonPrep.GetActivePrepConfig()
+    local wasAutoPaused = (Places.autoPaused == true) or (dpCfg and dpCfg.autoPaused == true)
+    if WF.DungeonPrep then
+        if WF.DungeonPrep.ClearForNewPlace then
+            WF.DungeonPrep.ClearForNewPlace(nil)
+        elseif WF.DungeonPrep.ClearQueue then
+            WF.DungeonPrep.ClearQueue()
+        end
+    end
+    if WF.CompanionPopup and WF.CompanionPopup.HideIfSticky then
+        WF.CompanionPopup.HideIfSticky("ready:")
+    end
     Places.ClearState()
     if wasAutoPaused and WF.db then
         WF.db.routePaused = false
@@ -243,15 +300,38 @@ function Places.CancelTempTravel(silent)
     end
 end
 
-function Places.GoToPlace(entry)
+function Places.GoToPlace(entry, skipPrep)
     if not (entry and entry.mapID and entry.x and entry.y) then return end
-    Places.allyUnit = nil
-    Places.allyGUID = nil
-    Places.allyName = nil
-    Places.allyLastWX = nil
-    Places.allyLastWY = nil
-    Places.allyLastMap = nil
-    Places.allyStep = nil
+    if not skipPrep and entry.key and WF.DungeonPrep and WF.DungeonPrep.OpenOrRoute then
+        local isDng = false
+        for i = 1, #Places.DUNGEONS do
+            if Places.DUNGEONS[i].key == entry.key then isDng = true; break end
+        end
+        if isDng then
+            if WF.CompanionPopup and WF.CompanionPopup.HideIfSticky then
+                WF.CompanionPopup.HideIfSticky("ready:")
+            end
+            if WF.DungeonPrep.OpenOrRoute(entry) then
+                return
+            end
+            if WF.CompanionPopup and WF.CompanionPopup.GetPriority and WF.CompanionPopup.GetPriority() >= 3 then
+                return
+            end
+            local cfg = WF.DungeonPrep.GetActivePrepConfig and WF.DungeonPrep.GetActivePrepConfig()
+            if cfg and cfg.key == entry.key and WF.DungeonPrep.BeginEntranceTravel then
+                WF.DungeonPrep.BeginEntranceTravel(entry)
+                return
+            end
+        end
+    end
+    if WF.DungeonPrep then
+        if WF.DungeonPrep.ClearForNewPlace then
+            WF.DungeonPrep.ClearForNewPlace(entry.key)
+        elseif WF.DungeonPrep.ClearQueue then
+            WF.DungeonPrep.ClearQueue()
+        end
+    end
+    Places.ClearAlly()
 
     local title = WF.L(entry.en or entry.title or "Place", entry.es or entry.title or "Lugar")
     SaveRecent(entry)
@@ -268,12 +348,16 @@ function Places.GoToPlace(entry)
         y       = entry.y,
     }
     -- Activate tempTravel BEFORE GoToPoint so multi-stage Flight / Boat routing & Taxi beacon work while paused
+    Places.SaveTempTravel(step)
     if WF.Services and WF.Services.GoToPoint then
         WF.Services.GoToPoint(step, false, false)
     elseif WF.Nav and WF.Nav.SetManualTarget then
         WF.Nav.SetManualTarget(step)
     end
     RefreshNavVisuals()
+    if WF.ZoneDungeonPill and WF.ZoneDungeonPill.Refresh then
+        WF.ZoneDungeonPill.Refresh()
+    end
     WF.Print(WF.L("Guiding to: |cFFFFFFFF", "Guiando a: |cFFFFFFFF") .. title .. "|r")
 end
 
@@ -354,6 +438,16 @@ function Places.FollowAlly(unit, displayName)
         return false
     end
 
+    if WF.DungeonPrep then
+        if WF.DungeonPrep.ClearForNewPlace then
+            WF.DungeonPrep.ClearForNewPlace(nil)
+        elseif WF.DungeonPrep.ClearQueue then
+            WF.DungeonPrep.ClearQueue()
+        end
+    end
+    if WF.CompanionPopup and WF.CompanionPopup.HideIfSticky then
+        WF.CompanionPopup.HideIfSticky("ready:")
+    end
     Places.allyUnit = unit
     local okG, guid = pcall(UnitGUID, unit)
     Places.allyGUID = (okG and guid and not WF.IsSecret(guid)) and guid or nil
@@ -482,9 +576,98 @@ local function CheckAllyState()
 end
 
 local allyAcc = 0
+local restoredTempOnce = false
+local function RestoreSavedTempTravel()
+    if restoredTempOnce then return end
+    restoredTempOnce = true
+    Places._pendingSaved = nil
+    local store = WF.charDb or WF.db
+    local saved = store and store.activeTempTravel
+    if not (saved and saved.mapID and saved.x and saved.y) then
+        Places.tempTravel = false
+        return
+    end
+    -- Skip if DungeonPrep is already restoring its own session or player entered an instance
+    if WF.DungeonPrep and WF.DungeonPrep.HasActivePrep and WF.DungeonPrep.HasActivePrep() then
+        Places.tempTravel = false
+        store.activeTempTravel = nil
+        return
+    end
+    if IsInInstance and select(1, IsInInstance()) then
+        Places.tempTravel = false
+        return
+    end
+    -- Expire stale saved travel older than 12 hours
+    if saved.savedAt and saved.savedAt > 0 and time and (time() - saved.savedAt) > 43200 then
+        Places.tempTravel = false
+        store.activeTempTravel = nil
+        if saved.autoPaused and WF.db then WF.db.routePaused = false end
+        RefreshNavVisuals()
+        return
+    end
+    -- If player already arrived near destination before relog, clear cleanly
+    if WF.Nav and WF.Nav.GetPlayerWorldPos and WF.Nav.MapToWorld then
+        local pInst, pwx, pwy = WF.Nav.GetPlayerWorldPos()
+        local tInst, twx, twy = WF.Nav.MapToWorld(saved.mapID, saved.x, saved.y)
+        if pInst and tInst == pInst and pwx and pwy and twx and twy then
+            local dSq = (twx - pwx) ^ 2 + (twy - pwy) ^ 2
+            if dSq <= (35 * 35) then
+                Places.tempTravel = false
+                store.activeTempTravel = nil
+                if saved.autoPaused and WF.db then WF.db.routePaused = false end
+                RefreshNavVisuals()
+                return
+            end
+        end
+    end
+    Places.tempTravel = true
+    Places.autoPaused = (saved.autoPaused == true)
+    if WF.db then WF.db.routePaused = true end
+    local step = {
+        kind    = saved.kind or "service",
+        service = saved.service or "place",
+        title   = saved.title,
+        npcName = saved.npcName,
+        npcId   = saved.npcId,
+        mapID   = saved.mapID,
+        x       = saved.x,
+        y       = saved.y,
+    }
+    if WF.Services and WF.Services.GoToPoint then
+        WF.Services.GoToPoint(step, false, false)
+    elseif WF.Nav and WF.Nav.SetManualTarget then
+        WF.Nav.SetManualTarget(step)
+    end
+    RefreshNavVisuals()
+    if saved.title and saved.title ~= "" then
+        WF.Print(WF.L("Resumed travel to: |cFFFFFFFF", "Viaje reanudado a: |cFFFFFFFF") .. saved.title .. "|r")
+    end
+end
+
 local allyDriver = CreateFrame("Frame")
 pcall(allyDriver.RegisterEvent, allyDriver, "GROUP_ROSTER_UPDATE")
-allyDriver:SetScript("OnEvent", function()
+pcall(allyDriver.RegisterEvent, allyDriver, "PLAYER_ENTERING_WORLD")
+allyDriver:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_ENTERING_WORLD" then
+        local store = WF.charDb or WF.db
+        local saved = store and store.activeTempTravel
+        if not restoredTempOnce and saved and saved.mapID and saved.x and saved.y then
+            -- Prime Travel Card state on frame 0 so the 26px paused strip NEVER flashes!
+            if not (IsInInstance and select(1, IsInInstance()))
+                and not (WF.DungeonPrep and WF.DungeonPrep.HasActivePrep and WF.DungeonPrep.HasActivePrep()) then
+                Places.tempTravel = true
+                Places.autoPaused = (saved.autoPaused == true)
+                Places._pendingSaved = saved
+                if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+            end
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.20, RestoreSavedTempTravel)
+            else
+                RestoreSavedTempTravel()
+            end
+        end
+        return
+    end
     if Places.allyUnit then
         CheckAllyState()
     end

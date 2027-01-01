@@ -265,8 +265,19 @@ WF.RunepathFixes = {
         [274289] = { objectDrops = { 457387 } },          -- [96403] Dwarven Heirloom
     },
 
-    -- Exact use-item / summon coordinates for quests whose trigger point is a specific spot
+    -- Exact use-item / summon / exploration trigger coordinates for quests without NPC/object spawns
     questPoints = {
+        [155]   = { mapID = 1436, x = 55.7, y = 47.5, name = "The Defias Traitor (Escort)" },
+        [870]   = { mapID = 1413, x = 45.0, y = 22.0, name = "The Forgotten Pools (Fissure)" },
+        [1448]  = { mapID = 1435, x = 70.0, y = 52.8, name = "Pool of Tears (Sunken Temple)" },
+        [2989]  = { mapID = 1425, x = 49.0, y = 65.8, name = "The Altar of Zul" },
+        [92914] = { mapID = 2652, x = 43.7, y = 34.7, name = "Shen'dralar Pylon" },
+        [93341] = { mapID = 2652, x = 66.2, y = 80.6, name = "Forlorn Gardens Pedestal" },
+        [94748] = { mapID = 2548, x = 27.6, y = 39.8, name = "Rog'mar Scout Cages" },
+        [94888] = { mapID = 2548, x = 27.5, y = 38.8, name = "Farholde Scout Cages" },
+        [95198] = { mapID = 1445, x = 66.3, y = 49.4, name = "Theramore Mage Tower" },
+        [95602] = { mapID = 2548, x = 48.2, y = 49.9, name = "Twilight Ritual Circles (Cave)" },
+        [95770] = { mapID = 1434, x = 21.7, y = 27.1, name = "The Vile Reef Cave Entrance" },
         [95986] = { mapID = 2548, x = 59.5, y = 53.8, name = "Ombassa (Tallstrider Call)" },
         [96067] = { mapID = 2548, x = 68.2, y = 48.6, name = "G45-B4G (Sleebo Fizzlespout)" },
         [96105] = { mapID = 2548, x = 59.5, y = 53.8, name = "Ombassa (Tallstrider Call)" },
@@ -274,6 +285,94 @@ WF.RunepathFixes = {
 
     -- Short contextual tips shown in the Guide HUD for special-mechanic quests
     questNotes = {
+        [155] = {
+            en = "Escort The Defias Traitor from Sentinel Hill (55.7, 47.5) to the hidden Deadmines hideout, then report to Gryan Stoutmantle.",
+            es = "Escolta al Traidor Defias desde Colina del Centinela (55.7, 47.5) hasta la guarida secreta de las Minas de la Muerte y vuelve con Gryan Stoutmantle.",
+        },
+        [870] = {
+            en = "Dive to the bottom of The Forgotten Pools (45.0, 22.0) and swim directly over the bubbling fissure to trigger completion.",
+            es = "Bucea hasta el fondo de Las Pozas Olvidadas (45.0, 22.0) y pasa sobre la grieta con burbujas para completar la exploración.",
+        },
+        [1448] = {
+            en = "Swim out into the Pool of Tears (70.0, 52.8) in Swamp of Sorrows above the sunken temple to trigger completion, then return to Brohann Caskbelly.",
+            es = "Nada hasta el centro del Charco de Lágrimas (70.0, 52.8) en Pantano de las Penas sobre el templo sumergido y vuelve con Brohann Caskbelly.",
+        },
+        [2989] = {
+            en = "Climb to the top of the Altar of Zul pyramid (49.0, 68.7) in The Hinterlands to trigger completion, then return to Gryphon Master Talonaxe.",
+            es = "Sube a lo alto de la pirámide del Altar de Zul (49.0, 68.7) en Tierras del Interior para completar la exploración y vuelve con el Maestro de grifos Talonaxe.",
+        },
+        [4735] = {
+            en = "Loot Rookery Eggs inside Blackrock Spire (LBRS/UBRS rookery room), then return to Tinkee Steamboil.",
+            es = "Recoge Huevos de criadero dentro de Cumbre de Roca Negra (sala del criadero en LBRS/UBRS) y vuelve con Tinkee Steamboil.",
+        },
+        [4941] = {
+            en = "Speak with Eitrigg inside Grommash Hold in Orgrimmar, then complete the dialogue with Thrall.",
+            es = "Habla con Eitrigg dentro del Fuerte Grommash en Orgrimmar y completa el diálogo con Thrall.",
+        },
+        [5383] = {
+            en = "Defeat Jandice Barov inside Scholomance to loot Krastinov's Bag of Horrors, then turn in outside the instance.",
+            es = "Derrota a Jandice Barov dentro de Scholomance para obtener la Bolsa de horrores de Krastinov y entrégala fuera de la mazmorra.",
+        },
+        [5464] = {
+            en = "Interact with Menethil's Gift inside Stratholme, then bring the Soulbound Keepsake to Leonid Barthalomew the Revered (EPL).",
+            es = "Interactúa con el Regalo de Menethil dentro de Stratholme y lleva el recuerdo a Leonid Barthalomew el Reverenciado (Tierras de la Peste del Este).",
+        },
+        [6022] = {
+            en = "With all 7 rots in your bags, use the Mortar and Pestle to craft Coagulated Rot, then return to Nathanos Blightcaller.",
+            es = "Con los 7 tipos de podredumbre en tus bolsas, usa el Mortero para crear Podredumbre coagulada y vuelve con Nathanos Clamañublo.",
+        },
+        [6403] = {
+            en = "Escort Reginald Windsor through Stormwind Keep to trigger the event with Highlord Bolvar Fordragon.",
+            es = "Escolta a Reginald Windsor hasta el Castillo de Ventormenta para completar el evento con el Alto señor Bolvar Fordragon.",
+        },
+        [6566] = {
+            en = "Listen to Thrall's story inside Grommash Hold in Orgrimmar until the quest completes.",
+            es = "Escucha la historia de Thrall dentro del Fuerte Grommash en Orgrimmar hasta que se complete la misión.",
+        },
+        [6627] = {
+            en = "Answer Braug Dimspirit's question with \"Neltharion\" (read Legacy of the Aspects in Dor'danil Barrow Den first if needed).",
+            es = "Responde \"Neltharion\" a la pregunta de Braug Dimspirit (lee Legado de los Aspectos en el Túmulo de Dor'danil antes si hace falta).",
+        },
+        [8946] = {
+            en = "Speak with Ysida Harmon inside Stratholme (45-min timed run) and deliver Ysida's Locket to Anthion Harmon outside.",
+            es = "Habla con Ysida Harmon dentro de Stratholme (contrarreloj de 45 min) y entrega su medallón a Anthion Harmon en la entrada.",
+        },
+        [92434] = {
+            en = "Use the Grimy Key to enter Dalaran's sewers along Lordamere Lake and speak with the Image of Archmage Modera.",
+            es = "Usa la Llave mugrienta para entrar en las cloacas de Dalaran junto al Lago Lordamere y habla con la Imagen de la archimaga Modera.",
+        },
+        [92749] = {
+            en = "Bring 10x Rough Dynamite (Engineering or Auction House) to Sprite Jumpsprocket in Stormwind's Dwarven District (61.9, 30.6).",
+            es = "Lleva 10x Dinamita gruesa (Ingeniería o Subasta) a Sprite Jumpsprocket en el Distrito de los Enanos de Ventormenta (61.9, 30.6).",
+        },
+        [92914] = {
+            en = "Locate all 3 crystal pylons across Shen'dralas (West, East, and Temple/South; starter pylon ~43.7, 34.7), then report to Mordent Evenshade.",
+            es = "Explora los 3 pilones de cristal en Shen'dralas (Oeste, Este y Templo/Sur; pilón inicial ~43.7, 34.7) y vuelve con Mordent Evenshade.",
+        },
+        [93341] = {
+            en = "Investigate the pedestal/shrine in Forlorn Gardens (66.2, 80.6) in Shen'dralas, then return to Mithera at the temple.",
+            es = "Investiga el pedestal/santuario en Jardines Abandonados (66.2, 80.6) en Shen'dralas y vuelve con Mithera en el templo.",
+        },
+        [94748] = {
+            en = "Collect Twilight Keys from enemies in Twilight's Shroud (Riverglades) and unlock 5 Rog'mar Scout cages (~27.6, 39.8).",
+            es = "Consigue Llaves Crepusculares en el Velo del Crepúsculo (Riverglades) y libera a 5 exploradores Rog'mar (~27.6, 39.8).",
+        },
+        [94888] = {
+            en = "Collect Twilight Keys from Twilight Champions in Twilight's Shroud (Riverglades) and free 5 Farholde Scouts (~27.5, 38.8).",
+            es = "Consigue Llaves Crepusculares en el Velo del Crepúsculo (Riverglades) y libera a 5 exploradores Farholde (~27.5, 38.8).",
+        },
+        [95198] = {
+            en = "Use the SI:7 Disguise Kit outside the Theramore Mage Tower (66.3, 49.4), climb to the top floor to eavesdrop, then return to Sully McCleary (63.5, 42.3).",
+            es = "Usa el Kit de disfraz de IV:7 antes de entrar en la Torre de Magos de Theramore (66.3, 49.4), sube arriba para espiar y vuelve con Sully McCleary (63.5, 42.3).",
+        },
+        [95602] = {
+            en = "Enter the Twilight cave beneath Sunnyglade (Riverglades) and destroy 5 purple Twilight Ritual Circles (~48.2, 49.9).",
+            es = "Entra en la cueva Crepuscular bajo Claro Soleado (Riverglades) y destruye 5 círculos rituales morados (~48.2, 49.9).",
+        },
+        [95770] = {
+            en = "Swim down to the underwater cave entrance of The Drowned City at The Vile Reef (21.7, 27.1) in STV, then return to Kin'weelay.",
+            es = "Bucea hasta la cueva submarina de La Ciudad Ahogada en El Arrecife Vil (21.7, 27.1) en Vega de Tuercespina y vuelve con Kin'weelay.",
+        },
         [3520] = {
             en = "Use Yeh'kinya's Bramble on Vale Screecher corpses in Feralas (approx. 46,40–58,58) to summon and speak with 3 Screecher Spirits, then turn in at Yeh'kinya in Tanaris.",
             es = "Usa Zarza de Yeh'kinya sobre cadáveres de Aulladores del valle en Feralas (aprox. 46,40–58,58) para invocar y hablar con 3 espíritus, y entrega luego en Yeh'kinya (Tanaris).",

@@ -67,10 +67,55 @@ function LN.BuildSpatialInfo(nav)
     }
 end
 
--- Universal spatial lookup for GuideFrame & Tooltips (100% automatic, zero partial lists)
+-- Portal-only indoor hubs where X/Y matches outdoor grass/courtyard (verified in-game!)
+local SANCTUM_NPCS = {
+    [331] = true,    -- Maginor Dumas
+    [2485] = true,   -- Larimaine Purdue
+    [2708] = true,   -- Archmage Malin
+    [5497] = true,   -- Jennea Cannon
+    [5498] = true,   -- Elsharin
+    [5694] = true,   -- High Sorcerer Andromath
+    [211033] = true, -- Garion Wendell
+}
+
+local function GetPortalAccessHint(tgt)
+    if not tgt then return nil end
+    if tgt.mapID == 1453 then
+        local inSanctum = (tgt.npcId and SANCTUM_NPCS[tgt.npcId])
+            or ((not tgt.npcId) and tgt.kind ~= "corpse" and tgt.kind ~= "service"
+                and tgt.x and tgt.y and tgt.x >= 48.0 and tgt.x <= 51.0 and tgt.y >= 85.2 and tgt.y <= 88.2)
+        if inSanctum then
+            local indoors = (IsIndoors and IsIndoors()) and true or false
+            if not indoors then
+                return WF.L(
+                    "Enter the Mage Tower, climb the spiral ramp & take the portal",
+                    "Entra en la Torre de los Magos, sube la espiral y cruza el portal"
+                )
+            end
+        end
+    end
+    return nil
+end
+
+-- Universal spatial lookup for GuideFrame & Tooltips (100% automatic + verified portal hints)
 function LN.GetForTarget(tgt)
     if not tgt then return nil end
+    local portalHint = GetPortalAccessHint(tgt)
     local spatial = LN.BuildSpatialInfo(WF.Nav)
+    if portalHint then
+        local line = "|cFF7EC8FF" .. portalHint .. "|r"
+        if spatial and spatial.short then
+            line = line .. "|cFFFFD666 • " .. spatial.short .. "|r"
+        end
+        return {
+            hudLine    = line,
+            portalHint = portalHint,
+            spatial    = spatial,
+            elevTag    = spatial and spatial.elevTag or nil,
+            isAbove    = spatial and spatial.isAbove or false,
+            isBelow    = spatial and spatial.isBelow or false,
+        }
+    end
     if not spatial then return nil end
     return {
         hudLine = spatial.short,

@@ -29,12 +29,29 @@ local function IsProtectedPoint(nav3D, instID, pt)
     return nav3D.IsCavePoint(instID, pt.wx, pt.wy, pt.wz) == true
 end
 
--- Check clear walkable sight between two points (uses 3D Grid.Sight when available, else 2D Atlas)
+-- Check clear walkable sight between two points (uses 3D Grid.Sight when available, PolyNav SampleFloor, else 2D Atlas)
 local function HasSafeSight(instID, a, b, is3D, nav3D)
     if is3D then
-        if not (nav3D and nav3D.Sight and a.wz and b.wz) then return false end
-        if abs(a.wz - b.wz) > 2.5 then return false end
-        return nav3D.Sight(instID, a.wx, a.wy, a.wz, b.wx, b.wy, b.wz) == true
+        if nav3D and nav3D.Sight and a.wz and b.wz then
+            if abs(a.wz - b.wz) > 2.5 then return false end
+            return nav3D.Sight(instID, a.wx, a.wy, a.wz, b.wx, b.wy, b.wz) == true
+        end
+        if WF.PolyNav and WF.PolyNav.HasPointAt then
+            if a.wz and b.wz and abs(a.wz - b.wz) > 2.8 then return false end
+            local d = Dist2D(a, b)
+            local steps = math.max(2, math.min(8, math.ceil(d / 3.0)))
+            for s = 1, steps - 1 do
+                local t = s / steps
+                local sx = a.wx + (b.wx - a.wx) * t
+                local sy = a.wy + (b.wy - a.wy) * t
+                local ez = (a.wz and b.wz) and (a.wz + (b.wz - a.wz) * t) or nil
+                if not WF.PolyNav.HasPointAt(instID, sx, sy, ez, 2.5) then
+                    return false
+                end
+            end
+            return true
+        end
+        return false
     end
     if WF.PathEngine and WF.PathEngine.HasWorldSight then
         return WF.PathEngine.HasWorldSight(instID, a.wx, a.wy, b.wx, b.wy) == true

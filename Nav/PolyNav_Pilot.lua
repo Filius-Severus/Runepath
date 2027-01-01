@@ -3,7 +3,7 @@
 -- Supports:
 --   * LoadOnDemand ADT tiles ('P2', 533.3333 yd) with bidirectional seam links
 --   * Lazy per-tile zlib decompression + 32x32 yd spatial grid index (<0.5 ms)
---   * Area costs: 0=dry (1.0x), 2=road/path (0.82x), 1=water/lava (dry-first!)
+--   * Area costs: 0=dry (1.0x), 2=road/path (0.78x), 1=water/lava (dry-first!)
 --   * Macro tile-BFS corridor pruning for fast long-distance cross-zone routing
 --   * Seamless fallback to embedded v1 capital boxes (all 6 Alliance/Horde cities)
 --   * Automatic ring-buffer logging into RunepathDB._polyLog on /reload
@@ -25,9 +25,8 @@ local GRID_CELL = 32.0
 local GRID_INV = 1.0 / GRID_CELL
 local GRID_BIAS = 1024
 local GRID_STRIDE = 2048
-local ROAD_MULT = 0.78
+local ROAD_MULT = 0.65
 local WATER_MULT = 25.0
-local MAX_CROSS_EXPAND = 90000
 local lastLogKey, lastLogX, lastLogY = nil, nil, nil
 
 local function R1(v)
@@ -144,9 +143,10 @@ local function ReadF32(s, o)
     return sign * (1 + mant * (2 ^ -23)) * (2 ^ (exp - 127))
 end
 
-local function BuildSpatialGrid(np, nvp, stride, vx, vy, pv, pcnt)
+local function BuildSpatialGrid(np, nvp, stride, vx, vy, pv, pcnt, maybeYield)
     local grid = {}
     for p = 0, np - 1 do
+        if maybeYield and (p % 256 == 255) then maybeYield(false, true) end
         local cnt = pcnt[p]
         if cnt > 0 then
             local po = p * stride
@@ -176,7 +176,7 @@ local function BuildSpatialGrid(np, nvp, stride, vx, vy, pv, pcnt)
     return grid
 end
 
-local function DecodeBinary(raw)
+local function DecodeBinary(raw, maybeYield)
     if not raw or #raw < 25 then return nil end
     local off = 1
     local isV2 = (byte(raw, 1) == 80 and byte(raw, 2) == 50) -- 'P','2'
@@ -194,25 +194,35 @@ local function DecodeBinary(raw)
     local ch = ReadF32(raw, off + 21)
     off = off + 25
     local vx, vy, vz = {}, {}, {}
+    if off + nv * 6 - 1 > #raw then return nil end
     for i = 0, nv - 1 do
-        local rx = bminX + ReadU16(raw, off) * cs
-        local ry = bminY + ReadU16(raw, off + 2) * ch
-        local rz = bminZ + ReadU16(raw, off + 4) * cs
+        if maybeYield and (i % 512 == 511) then maybeYield(false, true) end
+        local a0, b0, a1, b1, a2, b2 = byte(raw, off, off + 5)
+        local rx = bminX + (a0 + b0 * 256) * cs
+        local ry = bminY + (a1 + b1 * 256) * ch
+        local rz = bminZ + (a2 + b2 * 256) * cs
         vx[i] = -rz
         vy[i] = -rx
         vz[i] = ry
         off = off + 6
     end
+    if off + np * nvp * 4 - 1 > #raw then return nil end
     local pv, pn, pcx, pcy, pcz, pcnt = {}, {}, {}, {}, {}, {}
     local pminz, pmaxz = {}, {}
-    local stride = nvp * 2
+    local stride = nvp
+    local nvp2 = nvp * 2
     for p = 0, np - 1 do
+        if maybeYield and (p % 256 == 255) then maybeYield(false, true) end
         local po = p * stride
         local c, sx, sy, sz = 0, 0, 0, 0
         local mnz, mxz = 1e18, -1e18
         for j = 0, nvp - 1 do
-            local vi = ReadU16(raw, off + j * 2)
-            local ni = ReadU16(raw, off + (nvp + j) * 2)
+            local vOff = off + j * 2
+            local nOff = vOff + nvp2
+            local va, vb = byte(raw, vOff, vOff + 1)
+            local na, nb = byte(raw, nOff, nOff + 1)
+            local vi = va + vb * 256
+            local ni = na + nb * 256
             pv[po + j + 1] = vi
             pn[po + j + 1] = ni
             if vi ~= 65535 then
@@ -230,7 +240,7 @@ local function DecodeBinary(raw)
             pcx[p] = 0; pcy[p] = 0; pcz[p] = 0
             pminz[p] = 0; pmaxz[p] = 0
         end
-        off = off + stride * 2
+        off = off + nvp * 4
     end
     local pa = {}
     local hasAreas = (#raw >= off + np - 1)
@@ -258,7 +268,7 @@ local function DecodeBinary(raw)
             end
         end
     end
-    local grid = BuildSpatialGrid(np, nvp, stride, vx, vy, pv, pcnt)
+    local grid = BuildSpatialGrid(np, nvp, stride, vx, vy, pv, pcnt, maybeYield)
     return { nv = nv, np = np, nvp = nvp, stride = stride, vx = vx, vy = vy, vz = vz,
              pv = pv, pn = pn, pcx = pcx, pcy = pcy, pcz = pcz, pcnt = pcnt, pa = pa,
              pminz = pminz, pmaxz = pmaxz, grid = grid, links = links }
@@ -287,13 +297,171 @@ local function GetV1Tile(instID, wx, wy)
     return nil
 end
 
-local function GetAdtTileByKey(instID, tKey)
+-- Lazy runtime seam stitcher: recovers wide-to-narrow tile-boundary links missed during baking
+-- (boundary-only edges pn==65535, sorted O(|ea|+|eb|) sweep, interpolated Z at overlap endpoints,
+-- clipped portal bounds so FunnelPull never cuts across walls/cliffs) — zero extra disk data!
+local function SortSeamEdge(a, b) return a.lo < b.lo end
+
+local function ExtractSeamEdges(d, ax, ay, maybeYield)
+    local xMin = ORIGIN - (ay + 1) * TILE_SIZE
+    local xMax = ORIGIN - ay * TILE_SIZE
+    local yMin = ORIGIN - (ax + 1) * TILE_SIZE
+    local yMax = ORIGIN - ax * TILE_SIZE
+    local sides = { {}, {}, {}, {} } -- 1=yMin(ax+1), 2=yMax(ax-1), 3=xMin(ay+1), 4=xMax(ay-1)
+    local tol = 1.2
+    local vx, vy, vz, pv, pn, pcnt, stride, pa = d.vx, d.vy, d.vz, d.pv, d.pn, d.pcnt, d.stride, d.pa
+    for p = 0, d.np - 1 do
+        if maybeYield and (p % 512 == 511) then maybeYield(false, true) end
+        if pa[p] ~= 1 then -- keep dry/road seams only (never bridge water barriers)
+            local po, cnt = p * stride, pcnt[p]
+            for j = 0, cnt - 1 do
+                -- Strictly external boundary edges only (never stitch interior edges through walls/fences!)
+                if pn[po + j + 1] == 65535 then
+                    local v1 = pv[po + j + 1]
+                    local v2 = pv[po + ((j + 1) % cnt) + 1]
+                    local x1, y1, z1 = vx[v1], vy[v1], vz[v1]
+                    local x2, y2, z2 = vx[v2], vy[v2], vz[v2]
+                    if abs(y1 - yMin) <= tol and abs(y2 - yMin) <= tol then
+                        local lo, hi, zlo, zhi = x1, x2, z1, z2
+                        if lo > hi then lo, hi, zlo, zhi = x2, x1, z2, z1 end
+                        sides[1][#sides[1] + 1] = { p = p, e = j, lo = lo, hi = hi, zlo = zlo, zhi = zhi, perp = (y1 + y2) * 0.5 }
+                    elseif abs(y1 - yMax) <= tol and abs(y2 - yMax) <= tol then
+                        local lo, hi, zlo, zhi = x1, x2, z1, z2
+                        if lo > hi then lo, hi, zlo, zhi = x2, x1, z2, z1 end
+                        sides[2][#sides[2] + 1] = { p = p, e = j, lo = lo, hi = hi, zlo = zlo, zhi = zhi, perp = (y1 + y2) * 0.5 }
+                    elseif abs(x1 - xMin) <= tol and abs(x2 - xMin) <= tol then
+                        local lo, hi, zlo, zhi = y1, y2, z1, z2
+                        if lo > hi then lo, hi, zlo, zhi = y2, y1, z2, z1 end
+                        sides[3][#sides[3] + 1] = { p = p, e = j, lo = lo, hi = hi, zlo = zlo, zhi = zhi, perp = (x1 + x2) * 0.5 }
+                    elseif abs(x1 - xMax) <= tol and abs(x2 - xMax) <= tol then
+                        local lo, hi, zlo, zhi = y1, y2, z1, z2
+                        if lo > hi then lo, hi, zlo, zhi = y2, y1, z2, z1 end
+                        sides[4][#sides[4] + 1] = { p = p, e = j, lo = lo, hi = hi, zlo = zlo, zhi = zhi, perp = (x1 + x2) * 0.5 }
+                    end
+                end
+            end
+        end
+    end
+    for s = 1, 4 do
+        table.sort(sides[s], SortSeamEdge)
+    end
+    d.seamEdges = sides
+end
+
+local function InterpSeamZ(ed, t)
+    local span = ed.hi - ed.lo
+    if span <= 1e-4 then return (ed.zlo + ed.zhi) * 0.5 end
+    local f = (t - ed.lo) / span
+    if f < 0 then f = 0 elseif f > 1 then f = 1 end
+    return ed.zlo + f * (ed.zhi - ed.zlo)
+end
+
+local function UpsertSeamLink(d, fp, e, tk, tp, ovLen, clip)
+    if not d.links then d.links = {} end
+    local lst = d.links[fp]
+    if not lst then lst = {}; d.links[fp] = lst end
+    for i = 1, #lst do
+        local l = lst[i]
+        if l.tk == tk and l.tp == tp then
+            if ovLen and (not l.ov or ovLen > l.ov) then
+                l.e, l.ov, l.clip = e, ovLen, clip
+            end
+            return false
+        end
+    end
+    lst[#lst + 1] = { e = e, tk = tk, tp = tp, ov = ovLen, clip = clip }
+    return true
+end
+
+local function StitchSeamPair(a, ak, b, bk, aSide, bSide)
+    local ea = a.seamEdges and a.seamEdges[aSide]
+    local eb = b.seamEdges and b.seamEdges[bSide]
+    if not (ea and eb and #ea > 0 and #eb > 0) then return nil end
+    local isXAxis = (aSide <= 2) -- sides 1,2 run along X (fixed Y); sides 3,4 run along Y (fixed X)
+    local touchedB = nil
+    local jStart = 1
+    for i = 1, #ea do
+        local u = ea[i]
+        while jStart <= #eb and eb[jStart].hi <= u.lo + 1.5 do
+            jStart = jStart + 1
+        end
+        for j = jStart, #eb do
+            local v = eb[j]
+            if v.lo >= u.hi - 1.5 then break end
+            local lo = (u.lo > v.lo) and u.lo or v.lo
+            local hi = (u.hi < v.hi) and u.hi or v.hi
+            local ov = hi - lo
+            if ov >= 1.5 and abs(u.perp - v.perp) <= 1.2 then
+                local uz1, uz2 = InterpSeamZ(u, lo), InterpSeamZ(u, hi)
+                local vz1, vz2 = InterpSeamZ(v, lo), InterpSeamZ(v, hi)
+                -- Wide simplified terrain/road edges drift in Z relative to neighbors because compact tiles
+                -- omit Recast detail heights; keep narrow city/bridge seams strict (2.8 yd).
+                local maxLen = (u.hi - u.lo > v.hi - v.lo) and (u.hi - u.lo) or (v.hi - v.lo)
+                local isRoad = (a.pa[u.p] == 2 or b.pa[v.p] == 2)
+                local dzTol
+                if maxLen <= 25 then
+                    dzTol = 2.8
+                elseif (ov >= 25) or (isRoad and ov >= 15) then
+                    dzTol = 8.0
+                else
+                    dzTol = math.min(6.5, 3.0 + (maxLen - 25) * 0.03)
+                end
+                if abs(uz1 - vz1) <= dzTol and abs(uz2 - vz2) <= dzTol then
+                    local perp = (u.perp + v.perp) * 0.5
+                    local cz1, cz2 = (uz1 + vz1) * 0.5, (uz2 + vz2) * 0.5
+                    local clip
+                    if isXAxis then
+                        clip = { x1 = lo, y1 = perp, z1 = cz1, x2 = hi, y2 = perp, z2 = cz2 }
+                    else
+                        clip = { x1 = perp, y1 = lo, z1 = cz1, x2 = perp, y2 = hi, z2 = cz2 }
+                    end
+                    UpsertSeamLink(a, u.p, u.e, bk, v.p, ov, clip)
+                    if UpsertSeamLink(b, v.p, v.e, ak, u.p, ov, clip) then
+                        if not touchedB then touchedB = {} end
+                        touchedB[#touchedB + 1] = v.p
+                    end
+                end
+            end
+        end
+    end
+    return touchedB
+end
+
+local SEAM_NEIGHBORS = {
+    {  1,  0, 1, 2 }, -- +ax: my yMin -> neighbor yMax
+    { -1,  0, 2, 1 }, -- -ax: my yMax -> neighbor yMin
+    {  0,  1, 3, 4 }, -- +ay: my xMin -> neighbor xMax
+    {  0, -1, 4, 3 }, -- -ay: my xMax -> neighbor xMin
+}
+
+local function GetAdtTileByKey(instID, tKey, onBackLinks, maybeYield)
     local map = adtTiles[instID]
     if not map then return nil end
     local t = map[tKey]
     if not t then return nil end
     if not t.dec then
-        t.dec = DecodeBinary(DecompressB64(t.b64))
+        local raw = DecompressB64(t.b64)
+        if maybeYield then maybeYield(false, true) end
+        local d = DecodeBinary(raw, maybeYield)
+        if d then
+            local ax, ay = t.ax, t.ay
+            ExtractSeamEdges(d, ax, ay, maybeYield)
+            for i = 1, 4 do
+                local nb = SEAM_NEIGHBORS[i]
+                local nax, nay = ax + nb[1], ay + nb[2]
+                if nax >= 0 and nax <= 63 and nay >= 0 and nay <= 63 then
+                    local nk = nay * 64 + nax
+                    local nt = map[nk]
+                    if nt and nt.dec and nt.dec.seamEdges then
+                        local touched = StitchSeamPair(d, tKey, nt.dec, nk, nb[3], nb[4])
+                        if touched and onBackLinks then
+                            onBackLinks(nk, touched)
+                        end
+                    end
+                end
+            end
+            t.dec = d
+        end
     end
     return t.dec
 end
@@ -328,12 +496,71 @@ local function PointInPoly(d, p, wx, wy)
         local vj = pv[po + j + 1]
         local xi, yi = vx[vi], vy[vi]
         local xj, yj = vx[vj], vy[vj]
-        if ((yi > wy) ~= (yj > wy)) and (wx < (xj - xi) * (wy - yi) / ((yj - yi) + 1e-9) + xi) then
+        if ((yi > wy) ~= (yj > wy)) and (wx < (xj - xi) * (wy - yi) / (yj - yi) + xi) then
             inside = not inside
         end
         j = i
     end
     return inside
+end
+
+local function SamplePolyPlaneZ(d, p, wx, wy)
+    local po, cnt = p * d.stride, d.pcnt[p]
+    if cnt >= 3 then
+        local vx, vy, vz, pv = d.vx, d.vy, d.vz, d.pv
+        local v0 = pv[po + 1]
+        local x0, y0, z0 = vx[v0], vy[v0], vz[v0]
+        for j = 2, cnt - 1 do
+            local v1, v2 = pv[po + j], pv[po + j + 1]
+            local x1, y1, z1 = vx[v1], vy[v1], vz[v1]
+            local x2, y2, z2 = vx[v2], vy[v2], vz[v2]
+            local d1x, d1y = x1 - x0, y1 - y0
+            local d2x, d2y = x2 - x0, y2 - y0
+            local det = d1x * d2y - d2x * d1y
+            if abs(det) > 1e-4 then
+                local rx, ry = wx - x0, wy - y0
+                local u = (rx * d2y - d2x * ry) / det
+                local v = (d1x * ry - rx * d1y) / det
+                if u >= -0.02 and v >= -0.02 and (u + v) <= 1.02 then
+                    return z0 + u * (z1 - z0) + v * (z2 - z0)
+                end
+            end
+        end
+    end
+    return d.pcz[p]
+end
+
+local function SamplePolyZ(d, p, wx, wy)
+    local z = SamplePolyPlaneZ(d, p, wx, wy)
+    if z < d.pminz[p] - 0.5 then return d.pminz[p] end
+    if z > d.pmaxz[p] + 0.5 then return d.pmaxz[p] end
+    return z
+end
+
+-- Stateless dry/road walkability check for NavSmooth curve rounding (never mutates floorState
+-- and never synchronously decodes cold ADT tiles on the main thread).
+function PN.HasPointAt(instID, wx, wy, refZ, maxDZ)
+    local map = adtTiles[instID]
+    local d = nil
+    if map then
+        local ax, ay = WorldToTileXY(wx, wy)
+        local entry = ax and map[ay * 64 + ax]
+        if entry and entry.dec then d = entry.dec end
+    end
+    if not d then d = GetV1Tile(instID, wx, wy) end
+    if not d then return false end
+    local bucket = d.grid[(floor(wy * GRID_INV) + GRID_BIAS) * GRID_STRIDE + (floor(wx * GRID_INV) + GRID_BIAS)]
+    if not bucket then return false end
+    local tol = maxDZ or 2.8
+    for i = 1, #bucket do
+        local p = bucket[i]
+        if d.pa[p] ~= 1 and PointInPoly(d, p, wx, wy) then
+            if refZ == nil or abs(SamplePolyZ(d, p, wx, wy) - refZ) <= tol then
+                return true
+            end
+        end
+    end
+    return false
 end
 
 function PN.SampleFloor(instID, wx, wy, falling, isOutdoors, isSwimming, softZ)
@@ -348,8 +575,10 @@ function PN.SampleFloor(instID, wx, wy, falling, isOutdoors, isSwimming, softZ)
     local map = adtTiles[instID]
     if map then
         local ax, ay = WorldToTileXY(wx, wy)
-        if ax and map[ay * 64 + ax] then
-            d = GetAdtTileByKey(instID, ay * 64 + ax)
+        local entry = ax and map[ay * 64 + ax]
+        -- Never synchronously decode cold Tier-2 tiles on the main thread (prevents 50+ ms tile-crossing freezes!)
+        if entry and entry.dec then
+            d = entry.dec
         end
     end
     if not d then
@@ -378,7 +607,7 @@ function PN.SampleFloor(instID, wx, wy, falling, isOutdoors, isSwimming, softZ)
         for i = 1, #bucket do
             local p = bucket[i]
             if PointInPoly(d, p, wx, wy) then
-                local z = d.pcz[p]
+                local z = SamplePolyZ(d, p, wx, wy)
                 if d.pa[p] == 1 then
                     wetZ[#wetZ + 1] = z
                 else
@@ -405,6 +634,9 @@ function PN.SampleFloor(instID, wx, wy, falling, isOutdoors, isSwimming, softZ)
         if not merged then layers[#layers + 1] = z end
     end
     local isMulti = (#layers > 1)
+    if (not isMulti) and WF.FloorAnchors and WF.FloorAnchors.IsMultiFloor then
+        if WF.FloorAnchors.IsMultiFloor(instID, wx, wy) then isMulti = true end
+    end
     local chosen = nil
     if #layers == 1 then
         chosen = layers[1]
@@ -496,10 +728,11 @@ local function FindPoly(d, wx, wy, refZ, maxDist, softZ)
                     local zg = PolyZGap(p)
                     if zg <= zPad and PointInPoly(d, p, wx, wy) then
                         local sc
+                        local span = pmaxz[p] - pminz[p]
                         if refZ then
-                            sc = zg + abs(d.pcz[p] - refZ) * 0.01
+                            sc = zg + abs(d.pcz[p] - refZ) * 0.01 + span * 0.005
                         elseif softZ then
-                            sc = SoftZDist(p)
+                            sc = SoftZDist(p) + span * 0.005
                         else
                             -- No Z hint: prefer highest dry deck/ground over deep seabed beneath piers
                             sc = -d.pcz[p]
@@ -519,7 +752,7 @@ local function FindPoly(d, wx, wy, refZ, maxDist, softZ)
     -- Also catch boat piers where a seabed poly (pcz < 2.0, often sloped up near shore so SoftZDist looks
     -- small) sits well below an elevated wooden pier (softZ >= 3.0, e.g. Menethil Harbor & Stormwind Harbor).
     if bucketHit and bucketArea ~= 1 then
-        local seabedUnderPier = (not refZ) and softZ and d.pcz[bucketHit] < 2.0 and softZ >= 3.0 and (softZ - d.pcz[bucketHit]) >= 8.0
+        local seabedUnderPier = (not refZ) and softZ and d.pcz[bucketHit] < 2.0 and softZ >= 3.0 and (softZ - d.pcz[bucketHit]) >= 5.0
         if refZ or (not softZ) or (not seabedUnderPier and SoftZDist(bucketHit) <= 20.0) then
             return bucketHit, true
         end
@@ -599,14 +832,15 @@ local function FunnelPull(pL, pR, sx, sy, sz, gx, gy, gz)
         if k == np then return a.x, a.y, a.z, b.x, b.y, b.z end
         local dx, dy, dz = b.x - a.x, b.y - a.y, b.z - a.z
         local len = sqrt(dx * dx + dy * dy)
-        local f = (len > 0.2) and min(0.25, 0.6 / len) or 0
-        return a.x + dx * f, a.y + dy * f, a.z + dz * f,
-               b.x - dx * f, b.y - dy * f, b.z - dz * f
+        -- Stronger centering inset on wide road-to-road portals keeps trail down the middle of dirt roads
+        local inset = (a.road and len > 4.0) and min(0.42, 3.5 / len) or ((len > 0.2) and min(0.28, 0.9 / len) or 0)
+        return a.x + dx * inset, a.y + dy * inset, a.z + dz * inset,
+               b.x - dx * inset, b.y - dy * inset, b.z - dz * inset
     end
     local i = 2
     local ai
     local iters = 0
-    local maxIters = np * 4 + 32
+    local maxIters = min(np * 32 + 64, 100000)
     while i <= np and iters < maxIters do
         iters = iters + 1
         local lx, ly, lz, rx, ry, rz = PortalPts(i)
@@ -644,6 +878,14 @@ local function FunnelPull(pL, pR, sx, sy, sz, gx, gy, gz)
         if not reset then i = i + 1 end
     end
     local _ = ai
+    if i <= np then
+        -- Never cut straight to the goal through cliffs if maxIters tripped on a huge spiral corridor:
+        -- emit remaining portal midpoints from the last emitted apex forward so the path stays on the mesh.
+        for k = (ai or 1) + 1, np - 1 do
+            local a, b = pL[k], pR[k]
+            pts[#pts + 1] = { wx = (a.x + b.x) * 0.5, wy = (a.y + b.y) * 0.5, wz = (a.z + b.z) * 0.5 }
+        end
+    end
     if #pts == 0 or ((gx - pts[#pts].wx) ^ 2 + (gy - pts[#pts].wy) ^ 2) > 0.06 then
         pts[#pts + 1] = { wx = gx, wy = gy, wz = gz }
     end
@@ -669,10 +911,21 @@ local function SlopePenalty(dz, step)
     if dz > 0 then
         local sl = dz / step
         if sl > 0.65 then return dz * 20.0 end -- > ~33 deg uphill cliff shortcut
-        if sl > 0.28 then return dz * 3.5 end  -- > ~16 deg steep hill
+        if sl > 0.28 then return dz * 4.0 end  -- > ~16 deg steep hill
+        if sl > 0.16 then return dz * 2.2 end  -- > ~9 deg grassy slope (favor switchback road)
     elseif dz < 0 then
         local sl = (-dz) / step
         if sl > 0.85 then return (-dz) * 10.0 end -- > ~40 deg sheer cliff drop
+        if sl > 0.35 then return (-dz) * 2.0 end  -- > ~19 deg steep downhill
+    end
+    return 0
+end
+
+-- NavHazards.GetPenalty already includes NavTelemetry.GetBlockedPenalty (never double-count!)
+local function DynamicPenalty(instID, wx, wy, step)
+    if WF.NavHazards and WF.NavHazards.GetPenalty then
+        local hz = WF.NavHazards.GetPenalty(instID, wx, wy)
+        if hz and hz > 0 then return hz * step * 0.8 end
     end
     return 0
 end
@@ -741,13 +994,20 @@ local function RunSingleTileAStar(d, sp, gp, allowWater)
     return seq
 end
 
--- Build a tight allowed-tile corridor via BFS on ADT grid when crossing >= 3 tiles
-local function BuildMacroCorridor(instID, sKey, gKey)
+-- Build a tight allowed-tile corridor.
+-- Prefers the pre-baked road-aware tile-component MacroGraph (avoids cliff-split dead ends
+-- and hugs road seams); falls back to ADT tile-BFS if disconnected/unavailable.
+local CORRIDOR_DIRS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+local function BuildMacroCorridor(instID, sKey, gKey, sx, sy, sz, gx, gy, gz)
     local map = adtTiles[instID]
     if not map then return nil end
     local sAx, sAy = sKey % 64, floor(sKey / 64)
     local gAx, gAy = gKey % 64, floor(gKey / 64)
-    if abs(gAx - sAx) + abs(gAy - sAy) < 3 then return nil end
+    if abs(gAx - sAx) + abs(gAy - sAy) < 2 then return nil end
+    if WF.MacroGraph and WF.MacroGraph.BuildCorridor then
+        local mgAllowed = WF.MacroGraph.BuildCorridor(instID, sKey, sx, sy, sz, gKey, gx, gy, gz, map)
+        if mgAllowed then return mgAllowed end
+    end
     local q, qi = { sKey }, 1
     local came = { [sKey] = -1 }
     local found = false
@@ -755,7 +1015,8 @@ local function BuildMacroCorridor(instID, sKey, gKey)
         local cur = q[qi]; qi = qi + 1
         if cur == gKey then found = true; break end
         local cx, cy = cur % 64, floor(cur / 64)
-        for _, dir in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+        for i = 1, 4 do
+            local dir = CORRIDOR_DIRS[i]
             local nx, ny = cx + dir[1], cy + dir[2]
             if nx >= 0 and nx <= 63 and ny >= 0 and ny <= 63 then
                 local nk = ny * 64 + nx
@@ -785,19 +1046,33 @@ local function BuildMacroCorridor(instID, sKey, gKey)
     return allowed
 end
 
-local function RunCrossTileAStar(instID, sKey, sp, gKey, gp, allowWater, allowedTiles, hMult, maxExpand)
+local MAX_CROSS_EXPAND = 18000
+local REOPEN_EPS = 0.05
+
+local function RunCrossTileAStar(instID, sKey, sp, gKey, gp, allowWater, allowedTiles, hMult, maxExpand, deadlineMs, tStart, sx, sy, sz, gx, gy, maybeYield, getCpuSpent, allowPartial)
     local sd = GetAdtTileByKey(instID, sKey)
     local gd = GetAdtTileByKey(instID, gKey)
     if not (sd and gd) then return nil end
     local hm = hMult or ROAD_MULT
     local cap = maxExpand or MAX_CROSS_EXPAND
-    local gwx, gwy = gd.pcx[gp], gd.pcy[gp]
+    local gwx = gx or gd.pcx[gp]
+    local gwy = gy or gd.pcy[gp]
     local startId = sKey * 65536 + sp
     local goalId = gKey * 65536 + gp
+    local startX = sx or sd.pcx[sp]
+    local startY = sy or sd.pcy[sp]
+    local startZ = sz or sd.pcz[sp]
+    -- Hoist hazard presence check ONCE per solve so clean zones pay zero per-edge cost
+    local hasHz = (WF.NavHazards and WF.NavHazards.HasAnyInRect and WF.NavHazards.HasAnyInRect(instID, startX, startY, gwx, gwy)) and true or false
     local gScore = { [startId] = 0 }
+    -- Track actual entry point on each polygon's shared portal edge (avoids centroid-to-centroid
+    -- detours through tiny 0.4 yd corner slivers behind the player in open terrain!).
+    local ex = { [startId] = startX }
+    local ey = { [startId] = startY }
+    local ez = { [startId] = startZ }
     local came = {}
     local closed = {}
-    local hK, hF, hn = { startId }, { sqrt((gwx - sd.pcx[sp]) ^ 2 + (gwy - sd.pcy[sp]) ^ 2) * hm }, 1
+    local hK, hF, hn = { startId }, { sqrt((gwx - startX) ^ 2 + (gwy - startY) ^ 2) * hm }, 1
     local function Push(k, f)
         hn = hn + 1; hK[hn], hF[hn] = k, f
         local i = hn
@@ -822,7 +1097,36 @@ local function RunCrossTileAStar(instID, sKey, sp, gKey, gp, allowWater, allowed
     end
 
     local found, expanded = false, 0
+    local timedOut = false
+    local startDSq = (gwx - startX) ^ 2 + (gwy - startY) ^ 2
+    local bestId, bestDSq = startId, startDSq
+    local map = adtTiles[instID]
+    local allowReopen = (hm <= ROAD_MULT)
+    local function ReopenBackLinks(nk, touchedPolys)
+        local nd = map and map[nk] and map[nk].dec
+        if not nd then return end
+        for ti = 1, #touchedPolys do
+            local tp = touchedPolys[ti]
+            local tid = nk * 65536 + tp
+            if closed[tid] and gScore[tid] then
+                closed[tid] = nil
+                local rx, ry = ex[tid] or nd.pcx[tp], ey[tid] or nd.pcy[tp]
+                local h = sqrt((gwx - rx) ^ 2 + (gwy - ry) ^ 2) * hm
+                Push(tid, gScore[tid] + h)
+            end
+        end
+    end
     while hn > 0 and expanded < cap do
+        if expanded > 0 and (expanded % 32 == 0) then
+            if maybeYield then maybeYield(false) end
+            if deadlineMs then
+                local spent = getCpuSpent and getCpuSpent() or ((tStart and debugprofilestop) and (debugprofilestop() - tStart) or 0)
+                if spent >= deadlineMs then
+                    timedOut = true
+                    break
+                end
+            end
+        end
         local curId = Pop()
         if not closed[curId] then
             if curId == goalId then found = true; break end
@@ -832,47 +1136,109 @@ local function RunCrossTileAStar(instID, sKey, sp, gKey, gp, allowWater, allowed
             local cd = GetAdtTileByKey(instID, ck)
             if cd then
                 local cg = gScore[curId]
-                local ccx, ccy, ccz = cd.pcx[cp], cd.pcy[cp], cd.pcz[cp]
+                local ccx, ccy, ccz = ex[curId] or cd.pcx[cp], ey[curId] or cd.pcy[cp], ez[curId] or cd.pcz[cp]
+                local gdSq = (gwx - ccx) ^ 2 + (gwy - ccy) ^ 2
+                if gdSq < bestDSq then
+                    bestDSq, bestId = gdSq, curId
+                end
+                local curArea = cd.pa and cd.pa[cp] or 0
+                local curMult = AreaMult(curArea)
                 local co = cp * cd.stride
-                local pn, pa, pcx, pcy, pcz = cd.pn, cd.pa, cd.pcx, cd.pcy, cd.pcz
-                for j = 0, cd.nvp - 1 do
+                local ccnt = cd.pcnt[cp]
+                local vx, vy, vz, pv, pn, pa = cd.vx, cd.vy, cd.vz, cd.pv, cd.pn, cd.pa
+                for j = 0, ccnt - 1 do
                     local nb = pn[co + j + 1]
                     if nb ~= 65535 then
                         local nId = ck * 65536 + nb
-                        if not closed[nId] then
+                        local isClosed = closed[nId]
+                        if (not isClosed) or allowReopen then
                             local area = pa and pa[nb] or 0
                             if allowWater or area ~= 1 then
-                                local step = sqrt((pcx[nb] - ccx) ^ 2 + (pcy[nb] - ccy) ^ 2)
-                                local ng = cg + step * AreaMult(area) + SlopePenalty(pcz[nb] - ccz, step)
-                                if not gScore[nId] or ng < gScore[nId] then
+                                local jn = j + 1; if jn == ccnt then jn = 0 end
+                                local v1 = pv[co + j + 1]
+                                local v2 = pv[co + jn + 1]
+                                local x1, y1, z1 = vx[v1], vy[v1], vz[v1]
+                                local dx, dy = vx[v2] - x1, vy[v2] - y1
+                                local lenSq = dx * dx + dy * dy
+                                local px, py, pz
+                                if lenSq <= 1e-6 then
+                                    px, py, pz = x1, y1, z1
+                                else
+                                    local t = ((ccx - x1) * dx + (ccy - y1) * dy) / lenSq
+                                    if t < 0 then t = 0 elseif t > 1 then t = 1 end
+                                    px, py, pz = x1 + dx * t, y1 + dy * t, z1 + (vz[v2] - z1) * t
+                                end
+                                local step = sqrt((px - ccx) ^ 2 + (py - ccy) ^ 2)
+                                local ng = cg + step * (curMult + AreaMult(area)) * 0.5 + SlopePenalty(pz - ccz, step) + (hasHz and DynamicPenalty(instID, px, py, step) or 0)
+                                local prevG = gScore[nId]
+                                if not prevG or (isClosed and ng + REOPEN_EPS < prevG) or ((not isClosed) and ng < prevG) then
+                                    if isClosed then closed[nId] = nil end
                                     gScore[nId] = ng; came[nId] = curId
-                                    local h = sqrt((gwx - pcx[nb]) ^ 2 + (gwy - pcy[nb]) ^ 2) * hm
+                                    ex[nId], ey[nId], ez[nId] = px, py, pz
+                                    local h = sqrt((gwx - px) ^ 2 + (gwy - py) ^ 2) * hm
                                     Push(nId, ng + h)
                                 end
                             end
                         end
                     end
                 end
-                -- Cross-tile seam links
+                -- Cross-tile seam links (while-loop safely sees any links retroactively appended on neighbor decode!)
                 local lnks = cd.links and cd.links[cp]
                 if lnks then
-                    for li = 1, #lnks do
+                    local li = 1
+                    while li <= #lnks do
                         local lnk = lnks[li]
+                        li = li + 1
                         local nk = lnk.tk
                         if (not allowedTiles) or allowedTiles[nk] then
                             local np = lnk.tp
                             local nId = nk * 65536 + np
-                            if not closed[nId] then
-                                local nd = GetAdtTileByKey(instID, nk)
-                                if nd then
+                            local isClosed = closed[nId]
+                            if (not isClosed) or allowReopen then
+                                local wasDec = map and map[nk] and map[nk].dec ~= nil
+                                local nd = GetAdtTileByKey(instID, nk, ReopenBackLinks, maybeYield)
+                                if (not wasDec) and maybeYield then maybeYield(false, true) end
+                                if nd and np < nd.np then
                                     local area = nd.pa and nd.pa[np] or 0
                                     if allowWater or area ~= 1 then
-                                        local ncx, ncy, ncz = nd.pcx[np], nd.pcy[np], nd.pcz[np]
-                                        local step = sqrt((ncx - ccx) ^ 2 + (ncy - ccy) ^ 2)
-                                        local ng = cg + step * AreaMult(area) + SlopePenalty(ncz - ccz, step)
-                                        if not gScore[nId] or ng < gScore[nId] then
+                                        local px, py, pz
+                                        local c = lnk.clip
+                                        if c then
+                                            local x1, y1, z1 = c.x1, c.y1, c.z1
+                                            local dx, dy = c.x2 - x1, c.y2 - y1
+                                            local lenSq = dx * dx + dy * dy
+                                            if lenSq <= 1e-6 then
+                                                px, py, pz = x1, y1, z1
+                                            else
+                                                local t = ((ccx - x1) * dx + (ccy - y1) * dy) / lenSq
+                                                if t < 0 then t = 0 elseif t > 1 then t = 1 end
+                                                px, py, pz = x1 + dx * t, y1 + dy * t, z1 + (c.z2 - z1) * t
+                                            end
+                                        elseif lnk.e and lnk.e >= 0 and lnk.e < ccnt then
+                                            local jn = lnk.e + 1; if jn == ccnt then jn = 0 end
+                                            local v1 = pv[co + lnk.e + 1]
+                                            local v2 = pv[co + jn + 1]
+                                            local x1, y1, z1 = vx[v1], vy[v1], vz[v1]
+                                            local dx, dy = vx[v2] - x1, vy[v2] - y1
+                                            local lenSq = dx * dx + dy * dy
+                                            if lenSq <= 1e-6 then
+                                                px, py, pz = x1, y1, z1
+                                            else
+                                                local t = ((ccx - x1) * dx + (ccy - y1) * dy) / lenSq
+                                                if t < 0 then t = 0 elseif t > 1 then t = 1 end
+                                                px, py, pz = x1 + dx * t, y1 + dy * t, z1 + (vz[v2] - z1) * t
+                                            end
+                                        else
+                                            px, py, pz = nd.pcx[np], nd.pcy[np], nd.pcz[np]
+                                        end
+                                        local step = sqrt((px - ccx) ^ 2 + (py - ccy) ^ 2)
+                                        local ng = cg + step * (curMult + AreaMult(area)) * 0.5 + SlopePenalty(pz - ccz, step) + (hasHz and DynamicPenalty(instID, px, py, step) or 0)
+                                        local prevG = gScore[nId]
+                                        if not prevG or (isClosed and ng + REOPEN_EPS < prevG) or ((not isClosed) and ng < prevG) then
+                                            if isClosed then closed[nId] = nil end
                                             gScore[nId] = ng; came[nId] = curId
-                                            local h = sqrt((gwx - ncx) ^ 2 + (gwy - ncy) ^ 2) * hm
+                                            ex[nId], ey[nId], ez[nId] = px, py, pz
+                                            local h = sqrt((gwx - px) ^ 2 + (gwy - py) ^ 2) * hm
                                             Push(nId, ng + h)
                                         end
                                     end
@@ -884,8 +1250,19 @@ local function RunCrossTileAStar(instID, sKey, sp, gKey, gp, allowWater, allowed
             end
         end
     end
-    if not found then return nil end
-    local rev, k = {}, goalId
+    local isPartial = false
+    local endId = goalId
+    if not found then
+        -- Only emit a closest-reachable partial path on the unconstrained fallback pass (never short-circuit Pass 1!)
+        -- when the search got right beside the isolated goal (<= 110 yd, e.g. Altar of Zul pyramid top).
+        if allowPartial and bestId ~= startId and bestDSq <= (110 * 110) and bestDSq < (startDSq * 0.42) then
+            endId = bestId
+            isPartial = true
+        else
+            return nil, timedOut, (hn == 0)
+        end
+    end
+    local rev, k = {}, endId
     while k do rev[#rev + 1] = k; k = came[k] end
     local seq = {}
     for i = #rev, 1, -1 do
@@ -894,7 +1271,7 @@ local function RunCrossTileAStar(instID, sKey, sp, gKey, gp, allowWater, allowed
         local p = nid - tk * 65536
         seq[#seq + 1] = { tk = tk, p = p, d = GetAdtTileByKey(instID, tk) }
     end
-    return seq
+    return seq, timedOut, (hn == 0), isPartial
 end
 
 local function AppendPortal(pL, pR, d, p, edgeIdx, nxtX, nxtY)
@@ -924,20 +1301,89 @@ local function MeasureDist(pts)
     return total
 end
 
-local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, goalZ, t0, softZ)
+local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, goalZ, t0, softZ, sliceBudgetMs, yieldFn)
+    -- Early-exit BEFORE decompressing any tiles, FindPoly, or BuildMacroCorridor.
+    -- Frame-sliced async searches allow full east-west zone rides (up to 4200 yd);
+    -- beyond that, pick the farthest MacroGraph waypoint within 2200 yd and solve that
+    -- active leg in fine 3D PolyNav (NavCore smoothly advances chunk-by-chunk as you ride!).
+    local maxStraight = yieldFn and 4200 or 2800
+    if (gx - sx) ^ 2 + (gy - sy) ^ 2 > maxStraight * maxStraight then
+        local chunked = false
+        if WF.MacroGraph and WF.MacroGraph.FindMacroRoute then
+            local sKeyM, gKeyM = sAy * 64 + sAx, gAy * 64 + gAx
+            local mPts = WF.MacroGraph.FindMacroRoute(instID, sKeyM, sx, sy, fromZ, gKeyM, gx, gy, goalZ)
+            if mPts and #mPts >= 3 then
+                local bestIdx = nil
+                for i = #mPts - 1, 2, -1 do
+                    local dx, dy = mPts[i].wx - sx, mPts[i].wy - sy
+                    if (dx * dx + dy * dy) <= 2200 * 2200 then
+                        bestIdx = i
+                        break
+                    end
+                end
+                if bestIdx then
+                    local sub = mPts[bestIdx]
+                    local nAx, nAy = WorldToTileXY(sub.wx, sub.wy)
+                    if nAx and nAy then
+                        gx, gy, goalZ = sub.wx, sub.wy, sub.wz
+                        gAx, gAy = nAx, nAy
+                        chunked = true
+                    end
+                end
+            end
+        end
+        if not chunked then
+            LogPolySolve({ instID = instID, ok = false, reason = "x_too_long",
+                sx = R1(sx), sy = R1(sy), fromZ = R1(fromZ), gx = R1(gx), gy = R1(gy), goalZ = R1(goalZ),
+                cross = (sAx ~= gAx or sAy ~= gAy), ms = 0 })
+            return nil, "x_too_long"
+        end
+    end
+    local sBudget = sliceBudgetMs or 2.0
+    local sliceT0 = (yieldFn and debugprofilestop) and debugprofilestop() or 0
+    local cpuSpent = 0
+    local function MaybeYield(force, ignoreCpu)
+        if not yieldFn then return end
+        local now = debugprofilestop and debugprofilestop() or sliceT0
+        local dt = now - sliceT0
+        if dt < 0 then dt = 0 end
+        if force or dt >= sBudget then
+            if not ignoreCpu then
+                cpuSpent = cpuSpent + dt
+            end
+            yieldFn()
+            sliceT0 = debugprofilestop and debugprofilestop() or 0
+        end
+    end
+    local function TotalCpu()
+        if not yieldFn then return debugprofilestop and (debugprofilestop() - t0) or 0 end
+        local now = debugprofilestop and debugprofilestop() or sliceT0
+        local dt = now - sliceT0
+        return cpuSpent + (dt > 0 and dt or 0)
+    end
+    local map = adtTiles[instID]
     local sKey, gKey = sAy * 64 + sAx, gAy * 64 + gAx
-    local sd = GetAdtTileByKey(instID, sKey)
-    local gd = GetAdtTileByKey(instID, gKey)
+    local sWasDec = map and map[sKey] and map[sKey].dec ~= nil
+    local sd = GetAdtTileByKey(instID, sKey, nil, yieldFn and MaybeYield or nil)
+    if (not sWasDec) and sd then MaybeYield(false, true) end
+    local gWasDec = (gKey == sKey) or (map and map[gKey] and map[gKey].dec ~= nil)
+    local gd = GetAdtTileByKey(instID, gKey, nil, yieldFn and MaybeYield or nil)
+    if (not gWasDec) and gd then MaybeYield(false, true) end
     if not (sd and gd) then return nil, "no_tile" end
     local sp, spIn = FindPoly(sd, sx, sy, fromZ, 6.0, softZ or goalZ)
     local gp, gpIn = FindPoly(gd, gx, gy, goalZ, 8.0, softZ or fromZ or (sp and sd.pcz[sp]))
+    if not gp then
+        -- Off-mesh gap recovery (e.g. unbaked 13.6 yd strip in central Feralas)
+        gp, gpIn = FindPoly(gd, gx, gy, goalZ, 18.0, softZ or fromZ or (sp and sd.pcz[sp]))
+    end
     if not sp or not gp then
         LogPolySolve({ instID = instID, ok = false, reason = (not sp) and "no_sp" or "no_gp",
             sx = R1(sx), sy = R1(sy), fromZ = R1(fromZ), gx = R1(gx), gy = R1(gy), goalZ = R1(goalZ),
             sp = sp, gp = gp, spInPoly = spIn, gpInPoly = gpIn, cross = (sKey ~= gKey) })
-        return nil, "no_poly"
+        return nil, (not sp) and "no_sp" or "no_gp"
     end
-    local sz, gz = sd.pcz[sp], gd.pcz[gp]
+    local sz = (fromZ and fromZ >= sd.pminz[sp] - 2 and fromZ <= sd.pmaxz[sp] + 2) and fromZ or sd.pcz[sp]
+    local gz = (goalZ and goalZ >= gd.pminz[gp] - 2 and goalZ <= gd.pmaxz[gp] + 2) and goalZ or gd.pcz[gp]
     if sKey == gKey and sp == gp then
         local dist = sqrt((gx - sx) ^ 2 + (gy - sy) ^ 2)
         local pts = { { wx = sx, wy = sy, wz = sz }, { wx = gx, wy = gy, wz = gz } }
@@ -946,22 +1392,52 @@ local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, 
     end
 
     local bothDry = (sd.pa[sp] ~= 1 and gd.pa[gp] ~= 1)
-    local allowed = (sKey ~= gKey) and BuildMacroCorridor(instID, sKey, gKey) or nil
+    local totalBudgetMs = yieldFn and 260 or 110
+    local pass1BudgetMs = yieldFn and 80 or 40
+    local pass1Cap = yieldFn and 30000 or 18000
+    local pass2Cap = yieldFn and 60000 or 45000
+    local allowed = (sKey ~= gKey) and BuildMacroCorridor(instID, sKey, gKey, sx, sy, sz, gx, gy, gz) or nil
     local waterPassUsed = false
-    local seq = RunCrossTileAStar(instID, sKey, sp, gKey, gp, not bothDry, allowed, ROAD_MULT, 18000)
+    -- Start active-CPU clock AFTER initial tile decompression & FindPoly so Pass 1 never aborts at 0 expansions!
+    local tSearch = debugprofilestop and debugprofilestop() or t0
+    local cpuBase = TotalCpu()
+    local function PassCpu() return TotalCpu() - cpuBase end
+    local seq, timedOut, exhausted, isPartial = RunCrossTileAStar(instID, sKey, sp, gKey, gp, not bothDry, allowed, ROAD_MULT, pass1Cap, pass1BudgetMs, tSearch, sx, sy, sz, gx, gy, yieldFn and MaybeYield or nil, yieldFn and PassCpu or nil, false)
     if not seq then
-        -- Retry unconstrained with slightly greedy heuristic for long mountain-pass detours
-        seq = RunCrossTileAStar(instID, sKey, sp, gKey, gp, not bothDry, nil, 1.12, MAX_CROSS_EXPAND)
-    end
-    if not seq and bothDry then
-        waterPassUsed = true
-        seq = RunCrossTileAStar(instID, sKey, sp, gKey, gp, true, nil, 1.12, MAX_CROSS_EXPAND)
+        MaybeYield(false)
+        local spent = yieldFn and PassCpu() or (debugprofilestop and (debugprofilestop() - tSearch) or 0)
+        local remMs = totalBudgetMs - spent
+        local skipPass2 = (allowed == nil and exhausted)
+        if not skipPass2 then
+            if remMs >= 5 then
+                local cpuBase2 = TotalCpu()
+                local function Pass2Cpu() return TotalCpu() - cpuBase2 end
+                seq, timedOut, _, isPartial = RunCrossTileAStar(instID, sKey, sp, gKey, gp, not bothDry, nil, 1.25, pass2Cap, remMs, debugprofilestop and debugprofilestop() or tSearch, sx, sy, sz, gx, gy, yieldFn and MaybeYield or nil, yieldFn and Pass2Cpu or nil, (yieldFn ~= nil))
+            else
+                timedOut = true
+            end
+        end
+        if not seq and bothDry and not timedOut then
+            MaybeYield(false)
+            local spent2 = yieldFn and PassCpu() or (debugprofilestop and (debugprofilestop() - tSearch) or 0)
+            local remMs2 = totalBudgetMs - spent2
+            if remMs2 >= 5 then
+                waterPassUsed = true
+                local cpuBase3 = TotalCpu()
+                local function Pass3Cpu() return TotalCpu() - cpuBase3 end
+                seq, timedOut, _, isPartial = RunCrossTileAStar(instID, sKey, sp, gKey, gp, true, nil, 1.25, pass2Cap, remMs2, debugprofilestop and debugprofilestop() or tSearch, sx, sy, sz, gx, gy, yieldFn and MaybeYield or nil, yieldFn and Pass3Cpu or nil, (yieldFn ~= nil))
+            else
+                timedOut = true
+            end
+        end
     end
     if not seq then
-        LogPolySolve({ instID = instID, ok = false, reason = "no_x_path",
+        local msFail = R1(TotalCpu())
+        local rsn = timedOut and "x_timeout" or "no_x_path"
+        LogPolySolve({ instID = instID, ok = false, reason = rsn,
             sx = R1(sx), sy = R1(sy), fromZ = R1(fromZ), gx = R1(gx), gy = R1(gy), goalZ = R1(goalZ),
-            sp = sp, gp = gp, spZ = R1(sz), gpZ = R1(gz), cross = (sKey ~= gKey) })
-        return nil, "no_x_path"
+            sp = sp, gp = gp, spZ = R1(sz), gpZ = R1(gz), cross = (sKey ~= gKey), ms = msFail })
+        return nil, rsn
     end
 
     local waterInPath, roadInPath, tileChanges = 0, 0, 0
@@ -980,16 +1456,18 @@ local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, 
         if cur.tk == nxt.tk then
             local po = p * d.stride
             local cnt = d.pcnt[p]
+            local isRoadPair = (d.pa[p] == 2 and d.pa[nxt.p] == 2)
             for j = 0, cnt - 1 do
                 if d.pn[po + j + 1] == nxt.p then
                     AppendPortal(pL, pR, d, p, j, d.pcx[nxt.p], d.pcy[nxt.p])
+                    if isRoadPair then pL[#pL].road = true end
                     break
                 end
             end
         else
             local lnks = d.links and d.links[p]
             if lnks then
-                local bestEdge, bestLenSq = nil, -1
+                local bestLink, bestLenSq = nil, -1
                 local po = p * d.stride
                 local cnt = d.pcnt[p]
                 local vx, vy = d.vx, d.vy
@@ -998,7 +1476,10 @@ local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, 
                     if lnk.tk == nxt.tk and lnk.tp == nxt.p then
                         local e = lnk.e
                         local lenSq = 0
-                        if e >= 0 and e < cnt then
+                        if lnk.clip then
+                            local ex, ey = lnk.clip.x2 - lnk.clip.x1, lnk.clip.y2 - lnk.clip.y1
+                            lenSq = ex * ex + ey * ey
+                        elseif e >= 0 and e < cnt then
                             local v1 = d.pv[po + e + 1]
                             local v2 = d.pv[po + ((e + 1) % cnt) + 1]
                             local ex, ey = vx[v2] - vx[v1], vy[v2] - vy[v1]
@@ -1006,35 +1487,60 @@ local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, 
                         end
                         if lenSq > bestLenSq then
                             bestLenSq = lenSq
-                            bestEdge = e
+                            bestLink = lnk
                         end
                     end
                 end
-                if bestEdge then
-                    AppendPortal(pL, pR, d, p, bestEdge, nxt.d.pcx[nxt.p], nxt.d.pcy[nxt.p])
+                if bestLink then
+                    local isRoadPair = (d.pa[p] == 2 and nxt.d.pa[nxt.p] == 2)
+                    if bestLink.clip then
+                        -- Emit strictly clipped seam-overlap segment so FunnelPull never cuts across walls/cliffs!
+                        local c = bestLink.clip
+                        local dx, dy = nxt.d.pcx[nxt.p] - d.pcx[p], nxt.d.pcy[nxt.p] - d.pcy[p]
+                        local cross = dx * (c.y1 - c.y2) - dy * (c.x1 - c.x2)
+                        if cross >= 0 then
+                            pL[#pL + 1] = { x = c.x1, y = c.y1, z = c.z1, road = isRoadPair or nil }
+                            pR[#pR + 1] = { x = c.x2, y = c.y2, z = c.z2 }
+                        else
+                            pL[#pL + 1] = { x = c.x2, y = c.y2, z = c.z2, road = isRoadPair or nil }
+                            pR[#pR + 1] = { x = c.x1, y = c.y1, z = c.z1 }
+                        end
+                    else
+                        AppendPortal(pL, pR, d, p, bestLink.e, nxt.d.pcx[nxt.p], nxt.d.pcy[nxt.p])
+                        if isRoadPair then pL[#pL].road = true end
+                    end
                 end
             end
         end
     end
-    pL[#pL + 1] = { x = gx, y = gy, z = gz }
-    pR[#pR + 1] = { x = gx, y = gy, z = gz }
-    local pts = FunnelPull(pL, pR, sx, sy, sz, gx, gy, gz)
+    local endGX, endGY, endGZ = gx, gy, gz
+    if isPartial then
+        local lastNode = seq[#seq]
+        endGX = lastNode.d.pcx[lastNode.p]
+        endGY = lastNode.d.pcy[lastNode.p]
+        endGZ = lastNode.d.pcz[lastNode.p]
+    end
+    pL[#pL + 1] = { x = endGX, y = endGY, z = endGZ }
+    pR[#pR + 1] = { x = endGX, y = endGY, z = endGZ }
+    if yieldFn then MaybeYield(false, true) end
+    local pts = FunnelPull(pL, pR, sx, sy, sz, endGX, endGY, endGZ)
     local total = MeasureDist(pts)
     PN.lastHit = true
     local ms = debugprofilestop and R1(debugprofilestop() - t0) or 0
     local headPts = {}
     for i = 1, min(10, #pts) do headPts[i] = { wx = R1(pts[i].wx), wy = R1(pts[i].wy), wz = R1(pts[i].wz) } end
-    LogPolySolve({ instID = instID, ok = true, reason = (tileChanges > 0) and "ok_x" or "ok_t",
+    LogPolySolve({ instID = instID, ok = true, reason = isPartial and "ok_partial" or ((tileChanges > 0) and "ok_x" or "ok_t"),
         sx = R1(sx), sy = R1(sy), fromZ = R1(fromZ), gx = R1(gx), gy = R1(gy), goalZ = R1(goalZ),
         sp = sp, gp = gp, spZ = R1(sz), gpZ = R1(gz), spArea = sd.pa[sp], gpArea = gd.pa[gp],
         spInPoly = spIn, gpInPoly = gpIn, polyCount = #seq, tileChanges = tileChanges,
         waterPassUsed = waterPassUsed, waterInPath = waterInPath, roadInPath = roadInPath,
         ptsCount = #pts, dist = R1(total), ms = ms, headPts = headPts })
-    return pts, total, { polyCount = #seq, waterPassUsed = waterPassUsed, waterInPath = waterInPath, roadPolys = roadInPath, tileChanges = tileChanges }
+    return pts, total, { polyCount = #seq, waterPassUsed = waterPassUsed, waterInPath = waterInPath, roadPolys = roadInPath, tileChanges = tileChanges, partial = isPartial or nil }
 end
 
 function PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
     PN.lastHit = false
+    PN.lastReason = nil
     local t0 = debugprofilestop and debugprofilestop() or 0
 
     -- 1. Try v2 cross-tile ADT world NavMesh first when both endpoints have baked tiles
@@ -1045,6 +1551,7 @@ function PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
         if sAx and gAx and map[sAy * 64 + sAx] and map[gAy * 64 + gAx] then
             local pts, dist, meta = FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, goalZ, t0, softZ)
             if pts then return pts, dist, meta end
+            PN.lastReason = dist -- preserve "x_too_long" / "x_timeout" / "no_x_path" / "no_gp" for PathEngine!
         end
     end
 
@@ -1053,10 +1560,13 @@ function PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
     if not d or d ~= GetV1Tile(instID, gx, gy) then
         return nil
     end
+    PN.lastReason = nil
     local sp, spIn = FindPoly(d, sx, sy, fromZ, 6.0, softZ or goalZ)
     local gp, gpIn = FindPoly(d, gx, gy, goalZ, 8.0, softZ or fromZ)
     if not sp or not gp then
-        LogPolySolve({ instID = instID, ok = false, reason = (not sp) and "no_sp" or "no_gp",
+        local rsn = (not sp) and "no_sp" or "no_gp"
+        PN.lastReason = rsn
+        LogPolySolve({ instID = instID, ok = false, reason = rsn,
             sx = R1(sx), sy = R1(sy), fromZ = R1(fromZ), gx = R1(gx), gy = R1(gy), goalZ = R1(goalZ),
             sp = sp, gp = gp, spInPoly = spIn, gpInPoly = gpIn,
             spZ = sp and R1(d.pcz[sp]) or nil, gpZ = gp and R1(d.pcz[gp]) or nil })
@@ -1077,6 +1587,7 @@ function PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
         seq = RunSingleTileAStar(d, sp, gp, true)
     end
     if not seq then
+        PN.lastReason = "no_path"
         LogPolySolve({ instID = instID, ok = false, reason = "no_path",
             sx = R1(sx), sy = R1(sy), fromZ = R1(fromZ), gx = R1(gx), gy = R1(gy), goalZ = R1(goalZ),
             sp = sp, gp = gp, spZ = R1(sz), gpZ = R1(gz), spArea = d.pa[sp], gpArea = d.pa[gp],
@@ -1094,6 +1605,9 @@ function PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
         for j = 0, cnt - 1 do
             if d.pn[po + j + 1] == nxt then
                 AppendPortal(pL, pR, d, p, j, d.pcx[nxt], d.pcy[nxt])
+                if d.pa[p] == 2 and d.pa[nxt] == 2 and pL[#pL] then
+                    pL[#pL].road = true
+                end
                 break
             end
         end
@@ -1113,6 +1627,56 @@ function PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
         adtTilesN = PN.TileCount(instID),
         ptsCount = #pts, dist = R1(total), ms = ms, headPts = headPts })
     return pts, total, { polyCount = #seq, waterPassUsed = waterPassUsed, waterInPath = waterInPath }
+end
+
+-- Frame-sliced async PolyNav search (~5 ms/frame max CPU, at most 1 newly decoded tile per frame).
+-- Returns a coroutine job table when started asynchronously, or nil when completed synchronously on fast paths.
+function PN.FindAsync(instID, sx, sy, gx, gy, fromZ, goalZ, softZ, onDone, sliceBudgetMs)
+    PN.lastHit = false
+    PN.lastReason = nil
+    local map = adtTiles[instID]
+    if map then
+        local sAx, sAy = WorldToTileXY(sx, sy)
+        local gAx, gAy = WorldToTileXY(gx, gy)
+        if sAx and gAx and map[sAy * 64 + sAx] and map[gAy * 64 + gAx] then
+            -- Fast early-exit for >4200 yd walks (0 coroutine overhead!)
+            if (gx - sx) ^ 2 + (gy - sy) ^ 2 > 4200 * 4200 then
+                LogPolySolve({ instID = instID, ok = false, reason = "x_too_long",
+                    sx = R1(sx), sy = R1(sy), fromZ = R1(fromZ), gx = R1(gx), gy = R1(gy), goalZ = R1(goalZ),
+                    cross = (sAx ~= gAx or sAy ~= gAy), ms = 0 })
+                PN.lastReason = "x_too_long"
+                if onDone then onDone(nil, nil, nil, "x_too_long") end
+                return nil
+            end
+            local job = { cancelled = false, done = false }
+            job.co = coroutine.create(function()
+                local t0 = debugprofilestop and debugprofilestop() or 0
+                local pts, dist, meta = FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, goalZ, t0, softZ, sliceBudgetMs or 2.0, coroutine.yield)
+                job.done = true
+                if job.cancelled then return end
+                -- Defer callback delivery to the caller (outside coroutine.resume) so UI/event
+                -- errors or re-entrant async requests cannot break the coroutine boundary!
+                if pts then
+                    job.deliver = function()
+                        if job.cancelled then return end
+                        PN.lastReason = nil
+                        if onDone then onDone(pts, dist, meta, nil) end
+                    end
+                else
+                    job.deliver = function()
+                        if job.cancelled then return end
+                        PN.lastReason = dist
+                        if onDone then onDone(nil, nil, nil, dist) end
+                    end
+                end
+            end)
+            return job
+        end
+    end
+    -- Fallback to fast single-tile v1 capital box synchronously
+    local pts, dist, meta = PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
+    if onDone then onDone(pts, dist, meta, PN.lastReason) end
+    return nil
 end
 
 

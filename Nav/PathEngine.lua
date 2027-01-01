@@ -22,6 +22,38 @@ local nav3DContRequested = {} -- [instID] = true once continent LoadOnDemand pac
 local polyContRequested = {}  -- [instID] = true once Runepath_PolyEK/KAL has been requested
 local active3DJob = nil
 local active3DToken = 0
+local activePolyJob = nil
+local polyFrame = CreateFrame("Frame")
+polyFrame:Hide()
+polyFrame:SetScript("OnUpdate", function()
+    local job = activePolyJob
+    if not job or job.cancelled or job.done or not job.co then
+        activePolyJob = nil
+        polyFrame:Hide()
+        return
+    end
+    local ok, err = coroutine.resume(job.co)
+    if not ok then
+        activePolyJob = nil
+        polyFrame:Hide()
+        if WF.Log then WF.Log("NAV", "poly_async_err=" .. tostring(err)) end
+        if (not job.done) and job.onError then job.onError() end
+        return
+    end
+    if job.done or job.cancelled or coroutine.status(job.co) == "dead" then
+        if activePolyJob == job then
+            activePolyJob = nil
+            polyFrame:Hide()
+        end
+        -- Deliver callback OUTSIDE coroutine.resume so downstream UI errors can never trigger onError()
+        -- and wipe out a freshly computed valid 3D route!
+        if job.done and (not job.cancelled) and job.deliver then
+            local deliver = job.deliver
+            job.deliver = nil
+            deliver()
+        end
+    end
+end)
 
 -- Custom WoW Forever maps where the legacy 2D Classic fallback mesh does NOT match terrain
 local CUSTOM_FOREVER_MAPS = {
@@ -132,62 +164,133 @@ end
 
 function Path.CancelAsync()
     active3DToken = active3DToken + 1
+    if activePolyJob then
+        activePolyJob.cancelled = true
+        activePolyJob = nil
+        polyFrame:Hide()
+    end
     if active3DJob and _G.RunepathNav3D and _G.RunepathNav3D.Cancel then
         _G.RunepathNav3D.Cancel(active3DJob)
     end
     active3DJob = nil
 end
 
--- Request an asynchronous 3D multi-floor HPA* path via Runepath_Nav (0 frame stutter!)
+-- Request an asynchronous 3D multi-floor route (frame-sliced coroutine <= 5 ms/frame, 0 stutter!)
 -- Returns true if an async 3D search was started, false if unavailable (use fallback).
 function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ, opts)
     local directDist = math.sqrt((gwx - swx) ^ 2 + (gwy - swy) ^ 2)
     EnsurePolyLoaded(instID)
+
+    local function FinishFallback(polyReason)
+        -- Only shortcut < 24 yd when sightline is verified clear on a known Classic mesh (prevents cutting through walls/caves or custom Forever maps!).
+        if directDist < 24 and (not Path.Is3DReady(instID)) and not (opts and opts.mapID and CUSTOM_FOREVER_MAPS[opts.mapID]) and Path.HasWorldSight(instID, swx, swy, gwx, gwy) then
+            if onDone then
+                onDone({ { wx = swx, wy = swy, wz = fromZ }, { wx = gwx, wy = gwy, wz = fromZ } }, directDist, true, false, 0)
+            end
+            return true
+        end
+        local N3 = _G.RunepathNav3D
+        if not (N3 and N3.HasMap and N3.HasMap(instID)) then
+            -- Standalone PolyNav fallback: NEVER run synchronous legacy 2D A* on huge (>1200 yd), failed,
+            -- or uncovered ocean/boat queries (prevents micro-freezes!). Return a clean direct pointer.
+            local cPts, cDist, cComp, cFb = nil, directDist, false, 2
+            local skip2DAStar = (directDist > 1200)
+                or (polyReason == "x_too_long") or (polyReason == "x_timeout") or (polyReason == "no_x_path")
+                or (polyReason == "no_sp") or (polyReason == "no_gp") or (polyReason == "no_tile") or (polyReason == "no_path")
+                or (polyReason == nil and Path.Is3DReady(instID))
+            if (not skip2DAStar) and Path.Compute then
+                local p2, d2, comp2, fb2 = Path.Compute(instID, swx, swy, gwx, gwy, false, opts and opts.mapID)
+                if p2 and #p2 >= 2 then
+                    cPts, cDist, cComp, cFb = p2, d2, comp2, fb2 or 1
+                end
+            end
+            if not cPts then
+                local gz = (opts and opts.goalZ) or fromZ
+                cPts = { { wx = swx, wy = swy, wz = fromZ }, { wx = gwx, wy = gwy, wz = gz } }
+                cDist, cComp, cFb = directDist, false, 2
+            end
+            if onDone then onDone(cPts, cDist, cComp, false, cFb) end
+            return true
+        end
+        return false
+    end
+
     -- Try DotRecast 3D convex-polygon NavMesh first wherever covered (capitals + baked world tiles!)
-    if WF.PolyNav and WF.PolyNav.Find then
+    if WF.PolyNav and (WF.PolyNav.FindAsync or WF.PolyNav.Find) then
         local hasCov = (not WF.PolyNav.HasCoverage) or WF.PolyNav.HasCoverage(instID, swx, swy, gwx, gwy)
         if (opts and opts.isCity) or hasCov then
             local goalZ = (opts and opts.goalZ ~= nil) and opts.goalZ or nil
             local softZ = (opts and opts.softZ ~= nil) and opts.softZ or nil
-            local pPts, pDist = WF.PolyNav.Find(instID, swx, swy, gwx, gwy, fromZ, goalZ, softZ)
-            if pPts and #pPts >= 2 then
+            if WF.PolyNav.FindAsync then
                 Path.CancelAsync()
-                if onDone then
-                    onDone(pPts, pDist, true, true, 0)
+                local myToken = active3DToken
+                local function StartPoly(fz, isRetry)
+                    local job
+                    job = WF.PolyNav.FindAsync(instID, swx, swy, gwx, gwy, fz, goalZ, softZ, function(pPts, pDist, pMeta, reason)
+                        if myToken ~= active3DToken then return end
+                        if activePolyJob == job then activePolyJob = nil; polyFrame:Hide() end
+                        if (not pPts) and reason == "no_sp" and (not isRetry) and fz ~= nil then
+                            StartPoly(nil, true)
+                            return
+                        end
+                        if pPts and #pPts >= 2 then
+                            local pFb = (pMeta and pMeta.waterPassUsed) and 1 or 0
+                            if WF.NavSmooth and WF.NavSmooth.Apply and #pPts >= 3 then
+                                local isCity = (opts and opts.isCity) and true or false
+                                local smPts, smDist = WF.NavSmooth.Apply(instID, pPts, true, {
+                                    skipFunnel   = true,
+                                    maxCornerDev = isCity and 0 or 2.2,
+                                })
+                                if smPts and #smPts >= 2 then pPts, pDist = smPts, smDist end
+                            end
+                            if onDone then onDone(pPts, pDist, true, true, pFb) end
+                            return
+                        end
+                        if not FinishFallback(reason) then
+                            if onDone then onDone(nil, directDist, false, false, 2) end
+                        end
+                    end, 2.0)
+                    if job then
+                        job.onError = function()
+                            if myToken == active3DToken and onDone then
+                                onDone(nil, directDist, false, false, 2)
+                            end
+                        end
+                        activePolyJob = job
+                        polyFrame:Show()
+                    end
                 end
+                StartPoly(fromZ, false)
                 return true
+            else
+                local pPts, pDist, pMeta = WF.PolyNav.Find(instID, swx, swy, gwx, gwy, fromZ, goalZ, softZ)
+                if (not pPts) and WF.PolyNav.lastReason == "no_sp" and fromZ ~= nil then
+                    pPts, pDist, pMeta = WF.PolyNav.Find(instID, swx, swy, gwx, gwy, nil, goalZ, softZ)
+                end
+                if pPts and #pPts >= 2 then
+                    Path.CancelAsync()
+                    local pFb = (pMeta and pMeta.waterPassUsed) and 1 or 0
+                    if WF.NavSmooth and WF.NavSmooth.Apply and #pPts >= 3 then
+                        local isCity = (opts and opts.isCity) and true or false
+                        local smPts, smDist = WF.NavSmooth.Apply(instID, pPts, true, {
+                            skipFunnel   = true,
+                            maxCornerDev = isCity and 0 or 2.2,
+                        })
+                        if smPts and #smPts >= 2 then pPts, pDist = smPts, smDist end
+                    end
+                    if onDone then
+                        onDone(pPts, pDist, true, true, pFb)
+                    end
+                    return true
+                end
+                Path.CancelAsync()
+                if FinishFallback(WF.PolyNav.lastReason) then return true end
             end
         end
-    end
-    -- Only shortcut < 24 yd when sightline is verified clear (prevents cutting through walls/caves!).
-    if directDist < 24 and (not Path.Is3DReady(instID)) and Path.HasWorldSight(instID, swx, swy, gwx, gwy) then
-        Path.CancelAsync()
-        if onDone then
-            onDone({ { wx = swx, wy = swy, wz = fromZ }, { wx = gwx, wy = gwy, wz = fromZ } }, directDist, true, false, 0)
-        end
-        return true
-    end
-    local N3 = _G.RunepathNav3D
-    if not (N3 and N3.HasMap and N3.HasMap(instID)) then
-        -- Standalone PolyNav fallback when a cross-zone link is missing (e.g. elevator/portal/island):
-        -- try embedded 2D AtlasMesh first, otherwise a clean direct pointer — NEVER crash or hang!
-        Path.CancelAsync()
-        local cPts, cDist, cComp, cFb = nil, directDist, false, 2
-        if Path.Compute then
-            local p2, d2, comp2, fb2 = Path.Compute(instID, swx, swy, gwx, gwy, false)
-            if p2 and #p2 >= 2 then
-                cPts, cDist, cComp, cFb = p2, d2, comp2, fb2 or 1
-            end
-        end
-        if not cPts then
-            local gz = (opts and opts.goalZ) or fromZ
-            cPts = { { wx = swx, wy = swy, wz = fromZ }, { wx = gwx, wy = gwy, wz = gz } }
-            cDist, cComp, cFb = directDist, false, 2
-        end
-        if onDone then onDone(cPts, cDist, cComp, false, cFb) end
-        return true
     end
     Path.CancelAsync()
+    if FinishFallback(nil) then return true end
+    local N3 = _G.RunepathNav3D
     local myToken = active3DToken
     -- If player is already swimming in water, avoid penalizing water so we swim straight across to the target shore
     local inWater = (IsSwimming and IsSwimming()) and true or false
@@ -450,20 +553,6 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
     local Atlas = WF.Atlas
     local directDist = sqrt((gwx - swx) ^ 2 + (gwy - swy) ^ 2)
 
-    -- Very short distance: only shortcut straight if line of sight is verified (or no mesh data exists)
-    if directDist < 32 and (not (Atlas and Atlas.HasDataForInstance(instID)) or Path.HasWorldSight(instID, swx, swy, gwx, gwy)) then
-        if recordDiag then
-            SaveDiag({
-                reason = "too_close",
-                instID = instID,
-                tileCount = Atlas and Atlas.tileCount or 0,
-                directDist = floor(directDist),
-            })
-        end
-        local fb = (Atlas and Atlas.HasDataForInstance(instID)) and 0 or 2
-        return { { wx = swx, wy = swy }, { wx = gwx, wy = gwy } }, directDist, true, 0, fb
-    end
-
     -- Custom Forever map without 3D nav, or no Atlas mesh: do NOT draw a fake straight line across the map
     if (mapIDHint and CUSTOM_FOREVER_MAPS[mapIDHint]) or not (Atlas and Atlas.HasDataForInstance(instID)) then
         if recordDiag then
@@ -475,6 +564,19 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
             })
         end
         return nil, directDist, false, 2
+    end
+
+    -- Very short distance: only shortcut straight if line of sight is verified
+    if directDist < 32 and Path.HasWorldSight(instID, swx, swy, gwx, gwy) then
+        if recordDiag then
+            SaveDiag({
+                reason = "too_close",
+                instID = instID,
+                tileCount = Atlas and Atlas.tileCount or 0,
+                directDist = floor(directDist),
+            })
+        end
+        return { { wx = swx, wy = swy }, { wx = gwx, wy = gwy } }, directDist, true, 0
     end
 
     local sgx, sgy = Atlas.WorldToCell(swx, swy)
@@ -518,6 +620,8 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
     HeapPush(heapObj, startKey, H(sgx, sgy))
 
     local MAX_EXPAND = 4500 -- completes almost any in-zone path on 1st pass (~2ms cached)
+    local hasBlocked = WF.db and WF.db.navTelemetry and WF.db.navTelemetry.blocked and next(WF.db.navTelemetry.blocked) ~= nil
+    local blockedFn = (hasBlocked and WF.NavTelemetry and WF.NavTelemetry.GetBlockedPenalty) or nil
     local expanded = 0
     local bestNode = startKey
     local bestH = H(sgx, sgy)
@@ -562,9 +666,9 @@ function Path.Compute(instID, swx, swy, gwx, gwy, recordDiag, mapIDHint)
                         end
                         if diagOk then
                             local hazPen = 0
-                            if WF.NavTelemetry and WF.NavTelemetry.GetBlockedPenalty then
+                            if blockedFn then
                                 local nwx, nwy = Atlas.CellToWorld(nx, ny)
-                                hazPen = WF.NavTelemetry.GetBlockedPenalty(instID, nwx, nwy) or 0
+                                hazPen = blockedFn(instID, nwx, nwy) or 0
                             end
                             local tentG = curG + d[3] * (mult + hazPen)
                             local oldG = gScore[nKey]

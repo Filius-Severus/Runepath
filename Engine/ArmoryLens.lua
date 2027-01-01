@@ -910,6 +910,7 @@ local function ScanNewBagItems()
     AL.ProcessQueue()
 end
 
+local bagScanPending = false
 local bagWatcher = CreateFrame("Frame")
 bagWatcher:RegisterEvent("PLAYER_ENTERING_WORLD")
 bagWatcher:RegisterEvent("BAG_UPDATE_DELAYED")
@@ -923,9 +924,17 @@ bagWatcher:SetScript("OnEvent", function(_, event)
             end)
         end
     elseif event == "BAG_UPDATE_DELAYED" then
-        C_Timer.After(0.25, ScanNewBagItems)
+        if not bagScanPending then
+            bagScanPending = true
+            C_Timer.After(0.30, function()
+                bagScanPending = false
+                ScanNewBagItems()
+            end)
+        end
     elseif event == "PLAYER_REGEN_ENABLED" then
-        C_Timer.After(0.35, function() AL.ProcessQueue() end)
+        if #pendingQueue > 0 then
+            C_Timer.After(0.35, function() AL.ProcessQueue() end)
+        end
     end
 end)
 
@@ -1122,6 +1131,7 @@ local function EnsureBagHooks()
     end
 end
 
+local arrowRefreshPending = false
 local equipWatcher = CreateFrame("Frame")
 equipWatcher:RegisterEvent("PLAYER_ENTERING_WORLD")
 equipWatcher:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
@@ -1136,9 +1146,21 @@ equipWatcher:SetScript("OnEvent", function(_, event)
     elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_TALENT_UPDATE" then
         if event == "PLAYER_TALENT_UPDATE" then InvalidateTalentCache() end
         ClearUpgradeCache()
-        C_Timer.After(0.15, AL.RefreshBagArrows)
+        if not arrowRefreshPending then
+            arrowRefreshPending = true
+            C_Timer.After(0.20, function()
+                arrowRefreshPending = false
+                AL.RefreshBagArrows()
+            end)
+        end
     elseif event == "BAG_UPDATE_DELAYED" then
-        C_Timer.After(0.15, AL.RefreshBagArrows)
+        if not arrowRefreshPending then
+            arrowRefreshPending = true
+            C_Timer.After(0.20, function()
+                arrowRefreshPending = false
+                AL.RefreshBagArrows()
+            end)
+        end
     end
 end)
 

@@ -234,11 +234,19 @@ for i = 1, MAX_MM_SPAWNS do
         if mouseBtn == "LeftButton" and WF.Nav then
             local st = self._step
             if st.kind == "objective" and st.questID and WF.Engine and WF.Engine.IsOnQuest and WF.Engine.IsOnQuest(st.questID)
-                and WF.Router and WF.Router.SetLiveFocusQuest then
+                and WF.Router and WF.Router.SetLiveFocusQuest and not (WF.db and WF.db.routePaused) then
                 if WF.Nav.manualTarget then WF.Nav.ClearManualTarget() end
                 WF.Router.SetLiveFocusQuest(st.questID)
             else
-                WF.Nav.SetManualTarget(st)
+                if WF.db and WF.db.routePaused and WF.Places and WF.Places.BeginTempTravel then
+                    WF.Places.BeginTempTravel()
+                    if WF.Places.SaveTempTravel then WF.Places.SaveTempTravel(st) end
+                end
+                if WF.Services and WF.Services.GoToPoint then
+                    WF.Services.GoToPoint(st, false, false)
+                else
+                    WF.Nav.SetManualTarget(st)
+                end
             end
             if WF.GuideFrame then WF.GuideFrame.Refresh() end
         end
@@ -273,11 +281,19 @@ for i = 1, MAX_MM_PINS do
         if mouseBtn == "LeftButton" and WF.Nav then
             local st = self._step
             if st.kind == "objective" and st.questID and WF.Engine and WF.Engine.IsOnQuest and WF.Engine.IsOnQuest(st.questID)
-                and WF.Router and WF.Router.SetLiveFocusQuest then
+                and WF.Router and WF.Router.SetLiveFocusQuest and not (WF.db and WF.db.routePaused) then
                 if WF.Nav.manualTarget then WF.Nav.ClearManualTarget() end
                 WF.Router.SetLiveFocusQuest(st.questID)
             else
-                WF.Nav.SetManualTarget(st)
+                if WF.db and WF.db.routePaused and WF.Places and WF.Places.BeginTempTravel then
+                    WF.Places.BeginTempTravel()
+                    if WF.Places.SaveTempTravel then WF.Places.SaveTempTravel(st) end
+                end
+                if WF.Services and WF.Services.GoToPoint then
+                    WF.Services.GoToPoint(st, false, false)
+                else
+                    WF.Nav.SetManualTarget(st)
+                end
             end
             if WF.GuideFrame then WF.GuideFrame.Refresh() end
             WF.Print(WF.L("Guiding to: |cFFFFFFFF", "Llevándote a: |cFFFFFFFF") .. tostring(st.title) .. "|r")
@@ -351,6 +367,64 @@ local edgeArrow = overlay:CreateTexture(nil, "OVERLAY", nil, 2)
 edgeArrow:SetTexture(TEX_CHEVRON)
 edgeArrow:SetSize(10, 10)
 edgeArrow:Hide()
+
+-- Compact transition markers on the minimap (climb / drop / ferry / elevator / portal)
+-- Packed into a single table to stay well below Lua 5.1's 60-upvalue limit per closure!
+local TRANS = {
+    max = 4,
+    markers = {},
+    meta = {
+        climb    = { glyph = "^", r = 0.35, g = 0.85, b = 1.00, en = "Climb / Ramp ahead",     es = "Subida / Rampa" },
+        drop     = { glyph = "v", r = 1.00, g = 0.62, b = 0.22, en = "Drop / Descent ahead",   es = "Bajada / Desnivel" },
+        boat     = { glyph = "F", r = 0.30, g = 0.78, b = 1.00, en = "Boat / Ferry dock",      es = "Muelle / Ferry" },
+        zeppelin = { glyph = "Z", r = 0.95, g = 0.45, b = 0.35, en = "Zeppelin tower",         es = "Torre de zepelín" },
+        elevator = { glyph = "E", r = 1.00, g = 0.84, b = 0.30, en = "Elevator",               es = "Ascensor" },
+        portal   = { glyph = "P", r = 0.82, g = 0.48, b = 1.00, en = "Portal",                 es = "Portal" },
+    },
+}
+for i = 1, TRANS.max do
+    local tb = CreateFrame("Frame", nil, overlay)
+    tb:SetSize(14, 14)
+    tb:EnableMouse(true)
+    tb:SetFrameLevel(overlay:GetFrameLevel() + 26)
+    tb:SetScript("OnEnter", function(self)
+        local m = self._meta
+        if not m then return end
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine(WF.L(m.en, m.es), m.r, m.g, m.b)
+        if self._detail and self._detail ~= "" then
+            GameTooltip:AddLine(self._detail, 0.90, 0.92, 0.95, true)
+        end
+        GameTooltip:Show()
+    end)
+    tb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    tb:Hide()
+
+    local tring = tb:CreateTexture(nil, "ARTWORK", nil, 0)
+    tring:SetTexture(TEX_ORB)
+    tring:SetSize(14, 14)
+    tring:SetPoint("CENTER")
+
+    local tbg = tb:CreateTexture(nil, "ARTWORK", nil, 1)
+    tbg:SetTexture(TEX_ORB)
+    tbg:SetSize(11, 11)
+    tbg:SetVertexColor(0.05, 0.06, 0.09, 0.95)
+    tbg:SetPoint("CENTER")
+
+    local ttxt = tb:CreateFontString(nil, "OVERLAY")
+    ttxt:SetFont("Fonts\\FRIZQT__.TTF", 8, "OUTLINE")
+    ttxt:SetPoint("CENTER", 0, 0)
+
+    TRANS.markers[i] = { btn = tb, ring = tring, txt = ttxt }
+end
+
+local function HideTransMarkers()
+    for i = 1, TRANS.max do
+        TRANS.markers[i].btn._meta = nil
+        TRANS.markers[i].btn._detail = nil
+        TRANS.markers[i].btn:Hide()
+    end
+end
 
 -- Pre-projected world-yard cache for Atlas Lens minimap markers & micro-spawns
 local cachedMapID = nil
@@ -447,6 +521,7 @@ local function HideAll()
     HideRibbon()
     HideEndpoint()
     HideLens()
+    HideTransMarkers()
 end
 
 local function IsInsideMinimap(x, y, halfW, halfH, isSq)
@@ -805,10 +880,11 @@ overlay:SetScript("OnUpdate", function(_, dt)
     if showRouteLine then
         local effStyle = isDirectLike and "diamond" or ((isAtlas and style == "ribbon") and "dash" or style)
         local lineAlpha = isDegraded3D and 0.72 or 0.92
-        local sizeMul = isDirectLike and 0.70 or (isAtlas and 0.85 or (isDegraded3D and 0.95 or 1.0))
-        local spaceMul = isDirectLike and 1.60 or (isAtlas and 1.25 or (isDegraded3D and 1.25 or 1.0))
-        local baseAlpha = isDirectLike and 0.42 or (isAtlas and 0.62 or (isDegraded3D and 0.72 or 1.0))
-        local animateWave = (not isDirectLike)
+        local sizeMul = isDirectLike and 0.85 or (isAtlas and 0.85 or (isDegraded3D and 0.95 or 1.0))
+        local spaceMul = isDirectLike and 1.40 or (isAtlas and 1.25 or (isDegraded3D and 1.25 or 1.0))
+        local baseAlpha = isDirectLike and 0.62 or (isAtlas and 0.62 or (isDegraded3D and 0.72 or 1.0))
+        local animateWave = true
+        local flowSpeed = isDirectLike and 16 or 24
 
         if effStyle == "ribbon" then
             HideMarkers()
@@ -947,7 +1023,7 @@ overlay:SetScript("OnUpdate", function(_, dt)
 
             local spacing = math.max(baseSpacing, totalVisPx / math.max(1, MAX_MARKERS - 1))
             if animateWave then
-                flowPhase = (flowPhase + stepDt * 20) % spacing
+                flowPhase = (flowPhase + stepDt * flowSpeed) % spacing
             else
                 flowPhase = 0
             end
@@ -999,6 +1075,65 @@ overlay:SetScript("OnUpdate", function(_, dt)
     else
         HideMarkers()
         HideRibbon()
+    end
+
+    -- =========================================================================
+    -- 2b. Compact Transition Markers (Climb / Drop / Boat / Elevator / Portal)
+    -- =========================================================================
+    local tmIdx = 0
+    if showRouteLine and pts and #pts >= 2 then
+        local lastPlacedX, lastPlacedY = nil, nil
+        for i = 1, #pts - 1 do
+            if tmIdx >= TRANS.max then break end
+            local a, b = pts[i], pts[i + 1]
+            if a.wz and b.wz then
+                local dz = b.wz - a.wz
+                local adz = math.abs(dz)
+                local segLen = math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2)
+                local isJump = a.jump and adz >= 10
+                local isSteep = (adz >= 12) and (segLen <= 1 or (adz / segLen) >= 0.48)
+                if isJump or isSteep then
+                    local mx, my = WorldToPx(a.wx, a.wy)
+                    local dPlSq = mx * mx + my * my
+                    local dGlSq = (mx - gx) ^ 2 + (my - gy) ^ 2
+                    local tooClosePrev = lastPlacedX and (((mx - lastPlacedX) ^ 2 + (my - lastPlacedY) ^ 2) < 484)
+                    if not tooClosePrev and dPlSq >= 196 and dGlSq >= 324 and IsInsideMinimap(mx, my, halfW, halfH, isSq) then
+                        local kind = (dz > 0) and "climb" or "drop"
+                        local meta = TRANS.meta[kind]
+                        tmIdx = tmIdx + 1
+                        local tm = TRANS.markers[tmIdx]
+                        tm.btn._meta = meta
+                        tm.btn._detail = string.format("%+.0f yd", dz)
+                        tm.btn:ClearAllPoints()
+                        tm.btn:SetPoint("CENTER", overlay, "CENTER", mx, my)
+                        tm.ring:SetVertexColor(meta.r, meta.g, meta.b, 0.95)
+                        tm.txt:SetText(meta.glyph)
+                        tm.txt:SetTextColor(meta.r, meta.g, meta.b, 1.0)
+                        tm.btn:Show()
+                        lastPlacedX, lastPlacedY = mx, my
+                    end
+                end
+            end
+        end
+    end
+    if tmIdx < TRANS.max and t and t.kind == "service" and t.service and TRANS.meta[t.service]
+        and IsInsideMinimap(gx, gy, halfW, halfH, isSq) then
+        local meta = TRANS.meta[t.service]
+        tmIdx = tmIdx + 1
+        local tm = TRANS.markers[tmIdx]
+        tm.btn._meta = meta
+        tm.btn._detail = t.npcName or t.title or ""
+        tm.btn:ClearAllPoints()
+        tm.btn:SetPoint("CENTER", overlay, "CENTER", gx, gy + 13)
+        tm.ring:SetVertexColor(meta.r, meta.g, meta.b, 0.98)
+        tm.txt:SetText(meta.glyph)
+        tm.txt:SetTextColor(meta.r, meta.g, meta.b, 1.0)
+        tm.btn:Show()
+    end
+    for i = tmIdx + 1, TRANS.max do
+        TRANS.markers[i].btn._meta = nil
+        TRANS.markers[i].btn._detail = nil
+        TRANS.markers[i].btn:Hide()
     end
 
     -- =========================================================================

@@ -1274,7 +1274,44 @@ local function InspectUnitForDanger(unit)
     end
 end
 
-local pendingRefresh = false
+local lastStructSig = nil
+local lastCountSig  = nil
+
+local function GetQuestLogSignatures()
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then
+        return nil, nil
+    end
+    local num = C_QuestLog.GetNumQuestLogEntries() or 0
+    local sParts, cParts = {}, {}
+    local getObj = C_QuestLog.GetQuestObjectives
+    local isCompFn = C_QuestLog.IsComplete
+    for i = 1, num do
+        local info = C_QuestLog.GetInfo(i)
+        if info and not info.isHeader and not info.isHidden and info.questID and not WF.IsSecret(info.questID) then
+            local qId = info.questID
+            local comp = (isCompFn and isCompFn(qId)) and "1" or "0"
+            local oFin, oTxt = "", ""
+            if getObj then
+                local objs = getObj(qId)
+                if type(objs) == "table" then
+                    for j = 1, #objs do
+                        local o = objs[j]
+                        if o then
+                            oFin = oFin .. (o.finished and "1" or "0")
+                            oTxt = oTxt .. "|" .. tostring(o.numFulfilled or o.text or "")
+                        end
+                    end
+                end
+            end
+            sParts[#sParts + 1] = qId .. ":" .. comp .. ":" .. oFin
+            cParts[#cParts + 1] = qId .. ":" .. comp .. oTxt
+        end
+    end
+    return table.concat(sParts, ";"), table.concat(cParts, ";")
+end
+
+local pendingRefresh   = false
+local pendingFullState = false
 watcher:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_TARGET_CHANGED" then
         InspectUnitForDanger("target")
@@ -1283,18 +1320,35 @@ watcher:SetScript("OnEvent", function(_, event)
         InspectUnitForDanger("mouseover")
         return
     elseif event == "ZONE_CHANGED_NEW_AREA" then
+        pendingFullState = true
         WF.Emit("ZONE_CHANGED")
     elseif event == "SKILL_LINES_CHANGED" or event == "TRADE_SKILL_LIST_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
         Engine.InvalidateProfessions()
+        pendingFullState = true
         if event == "PLAYER_ENTERING_WORLD" then
+            lastStructSig, lastCountSig = GetQuestLogSignatures()
             WF.Emit("STATE_CHANGED")
         end
+    elseif event ~= "QUEST_LOG_UPDATE" and event ~= "QUEST_POI_UPDATE" and event ~= "BAG_UPDATE_DELAYED" then
+        pendingFullState = true
     end
     if not pendingRefresh then
         pendingRefresh = true
         C_Timer.After(0.35, function()
             pendingRefresh = false
-            WF.Emit("STATE_CHANGED")
+            local forceFull = pendingFullState
+            pendingFullState = false
+            local sSig, cSig = GetQuestLogSignatures()
+            if forceFull or sSig == nil or sSig ~= lastStructSig then
+                lastStructSig = sSig
+                lastCountSig  = cSig
+                WF.Emit("STATE_CHANGED")
+            elseif cSig ~= lastCountSig then
+                -- Mid-quest progress (e.g. 3/8 -> 4/8 mob kill): refresh UI counters in <0.5 ms
+                -- without triggering a 95 ms Router.Rebuild() + 43-zone Orchestrator cascade!
+                lastCountSig = cSig
+                WF.Emit("QUEST_PROGRESS_TICK")
+            end
         end)
     end
 end)

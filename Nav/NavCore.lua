@@ -107,7 +107,7 @@ local trackedZInst = nil
 local lastOutdoors = nil
 local lastPlayerWX, lastPlayerWY = nil, nil
 local lastRecomputeAt = -100
-local lastFailWX, lastFailWY, lastFailZ = nil, nil, nil
+local retryState = { wx = nil, wy = nil, z = nil, fwx = nil, fwy = nil, fz = nil }
 local offMeshConn = nil   -- temporary re-entry target { wx, wy, wz } when far off-route and 3D Find returns nil
 local forceRecompute = false
 local loggedFirstProv = false
@@ -148,7 +148,7 @@ local floorDiffSince = nil
 
 function Nav.RequestRecompute()
     forceRecompute = true
-    lastFailWX, lastFailWY, lastFailZ = nil, nil, nil
+    retryState.wx, retryState.wy, retryState.z = nil, nil, nil
     failCount = 0
 end
 
@@ -167,7 +167,8 @@ local function ResetRouteState()
     failCount = 0
     provWaitSince = nil
     lastProvTryAt = -100
-    lastFailWX, lastFailWY, lastFailZ = nil, nil, nil
+    retryState.wx, retryState.wy, retryState.z = nil, nil, nil
+    retryState.fwx, retryState.fwy, retryState.fz = nil, nil, nil
     offMeshConn = nil
     awaySince = nil
     floorDiffSince = nil
@@ -335,15 +336,15 @@ local function ProjectOntoCorridor(px, py, curZ, route, minSeg, use3D, zTol)
                 bBothZ, bSlopeZ = bothZ, slopeZ
             end
         end
-        return bSeg, bT, bDistSq, bPX, bPY, bPZ, bBothZ, bSlopeZ
+        return bSeg, bT, bDistSq, bPX, bPY, bPZ, bBothZ, bSlopeZ, bScore
     end
 
     local winEnd = math.min(n - 1, startIdx + 24)
-    local bestSeg, bestT, bestDistSq, bestPX, bestPY, bestPZ, bestBothZ
-    bestSeg, bestT, bestDistSq, bestPX, bestPY, bestPZ, bestBothZ, bestSlopeZ = ScanRange(startIdx, winEnd)
-    if winEnd < (n - 1) and bestDistSq > 900 then
-        local fSeg, fT, fDistSq, fPX, fPY, fPZ, fBothZ, fSlopeZ = ScanRange(winEnd + 1, n - 1)
-        if fDistSq + 16 < bestDistSq then
+    local bestSeg, bestT, bestDistSq, bestPX, bestPY, bestPZ, bestBothZ, bestScore
+    bestSeg, bestT, bestDistSq, bestPX, bestPY, bestPZ, bestBothZ, bestSlopeZ, bestScore = ScanRange(startIdx, winEnd)
+    if winEnd < (n - 1) and bestDistSq > (use3D and 900 or 225) then
+        local fSeg, fT, fDistSq, fPX, fPY, fPZ, fBothZ, fSlopeZ, fScore = ScanRange(winEnd + 1, n - 1)
+        if fScore + 16 < bestScore then
             bestSeg, bestT, bestDistSq, bestPX, bestPY, bestPZ, bestBothZ, bestSlopeZ =
                 fSeg, fT, fDistSq, fPX, fPY, fPZ, fBothZ, fSlopeZ
         end
@@ -461,11 +462,13 @@ driver:SetScript("OnUpdate", function(_, dt)
 
     local t = Nav.target
     if not (t and t.mapID and t.x and t.y) or (IsInInstance and select(1, IsInInstance())) then
+        local hadPoly = (Nav.polyline ~= nil)
         Nav.distance = nil
         Nav.angle    = nil
         Nav.polyline = nil
         Nav.arrived  = false
         Nav.sameMap  = false
+        if hadPoly then BumpRev() end
         return
     end
 
@@ -536,7 +539,11 @@ driver:SetScript("OnUpdate", function(_, dt)
         if type(hintZ) == "number" and (liveFloorZ == nil or math.abs(hintZ - liveFloorZ) > 12) then
             liveFloorZ = hintZ
             trackedZ = hintZ
-            isMultiFloor = true
+            -- Preserve multi-floor flag inside cities or when SampleFloor actually saw stacked geometry;
+            -- avoid forcing tight 7 yd multi-floor checks on single-surface outdoor hills.
+            if isCity then
+                isMultiFloor = true
+            end
         end
     end
     if not cachedTargetInst then
@@ -556,7 +563,9 @@ driver:SetScript("OnUpdate", function(_, dt)
             progressT = 0
             lastSliceKey = nil
             is3DPath = true
+            local prevPoly = Nav.polyline
             Nav.polyline = spts
+            if prevPoly ~= spts then BumpRev() end
             local rem = 0
             for i = 1, #spts - 1 do
                 local a, b = spts[i], spts[i + 1]
@@ -588,13 +597,13 @@ driver:SetScript("OnUpdate", function(_, dt)
             Nav.angle   = rel
             Nav.arrived = (isFinalLeg and sameInst and directDist <= 14) or false
             Nav.sameMap = (pMap == t.mapID)
-            if proxAcc >= 1.8 then
+            if proxAcc >= 3.5 then
                 proxAcc = 0
                 local movedSq = (lastProxWX and lastProxWY) and ((pwx - lastProxWX) ^ 2 + (pwy - lastProxWY) ^ 2) or 99999
-                if movedSq >= 3025 and not Nav.manualTarget and WF.Router and WF.Router.activeMapID == pMap
+                if movedSq >= 12100 and not Nav.manualTarget and WF.Router and WF.Router.activeMapID == pMap
                     and WF.Router.steps and #WF.Router.steps >= 2 then
                     lastProxWX, lastProxWY = pwx, pwy
-                    WF.Router.Rebuild()
+                    WF.Router.Rebuild(false, false, true)
                 end
             end
             return
@@ -602,11 +611,13 @@ driver:SetScript("OnUpdate", function(_, dt)
     end
 
     if not (pInst and pwx and pwy and tInst and twx and twy and pInst == tInst) then
+        local hadPoly = (Nav.polyline ~= nil)
         Nav.distance = nil
         Nav.angle    = nil
         Nav.polyline = nil
         Nav.arrived  = false
         Nav.sameMap  = (pMap == t.mapID)
+        if hadPoly then BumpRev() end
         return
     end
 
@@ -683,20 +694,67 @@ driver:SetScript("OnUpdate", function(_, dt)
         return
     end
 
-    local needRecompute = forceRecompute
-    if forceRecompute then
-        forceRecompute = false
+    local uSpd = (GetUnitSpeed and GetUnitSpeed("player")) or 0
+    if WF.IsSecret and WF.IsSecret(uSpd) then uSpd = 0 end
+    local fastMove = (IsMounted and IsMounted()) or uSpd >= 9.0 or velSpd >= 9.0
+    -- Detect moving transports (boats, zeppelins, trams, elevators): world coords move while relative unit speed is ~0!
+    if (not falling) and (not isSwim) and uSpd < 1.5 and velSpd >= 4.0 then
+        if not retryState.tSince then retryState.tSince = now end
+        local needWait = (velSpd >= 6.0) and 0.35 or 0.8
+        if (now - retryState.tSince) >= needWait then retryState.onTransport = true end
+    elseif velSpd < 2.0 or uSpd >= 2.0 or falling then
+        retryState.tSince = nil
+        retryState.onTransport = false
     end
-    if asyncInFlight and (now - asyncStartedAt) > 4.0 then
+    if retryState.onTransport or (isSwim and liveFloorZ == nil) then
+        if asyncInFlight and WF.PathEngine and WF.PathEngine.CancelAsync then WF.PathEngine.CancelAsync() end
+        asyncInFlight = false
+        fullRoute = nil
+        offMeshConn = nil
+        progressSeg = 1
+        progressT = 0
+        lastSliceKey = nil
+        is3DPath = false
+        pathComplete = false
+        if Nav.polyline and #Nav.polyline == 2 then
+            local moved = math.abs(Nav.polyline[1].wx - pwx) + math.abs(Nav.polyline[1].wy - pwy)
+            Nav.polyline[1].wx, Nav.polyline[1].wy = pwx, pwy
+            Nav.polyline[2].wx, Nav.polyline[2].wy = twx, twy
+            if moved >= 1 then BumpRev() end
+        else
+            Nav.polyline = { { wx = pwx, wy = pwy }, { wx = twx, wy = twy } }
+            BumpRev()
+        end
+        local trDist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
+        SetRouteState("direct", true, 2, false, trDist)
+        Nav.distance = trDist
+        local dx, dy = twx - pwx, twy - pwy
+        local facing = GetPlayerFacing and GetPlayerFacing() or 0
+        if WF.IsSecret(facing) then facing = 0 end
+        local rel = math.atan2(dy, dx) - facing
+        while rel > math.pi do rel = rel - TWO_PI end
+        while rel < -math.pi do rel = rel + TWO_PI end
+        Nav.angle = rel
+        Nav.arrived = (trDist <= 14)
+        Nav.sameMap = (pMap == t.mapID)
+        return
+    end
+
+    local needRecompute = forceRecompute
+    if asyncInFlight and (now - asyncStartedAt) > 12.0 then
+        if WF.PathEngine and WF.PathEngine.CancelAsync then WF.PathEngine.CancelAsync() end
         asyncInFlight = false
         reqGen = reqGen + 1 -- invalidate any slow stale callback still in flight!
     end
     if not asyncInFlight then
+        if forceRecompute then
+            forceRecompute = false
+        end
         if fullRoute == nil or #fullRoute < 2 then
             local provActive = (Nav.routeKind == "computing" or Nav.routeKind == "direct") and isProvisional
             -- Exponential backoff on unreachable targets: 1.5 -> 3 -> 6 -> 12 s (reset on >= 12 yd move!)
-            if lastFailWX and lastFailWY then
-                local movedFromFailSq = (pwx - lastFailWX) ^ 2 + (pwy - lastFailWY) ^ 2
+            if retryState.wx and retryState.wy then
+                local movedFromFailSq = (pwx - retryState.wx) ^ 2 + (pwy - retryState.wy) ^ 2
                 local backoff = provActive and 0.6 or math.min(12.0, 1.5 * (2 ^ math.min(3, math.max(0, failCount - 1))))
                 if movedFromFailSq >= 144 and (now - lastRecomputeAt) >= 0.6 then
                     if not provActive then failCount = 0 end
@@ -715,7 +773,7 @@ driver:SetScript("OnUpdate", function(_, dt)
     local curOffDistSq = 0
     local curProjX, curProjY, curProjZ = pwx, pwy, trackedZ
     local curBothZ = false
-    local curSegSlopeZ
+    local curSegSlopeZ = 0
     local segFloorZ = trackedZ
 
     if not needRecompute and fullRoute and #fullRoute >= 2 then
@@ -731,15 +789,14 @@ driver:SetScript("OnUpdate", function(_, dt)
         curBothZ, curSegSlopeZ = bothZ, slopeZ or 0
         if not segFloorZ then segFloorZ = projZ end
 
-        -- 2. Advance progress monotonically along fullRoute (never snap back across already-walked segments!)
-        if offDistSq <= 625 then
-            if bestSeg > progressSeg or (bestSeg == progressSeg and bestT > progressT) then
-                progressSeg = bestSeg
-                progressT = bestT
-            elseif bestSeg == progressSeg and bestT < progressT - 0.15 and (projX - pwx) ^ 2 + (projY - pwy) ^ 2 <= 100 then
-                -- Allow gentle slight back-step within the same segment if player truly backed up on the path
-                progressT = bestT
-            end
+        -- 2. Advance progress monotonically along fullRoute (never snap back across already-walked segments,
+        --    and NEVER freeze forward advancement when cutting > 25 yd across open terrain!).
+        if bestSeg > progressSeg or (bestSeg == progressSeg and bestT > progressT) then
+            progressSeg = bestSeg
+            progressT = bestT
+        elseif offDistSq <= 625 and bestSeg == progressSeg and bestT < progressT - 0.15 and (projX - pwx) ^ 2 + (projY - pwy) ^ 2 <= 100 then
+            -- Allow gentle slight back-step within the same segment if player truly backed up on the path
+            progressT = bestT
         end
 
         -- 3. Vector-Intent Forward Slide (0 ms CPU — no A* recompute!): if player takes a shortcut
@@ -814,7 +871,17 @@ driver:SetScript("OnUpdate", function(_, dt)
             local sKey = progressSeg .. ":" .. math.floor((progressT * segLen) + 0.5)
             if sKey ~= lastSliceKey or not Nav.polyline then
                 lastSliceKey = sKey
-                local slice, rem = BuildAheadPolyline(fullRoute, progressSeg, progressT, curProjX, curProjY, curProjZ)
+                local ax, ay, az = curProjX, curProjY, curProjZ
+                -- Keep anchor synced strictly to (progressSeg, progressT) when projection was ignored/behind
+                if (not didSightCut) and (bestSeg ~= progressSeg or bestT ~= progressT) and aPt and bPt then
+                    ax = aPt.wx + progressT * (bPt.wx - aPt.wx)
+                    ay = aPt.wy + progressT * (bPt.wy - aPt.wy)
+                    az = (aPt.wz and bPt.wz) and (aPt.wz + progressT * (bPt.wz - aPt.wz)) or (aPt.wz or bPt.wz)
+                end
+                local slice, rem = BuildAheadPolyline(fullRoute, progressSeg, progressT, ax, ay, az)
+                if didSightCut then
+                    rem = (rem or 0) + math.sqrt((ax - pwx) ^ 2 + (ay - pwy) ^ 2)
+                end
                 Nav.polyline = slice
                 Nav.distance = rem
                 BumpRev()
@@ -828,11 +895,12 @@ driver:SetScript("OnUpdate", function(_, dt)
         local s2d = math.sqrt(s2x * s2x + s2y * s2y)
         local onRampSeg = (curSegSlopeZ >= 3.0)
         local headingAway = false
+        local awayMinOffSq = fastMove and 324 or 49
         if (not didSightCut) and (not onRampSeg or offDistSq >= 225)
-            and velSpd >= 3.0 and s2d > 1 and offDistSq >= 49 then -- >= 7 yd moving away on flat streets
+            and velSpd >= 3.0 and s2d > 1 and offDistSq >= awayMinOffSq then
             local moveAlign = (s2x * (velX / velSpd) + s2y * (velY / velSpd)) / s2d
             local awayThresh = (offDistSq >= 144) and 0.25 or 0.0
-            local awayDelay  = (offDistSq >= 144) and 0.85 or 0.45
+            local awayDelay  = fastMove and 1.2 or ((offDistSq >= 144) and 0.85 or 0.45)
             if moveAlign < awayThresh then
                 if not awaySince then awaySince = now end
                 if (now - awaySince) >= awayDelay then
@@ -849,38 +917,63 @@ driver:SetScript("OnUpdate", function(_, dt)
         -- fire ONLY on truly stacked multi-floor cells (never on single-surface mountain slopes!),
         -- require BOTH segment endpoints to carry real Z, allow extra headroom on ramps, and wait >= 0.55 s.
         local floorTol = onRampSeg and math.max(7.0, curSegSlopeZ + 3.0) or 7.0
-        local isFloorDiff = is3DPath and isMultiFloor and curBothZ and (liveFloorZ ~= nil) and (curProjZ ~= nil)
-            and (math.abs(liveFloorZ - curProjZ) > floorTol)
+        local ledgeTol = onRampSeg and math.max(12.0, curSegSlopeZ + 5.0) or 10.5
+        local hasZPair = is3DPath and isMultiFloor and curBothZ and (liveFloorZ ~= nil) and (curProjZ ~= nil)
+        local zGapNow = hasZPair and math.abs(liveFloorZ - curProjZ) or 0
+        -- Multi-floor cities keep tight 7 yd tolerance; single-surface outdoors recomputes only on real
+        -- cliff/ledge snaps (> 10.5 yd) and ignores stationary slope wobble via floorRecompWX/WY.
+        local outdoorLedge = (not isMultiFloor) and is3DPath and curBothZ and (liveFloorZ ~= nil) and (curProjZ ~= nil)
+            and (math.abs(liveFloorZ - curProjZ) > ledgeTol)
+        local isFloorDiff = (hasZPair and zGapNow > floorTol) or outdoorLedge
         local floorChanged = false
-        if isFloorDiff then
+        local nearLastFloorRecomp = (retryState.fwx and retryState.fwy)
+            and (((pwx - retryState.fwx) ^ 2 + (pwy - retryState.fwy) ^ 2) < 16)
+            and (retryState.fz == nil or liveFloorZ == nil or math.abs(liveFloorZ - retryState.fz) <= 6.0)
+        if isFloorDiff and (not nearLastFloorRecomp or isMultiFloor) then
             if not floorDiffSince then floorDiffSince = now end
-            if (now - floorDiffSince) >= 0.55 then
+            if (now - floorDiffSince) >= (fastMove and 1.0 or 0.55) then
                 floorChanged = true
             end
         else
             floorDiffSince = nil
         end
 
-        -- Single-surface outdoor roads tighten stray recompute to 11 yd (121) so the path stays glued to you;
+        -- Single-surface outdoor roads tighten stray recompute to 11 yd on foot (19 yd mounted to stay silky);
         -- stacked multi-floor cities keep 15 yd (225) to preserve hairpin ramp stability.
-        local straySq = isMultiFloor and 225 or 121
+        local straySq = isMultiFloor and 225 or (fastMove and 361 or 121)
         local offTooFar = (not didSightCut) and (offDistSq > straySq)
-        local minGap = floorChanged and 0.55 or 0.65
-        local movedFailSq = (lastFailWX and lastFailWY) and ((pwx - lastFailWX) ^ 2 + (pwy - lastFailWY) ^ 2) or math.huge
-        local failZChanged = (lastFailZ ~= nil and liveFloorZ ~= nil and math.abs(liveFloorZ - lastFailZ) > 6.0)
-        local failBackoff = math.min(12.0, 2.2 * (2 ^ math.min(3, math.max(0, failCount - 1))))
-        local failRetryOk = (not lastFailWX or not lastFailWY)
-            or (movedFailSq >= 144)
+        local minGap = fastMove and 1.4 or (floorChanged and 0.55 or 0.65)
+        local movedFailSq = (retryState.wx and retryState.wy) and ((pwx - retryState.wx) ^ 2 + (pwy - retryState.wy) ^ 2) or math.huge
+        local distSqTgt = (tInst == pInst and twx and twy) and ((twx - pwx) ^ 2 + (twy - pwy) ^ 2) or 0
+        local straightLong = (distSqTgt > 4200 * 4200)
+        -- Frame-sliced async PolyNav has zero main-thread freeze, so recover fast from cold/transient direct fallbacks!
+        local farUnreach = (not is3DPath) and (failCount >= 1) and (distSqTgt > 1200 * 1200)
+        local failBackoff = straightLong and 15.0
+            or (farUnreach and math.min(10.0, 3.0 * (2 ^ math.min(2, failCount - 1))))
+            or math.min(8.0, 1.8 * (2 ^ math.min(2, math.max(0, failCount - 1))))
+        local failZChanged = (retryState.z ~= nil and liveFloorZ ~= nil
+            and math.abs(liveFloorZ - retryState.z) > ((straightLong or farUnreach) and 12.0 or 6.0)
+            and (now - lastRecomputeAt) >= math.min(3.5, failBackoff))
+        local failMoveSq = straightLong and (120 * 120)
+            or (farUnreach and (60 * 60)
+            or ((failCount >= 2 or retryState.isDirectFb) and (45 * 45)
+            or (fastMove and (35 * 35) or 144)))
+        local failRetryOk = (not retryState.wx or not retryState.wy)
+            or (movedFailSq >= failMoveSq)
             or failZChanged
             or ((now - lastRecomputeAt) >= failBackoff)
         if (offTooFar or headingAway or floorChanged) and failRetryOk and (now - lastRecomputeAt) >= minGap and not asyncInFlight then
+            if floorChanged and not isMultiFloor then
+                retryState.fwx, retryState.fwy, retryState.fz = pwx, pwy, liveFloorZ
+            end
             awaySince = nil
             floorDiffSince = nil
             needRecompute = true
         elseif not pathComplete and not asyncInFlight and failRetryOk and (now - lastRecomputeAt) >= minGap then
             -- Never bypass backoff on a non-3D fallback whose endpoint sits < 160 yd away (prevents 12.5 Hz A* loops!).
+            -- Allow retrying a 2-point direct fallback as soon as player moves >= failMoveSq (45-60 yd).
             local nearEnd = is3DPath and (((fullRoute[#fullRoute].wx - pwx) ^ 2 + (fullRoute[#fullRoute].wy - pwy) ^ 2) < 160 * 160)
-            if partialAcc >= failBackoff or failZChanged or (movedFailSq >= 144 and lastFailWX ~= nil) or nearEnd then
+            if partialAcc >= failBackoff or failZChanged or (movedFailSq >= failMoveSq and retryState.wx ~= nil) or nearEnd then
                 needRecompute = true
             end
         end
@@ -889,7 +982,6 @@ driver:SetScript("OnUpdate", function(_, dt)
     if needRecompute and WF.PathEngine then
         partialAcc = 0
         lastRecomputeAt = now
-        -- Rebuild combat/elite & zone-level danger index (cached, zero lag when unchanged)
         if WF.NavHazards and WF.NavHazards.Rebuild then
             WF.NavHazards.Rebuild(pMap or t.mapID, pInst, t.questID, t.mapID)
         end
@@ -897,13 +989,21 @@ driver:SetScript("OnUpdate", function(_, dt)
             -- Never draw a straight fallback sketch while async 3D calculates: keep existing points or draw nothing
             asyncInFlight = true
             asyncStartedAt = now
-            local reqTarget = t
             local reqWX, reqWY = pwx, pwy
             -- On deviation, airborne, or floor-change recompute, only pass liveFloorZ sampled RIGHT NOW (never stale Z!)
-            local floorMismatchNow = isMultiFloor and curBothZ and (liveFloorZ ~= nil) and (curProjZ ~= nil)
-                and (math.abs(liveFloorZ - curProjZ) > 7.0)
-            local reqFromZ = falling and nil
-                or ((fullRoute ~= nil and (curOffDistSq > 225 or floorMismatchNow)) and liveFloorZ or (liveFloorZ or trackedZ))
+            local mismatchTol = isMultiFloor
+                and ((curSegSlopeZ >= 3.0) and math.max(7.0, curSegSlopeZ + 3.0) or 7.0)
+                or ((curSegSlopeZ >= 3.0) and math.max(12.0, curSegSlopeZ + 5.0) or 10.5)
+            local floorMismatchNow = is3DPath and curBothZ and (liveFloorZ ~= nil) and (curProjZ ~= nil)
+                and (math.abs(liveFloorZ - curProjZ) > mismatchTol)
+            local reqFromZ
+            if falling then
+                reqFromZ = nil
+            elseif fullRoute ~= nil and (curOffDistSq > (isMultiFloor and 225 or 121) or floorMismatchNow) then
+                reqFromZ = liveFloorZ -- intentionally may be nil (never leak stale trackedZ on deviations!)
+            else
+                reqFromZ = liveFloorZ or trackedZ
+            end
             local softZ = (pMap == 1455 and 502.0) or (pMap == 1458 and -42.0) or nil
             local tgtZ = (type(t.wz) == "number") and t.wz or nil
             if tgtZ == nil and t.npcId and WF.NpcFloor and WF.NpcFloor.GetTargetZ then
@@ -916,6 +1016,7 @@ driver:SetScript("OnUpdate", function(_, dt)
                 isCity     = (pMap and WF.Data and WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[pMap]) and true or false,
                 goalZ      = tgtZ,
                 softZ      = softZ,
+                mapID      = pMap or t.mapID,
             }
             if not loggedFirst3DReq then
                 loggedFirst3DReq = true
@@ -934,20 +1035,30 @@ driver:SetScript("OnUpdate", function(_, dt)
                     end
                 end
                 asyncInFlight = false
-                if Nav.target ~= reqTarget then return end
+                -- Guard by reqGen (incremented on every target change in ResetRouteState), NOT table identity,
+                -- so ROUTE_UPDATED re-allocating the same target mid-coroutine never drops a valid async route!
+                if not Nav.target then return end
                 if UnitOnTaxi and UnitOnTaxi("player") then return end
                 -- Store immutable corridor; NEVER overwrite pts[1] or weld an unverified final segment!
                 if pts and #pts >= 2 then
+                    -- Never overwrite a nearby valid 3D corridor with a transient 2-point direct fallback;
+                    -- allow replacing it if the player has drifted > 30 yd off so we never freeze an old origin!
+                    local isDirectFallback = (not used3D) and (fbLevel == 2) and (#pts == 2)
+                    if isDirectFallback and fullRoute and #fullRoute >= 2 and is3DPath and (curOffDistSq or 0) <= 900 then
+                        retryState.wx, retryState.wy, retryState.z = reqWX, reqWY, reqFromZ
+                        failCount = failCount + 1
+                        return
+                    end
                     local lastPt = pts[#pts]
                     local gapYd = math.sqrt((lastPt.wx - twx) ^ 2 + (lastPt.wy - twy) ^ 2)
                     local isComp = (complete == true) and (gapYd <= 20)
                     -- Only clear failure backoff on a real 3D or complete route; keep backoff active on
                     -- partial/2D fallback routes so disconnected spots (e.g. house upper floors) never spam A*!
                     if used3D or isComp then
-                        lastFailWX, lastFailWY, lastFailZ = nil, nil, nil
+                        retryState.wx, retryState.wy, retryState.z, retryState.isDirectFb = nil, nil, nil, false
                         failCount = 0
                     else
-                        lastFailWX, lastFailWY, lastFailZ = reqWX, reqWY, reqFromZ
+                        retryState.wx, retryState.wy, retryState.z, retryState.isDirectFb = reqWX, reqWY, reqFromZ, isDirectFallback
                         failCount = failCount + 1
                     end
                     provWaitSince = nil
@@ -965,11 +1076,13 @@ driver:SetScript("OnUpdate", function(_, dt)
                         ProjectOntoCorridor(sx, sy, trackedZ, fullRoute, 1, (used3D == true) and isMultiFloor, 6.0)
                     progressSeg = bSeg
                     progressT = bT
-                    lastSliceKey = bSeg .. ":" .. math.floor(bT * 20 + 0.5)
+                    local aPt2, bPt2 = fullRoute[bSeg], fullRoute[bSeg + 1]
+                    local sLen2 = (aPt2 and bPt2) and math.sqrt((bPt2.wx - aPt2.wx) ^ 2 + (bPt2.wy - aPt2.wy) ^ 2) or 1
+                    lastSliceKey = bSeg .. ":" .. math.floor((bT * sLen2) + 0.5)
                     local slice, rem = BuildAheadPolyline(fullRoute, bSeg, bT, px, py, pz)
                     Nav.polyline = slice
                     Nav.distance = rem
-                    SetRouteState(used3D and "3d" or "atlas", false, routeFallbackLevel, isComp, gapYd)
+                    SetRouteState(used3D and "3d" or (isDirectFallback and "direct" or "atlas"), false, routeFallbackLevel, isComp, gapYd)
                     BumpRev()
                     if WF.Log then
                         local p1, p2, pN = fullRoute[1], fullRoute[2], fullRoute[#fullRoute]
@@ -979,7 +1092,7 @@ driver:SetScript("OnUpdate", function(_, dt)
                         ))
                     end
                 else
-                    lastFailWX, lastFailWY, lastFailZ = reqWX, reqWY, reqFromZ
+                    retryState.wx, retryState.wy, retryState.z = reqWX, reqWY, reqFromZ
                     failCount = failCount + 1
                     local cInst, cwx, cwy = Nav.GetPlayerWorldPos()
                     local sx = (cInst == pInst and cwx) or reqWX
@@ -991,18 +1104,32 @@ driver:SetScript("OnUpdate", function(_, dt)
                             failCount, sx, sy, twx, twy, math.sqrt(curOffDistSq or 0), tostring(hasRoute)
                         ))
                     end
-                    -- Z-aware forward re-entry connector (prefers matching floor inside next 32 segments)
+                    -- Z-aware forward-biased re-entry connector (prefers matching floor & target-ward direction)
                     if hasRoute then
                         local bestX, bestY, bestZ, bestDSq = nil, nil, nil, math.huge
-                        local kStart = math.max(1, progressSeg - 1)
+                        local kStart = math.max(1, progressSeg)
                         local kEnd = math.min(#fullRoute, kStart + 32)
+                        local gdx, gdy = twx - sx, twy - sy
                         for k = kStart, kEnd do
                             local pk = fullRoute[k]
                             local zOk = (not isMultiFloor) or (not trackedZ) or (not pk.wz) or (math.abs(pk.wz - trackedZ) <= 8)
-                            if zOk then
+                            local fwdOk = ((pk.wx - sx) * gdx + (pk.wy - sy) * gdy) >= 0
+                            if zOk and fwdOk then
                                 local dSq = (pk.wx - sx) ^ 2 + (pk.wy - sy) ^ 2
                                 if dSq < bestDSq then
                                     bestDSq, bestX, bestY, bestZ = dSq, pk.wx, pk.wy, pk.wz
+                                end
+                            end
+                        end
+                        if not bestX then
+                            for k = kStart, kEnd do
+                                local pk = fullRoute[k]
+                                local zOk = (not isMultiFloor) or (not trackedZ) or (not pk.wz) or (math.abs(pk.wz - trackedZ) <= 8)
+                                if zOk then
+                                    local dSq = (pk.wx - sx) ^ 2 + (pk.wy - sy) ^ 2
+                                    if dSq < bestDSq then
+                                        bestDSq, bestX, bestY, bestZ = dSq, pk.wx, pk.wy, pk.wz
+                                    end
                                 end
                             end
                         end
@@ -1068,7 +1195,7 @@ driver:SetScript("OnUpdate", function(_, dt)
         else
             local isCustom = WF.PathEngine.IsCustomForeverMap and WF.PathEngine.IsCustomForeverMap(pMap or t.mapID)
             local pts, totalDist, complete, fbLevel = nil, nil, false, 2
-            local movedSinceProv = (not lastFailWX or not lastFailWY) or (((pwx - lastFailWX) ^ 2 + (pwy - lastFailWY) ^ 2) >= 144)
+            local movedSinceProv = (not retryState.wx or not retryState.wy) or (((pwx - retryState.wx) ^ 2 + (pwy - retryState.wy) ^ 2) >= 144)
             if (not isCustom) and (movedSinceProv or (now - lastProvTryAt) >= 1.5) then
                 lastProvTryAt = now
                 pts, totalDist, complete, fbLevel = WF.PathEngine.Compute(pInst, pwx, pwy, twx, twy, false, pMap or t.mapID)
@@ -1077,7 +1204,7 @@ driver:SetScript("OnUpdate", function(_, dt)
             is3DPath = false
             isProvisional = true
             if pts and #pts >= 2 then
-                lastFailWX, lastFailWY, lastFailZ = nil, nil, nil
+                retryState.wx, retryState.wy, retryState.z = nil, nil, nil
                 provWaitSince = nil
                 routeFallbackLevel = fbLevel or 1
                 fullRoute = pts
@@ -1086,7 +1213,9 @@ driver:SetScript("OnUpdate", function(_, dt)
                 local bSeg, bT, _, px, py, pz = ProjectOntoCorridor(pwx, pwy, nil, fullRoute, 1, false)
                 progressSeg = bSeg
                 progressT = bT
-                lastSliceKey = bSeg .. ":" .. math.floor(bT * 20 + 0.5)
+                local ap3, bp3 = fullRoute[bSeg], fullRoute[bSeg + 1]
+                local sl3 = (ap3 and bp3) and math.sqrt((bp3.wx - ap3.wx) ^ 2 + (bp3.wy - ap3.wy) ^ 2) or 1
+                lastSliceKey = bSeg .. ":" .. math.floor((bT * sl3) + 0.5)
                 local slice, rem = BuildAheadPolyline(fullRoute, bSeg, bT, px, py, pz)
                 Nav.polyline = slice
                 Nav.distance = rem or totalDist
@@ -1094,8 +1223,8 @@ driver:SetScript("OnUpdate", function(_, dt)
                 SetRouteState("atlas", true, routeFallbackLevel, (complete == true) and (gapYd <= 20), gapYd)
                 BumpRev()
             else
-                -- Throttle retries via lastFailWX/WY so Compute() NEVER spams at 12.5 Hz while 3D loads!
-                lastFailWX, lastFailWY, lastFailZ = pwx, pwy, liveFloorZ
+                -- Throttle retries via retryState so Compute() NEVER spams at 12.5 Hz while 3D loads!
+                retryState.wx, retryState.wy, retryState.z = pwx, pwy, liveFloorZ
                 routeFallbackLevel = 2
                 local d2 = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
                 if not provWaitSince then provWaitSince = now end
@@ -1152,9 +1281,11 @@ driver:SetScript("OnUpdate", function(_, dt)
         local sx, sy = WF.PathEngine.GetSteeringPoint(Nav.polyline, lookAhead, 3.5)
         if sx and sy then steerX, steerY = sx, sy end
     end
-    -- Only pull the arrow sideways back onto the old corridor when genuinely far off (> 45 yd)
-    -- and without an active re-entry connector (keeps trail reactivity at 11 yd untouched!).
-    if fullRoute and (not offMeshConn) and curOffDistSq > 2025 and curProjX and curProjY then
+    -- Only pull the arrow sideways back onto the old corridor when genuinely far off (> 45 yd),
+    -- without an active re-entry connector, AND the projection actually lies ahead toward the target
+    -- (never yank the player backwards into a hairpin behind them!).
+    if fullRoute and (not offMeshConn) and curOffDistSq > 2025 and curProjX and curProjY
+        and ((curProjX - pwx) * (twx - pwx) + (curProjY - pwy) * (twy - pwy)) > 0 then
         steerX, steerY = curProjX, curProjY
     end
 
@@ -1181,14 +1312,14 @@ driver:SetScript("OnUpdate", function(_, dt)
         WF.NavTelemetry.Update(pInst, pwx, pwy, now, true, Nav.arrived)
     end
 
-    -- Live proximity auto-switch (every ~55 yd walked): re-snap active quests without twitchy flip-flopping
-    if proxAcc >= 1.8 then
+    -- Live proximity auto-switch (every ~110 yd walked): re-snap active quests without twitchy flip-flopping or Orchestrator stalls
+    if proxAcc >= 3.5 then
         proxAcc = 0
         local movedSq = (lastProxWX and lastProxWY) and ((pwx - lastProxWX) ^ 2 + (pwy - lastProxWY) ^ 2) or 99999
-        if movedSq >= 3025 and not Nav.manualTarget and WF.Router and WF.Router.activeMapID == pMap
+        if movedSq >= 12100 and not Nav.manualTarget and WF.Router and WF.Router.activeMapID == pMap
             and WF.Router.steps and #WF.Router.steps >= 2 then
             lastProxWX, lastProxWY = pwx, pwy
-            WF.Router.Rebuild()
+            WF.Router.Rebuild(false, false, true)
         end
     end
 end)

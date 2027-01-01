@@ -76,6 +76,9 @@ frame:SetScript("OnEnter", function(self)
         if WF.LocationNotes and WF.LocationNotes.GetForTarget then
             local loc = WF.LocationNotes.GetForTarget(tgt)
             if loc then
+                if loc.portalHint then
+                    GameTooltip:AddLine("» " .. loc.portalHint, 0.49, 0.78, 1.00, true)
+                end
                 if loc.npcNote then
                     GameTooltip:AddLine("» " .. loc.npcNote, 1.00, 0.84, 0.36, true)
                 end
@@ -227,16 +230,35 @@ local function CreateHudIconBtn(parent, texPath, isDanger)
     ic:SetTexture(texPath)
     b.icon = ic
 
+    local x1, x2
+    if isDanger then
+        ic:Hide()
+        x1 = b:CreateLine(nil, "OVERLAY")
+        x1:SetThickness(1.6)
+        x1:SetStartPoint("CENTER", b, -4, -4)
+        x1:SetEndPoint("CENTER", b, 4, 4)
+        x2 = b:CreateLine(nil, "OVERLAY")
+        x2:SetThickness(1.6)
+        x2:SetStartPoint("CENTER", b, -4, 4)
+        x2:SetEndPoint("CENTER", b, 4, -4)
+    end
+    local function SetDangerXColor(cr, cg, cb, ca)
+        if x1 and x2 then
+            x1:SetColorTexture(cr, cg, cb, ca or 1.0)
+            x2:SetColorTexture(cr, cg, cb, ca or 1.0)
+        end
+    end
+
     b.ApplyTheme = function(self)
         local p = WF.Theme.Get()
         local op = math.max(0.65, WF.Theme.GetOpacity())
         if self._danger then
             if p.isLight then
                 WF.Theme.StyleBox(self, { 0.54, 0.14, 0.12, 0.96 }, { 0.86, 0.38, 0.32, 0.98 }, 0.98)
-                self.icon:SetVertexColor(1.0, 0.90, 0.86, 1.0)
+                SetDangerXColor(1.0, 0.92, 0.88, 1.0)
             else
                 WF.Theme.StyleBox(self, { 0.22, 0.06, 0.07, 0.88 }, p.danger, op * 0.90)
-                self.icon:SetVertexColor(1.0, 0.56, 0.54, 0.95)
+                SetDangerXColor(1.0, 0.58, 0.56, 0.96)
             end
         elseif self._active then
             if p.isLight then
@@ -265,8 +287,13 @@ local function CreateHudIconBtn(parent, texPath, isDanger)
     b:SetScript("OnEnter", function(self)
         local p = WF.Theme.Get()
         if self._danger then
-            WF.Theme.StyleBox(self, { 0.36, 0.08, 0.09, 0.96 }, p.danger, 0.98)
-            self.icon:SetVertexColor(1.0, 0.78, 0.76, 1.0)
+            if p.isLight then
+                WF.Theme.StyleBox(self, { 0.68, 0.17, 0.14, 1.0 }, { 0.96, 0.48, 0.40, 1.0 }, 1.0)
+                SetDangerXColor(1.0, 0.96, 0.94, 1.0)
+            else
+                WF.Theme.StyleBox(self, { 0.36, 0.08, 0.09, 0.96 }, p.danger, 0.98)
+                SetDangerXColor(1.0, 0.80, 0.78, 1.0)
+            end
         else
             WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.96)
             self.icon:SetVertexColor(p.accent[1], p.accent[2], p.accent[3], 1.0)
@@ -691,24 +718,35 @@ pauseBarR:SetPoint("CENTER", btnPause, "CENTER", 3, 0)
 pauseBarR:SetColorTexture(1, 1, 1, 0.95)
 
 local playIcon = btnPause:CreateTexture(nil, "OVERLAY")
-playIcon:SetSize(10, 10)
-playIcon:SetPoint("CENTER", btnPause, "CENTER", 1, 0)
+playIcon:SetSize(8, 8)
+playIcon:SetPoint("LEFT", btnPause, "LEFT", 6, 0)
 playIcon:SetTexture("Interface\\AddOns\\Runepath\\Media\\trail_chevron.png")
 playIcon:SetRotation(-math.pi * 0.5)
 playIcon:Hide()
+
+local resumeLbl = btnPause:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(resumeLbl, 9.5)
+resumeLbl:SetPoint("CENTER", btnPause, "CENTER", 0, 0)
+resumeLbl:Hide()
 
 btnPause.ApplyTheme = function(self)
     local p = WF.Theme.Get()
     local op = math.max(0.65, WF.Theme.GetOpacity())
     local paused = WF.db and WF.db.routePaused == true
     if paused then
-        local amber = p.warn or { 0.96, 0.78, 0.30, 1.0 }
-        WF.Theme.StyleBox(self, { amber[1] * 0.28, amber[2] * 0.28, amber[3] * 0.28, 0.96 }, amber, op)
+        local bg = p.surface or p.header or p.card
+        local bdr = p.isLight and (p.accent or { 0.62, 0.44, 0.16, 1.0 }) or (p.accent or p.border)
+        local txtCol = p.isLight and p.text or (p.accent or p.text)
+        WF.Theme.StyleBox(self, bg, bdr, math.max(0.92, op))
         pauseBarL:Hide()
         pauseBarR:Hide()
-        playIcon:SetVertexColor(amber[1], amber[2], amber[3], 1.0)
-        playIcon:Show()
+        playIcon:Hide()
+        resumeLbl:SetText(WF.L("Resume", "Reanudar"))
+        resumeLbl:SetTextColor(txtCol[1], txtCol[2], txtCol[3])
+        if WF.Theme.ApplyFontShadow then WF.Theme.ApplyFontShadow(resumeLbl, p.isLight == true) end
+        resumeLbl:Show()
     else
+        resumeLbl:Hide()
         if p.isLight then
             WF.Theme.StyleBox(self, { 0.36, 0.23, 0.11, 0.96 }, { 0.78, 0.57, 0.22, 0.96 }, 0.96)
             playIcon:Hide()
@@ -730,10 +768,11 @@ end
 btnPause:SetScript("OnEnter", function(self)
     local p = WF.Theme.Get()
     local paused = WF.db and WF.db.routePaused == true
-    local col = paused and (p.warn or { 0.96, 0.78, 0.30, 1.0 }) or p.accent
-    WF.Theme.StyleBox(self, p.cardHover, col, 0.96)
+    local col = p.accent or (p.warn or { 0.96, 0.78, 0.30, 1.0 })
+    WF.Theme.StyleBox(self, p.cardHover, col, 0.98)
     if paused then
-        playIcon:SetVertexColor(col[1], col[2], col[3], 1.0)
+        local hc = p.isLight and p.text or col
+        resumeLbl:SetTextColor(hc[1], hc[2], hc[3])
     else
         pauseBarL:SetColorTexture(col[1], col[2], col[3], 1.0)
         pauseBarR:SetColorTexture(col[1], col[2], col[3], 1.0)
@@ -788,6 +827,7 @@ btnPause:SetScript("OnClick", function(self)
     if WF.Waypoint3D and WF.Waypoint3D.Sync then WF.Waypoint3D.Sync(true) end
     if GF and GF.Refresh then GF.Refresh() end
     if GF and GF.UpdateXpStrip then GF.UpdateXpStrip() end
+    if WF.ZoneDungeonPill and WF.ZoneDungeonPill.Refresh then WF.ZoneDungeonPill.Refresh() end
 end)
 btnPause:ApplyTheme()
 
@@ -1011,6 +1051,11 @@ qItemBtn:SetScript("OnEnter", function(self)
     end
 end)
 qItemBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+qItemBtn:SetScript("OnHide", function(self)
+    if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(self) then
+        GameTooltip:Hide()
+    end
+end)
 
 -- Fallback bag scan for custom/Forever quests whose usable quest item isn't flagged in GetQuestLogSpecialItemInfo
 local function FindUsableQuestBagItem(questID)
@@ -1053,16 +1098,22 @@ local function FindUsableQuestBagItem(questID)
 end
 
 local pendingQItemQuest = nil
+local pendingQItemAnchor = nil
 local lastQItemQuest = nil
-local function UpdateQuestItemButton(questID)
+local lastQItemAnchor = nil
+local function UpdateQuestItemButton(questID, anchorFrame)
+    local effAnchor = anchorFrame or frame
     lastQItemQuest = questID
+    lastQItemAnchor = effAnchor
     if InCombatLockdown and InCombatLockdown() then
         pendingQItemQuest = questID or false
+        pendingQItemAnchor = effAnchor
         return
     end
     pendingQItemQuest = nil
+    pendingQItemAnchor = nil
 
-    if not (questID and WF.Engine.IsOnQuest(questID) and frame:IsShown())
+    if not (questID and WF.Engine.IsOnQuest(questID) and effAnchor and effAnchor:IsShown())
         or (WF.Engine.IsQuestReadyToTurnIn and WF.Engine.IsQuestReadyToTurnIn(questID)) then
         qItemBtn._link = nil
         qItemBtn:Hide()
@@ -1095,21 +1146,34 @@ local function UpdateQuestItemButton(questID)
     WF.Theme.StyleBox(qItemBtn, p.header, p.accent, 0.95)
     qItemIcon:SetTexture(icon)
     qItemBtn._link = link
+    qItemBtn:ClearAllPoints()
+    local flipRight = (effAnchor ~= frame) and effAnchor.GetLeft and (function()
+        local left = effAnchor:GetLeft()
+        return left and left < 46
+    end)()
+    if flipRight then
+        qItemBtn:SetPoint("BOTTOMLEFT", effAnchor, "BOTTOMRIGHT", 6, 0)
+    else
+        qItemBtn:SetPoint("BOTTOMRIGHT", effAnchor, "BOTTOMLEFT", -6, 0)
+    end
+    local baseLvl = (effAnchor.GetFrameLevel and effAnchor:GetFrameLevel()) or 20
+    qItemBtn:SetFrameLevel(math.max(23, baseLvl + 3))
     qItemBtn:SetAttribute("type", "item")
     qItemBtn:SetAttribute("item", "item:" .. itemID)
+    local cdStart, cdDur, cdEnable = nil, nil, nil
     if logIdx and GetQuestLogSpecialItemCooldown then
-        local start, dur, enable = GetQuestLogSpecialItemCooldown(logIdx)
-        if start and dur and dur > 0 and enable == 1 then
-            qItemCd:SetCooldown(start, dur)
-        end
+        cdStart, cdDur, cdEnable = GetQuestLogSpecialItemCooldown(logIdx)
     elseif C_Container and C_Container.GetItemCooldown then
-        local start, dur, enable = C_Container.GetItemCooldown(itemID)
-        if start and dur and dur > 0 and enable == 1 then
-            qItemCd:SetCooldown(start, dur)
-        end
+        cdStart, cdDur, cdEnable = C_Container.GetItemCooldown(itemID)
+    end
+    if cdStart and cdDur and cdDur > 0 and cdEnable == 1 then
+        qItemCd:SetCooldown(cdStart, cdDur)
+    elseif qItemCd.Clear then
+        qItemCd:Clear()
     end
     qItemBtn:Show()
 end
+GF.UpdateQuestItemButton = UpdateQuestItemButton
 
 -- Dynamic 1-click Hearthstone Secure Button (ONLY shown when using it genuinely saves time!)
 local hsBtn = CreateFrame("Button", "RunepathHearthButton", UIParent, "SecureActionButtonTemplate,BackdropTemplate")
@@ -1185,6 +1249,9 @@ local function UpdateHearthButton(info)
     end
     hsBtn:Show()
 end
+function GF.HideHearthButton()
+    UpdateHearthButton(nil)
+end
 
 local qItemRegen = CreateFrame("Frame")
 qItemRegen:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -1192,13 +1259,16 @@ qItemRegen:RegisterEvent("BAG_UPDATE_DELAYED")
 qItemRegen:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_REGEN_ENABLED" then
         if pendingQItemQuest ~= nil then
-            UpdateQuestItemButton(pendingQItemQuest or nil)
+            UpdateQuestItemButton(pendingQItemQuest or nil, pendingQItemAnchor)
         end
         if pendingHsInfo ~= nil then
             UpdateHearthButton(pendingHsInfo or nil)
         end
     elseif event == "BAG_UPDATE_DELAYED" and lastQItemQuest then
-        UpdateQuestItemButton(lastQItemQuest)
+        if WF.DungeonPrep and WF.DungeonPrep.HasActivePrep and WF.DungeonPrep.HasActivePrep() and lastQItemAnchor == frame then
+            return
+        end
+        UpdateQuestItemButton(lastQItemQuest, lastQItemAnchor)
     end
 end)
 
@@ -1472,12 +1542,25 @@ end
 
 -- Live yard distance ticker (10 Hz)
 local lastDistBadgeStr = nil
+local lastGfIndoors = nil
 local distAcc = 0
 frame:SetScript("OnUpdate", function(_, dt)
     distAcc = distAcc + dt
     if distAcc < 0.16 then return end
     distAcc = 0
     local N = WF.Nav
+    local nt = N and N.target
+    if nt and nt.mapID == 1453 and IsIndoors then
+        local ind = IsIndoors() and true or false
+        if lastGfIndoors ~= nil and lastGfIndoors ~= ind then
+            lastGfIndoors = ind
+            if GF and GF.Refresh then GF.Refresh() end
+        else
+            lastGfIndoors = ind
+        end
+    else
+        lastGfIndoors = nil
+    end
     local txt
     if N and N.distance then
         local dz = N.targetDeltaZ
@@ -1713,35 +1796,177 @@ function GF.Refresh()
         if GF.HideShoppingPopup then GF.HideShoppingPopup() end
         drawer:Hide()
         offGuideBtn:Hide()
-        if GF.HideBottomStrips then GF.HideBottomStrips() end
         UpdateQuestItemButton(nil)
         UpdateHearthButton(nil)
 
         local tempActive = WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive()
+        if tempActive then
+            -- Full-clarity Travel Card (never crush Services/Places travel into a 26px strip!)
+            frame._rpWasTempCard = true
+            local cyan = p.info or { 0.35, 0.78, 0.98, 1.0 }
+            rail:SetColorTexture(cyan[1], cyan[2], cyan[3], 1.0)
+            SetBadgeWashColor(cyan)
+            badge:Show()
+            badgeWash:Show()
+            vDiv:Show()
+            UpdateBadgeEmblem("service", cyan, p)
+            if N and N.distance and N.distance > 0 then
+                badgeDist:SetText(string.format("%dy", math.floor(N.distance + 0.5)))
+            else
+                badgeDist:SetText("--")
+            end
+            badgeDist:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+
+            local cardW = p.isLight and 352 or 348
+            frame:SetWidth(cardW)
+
+            btnPause:ClearAllPoints()
+            btnPause:SetSize(64, 18)
+            btnPause:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -8, -8)
+            btnPause:ApplyTheme()
+
+            zoneMeta:ClearAllPoints()
+            zoneMeta:SetPoint("TOPLEFT", vDiv, "TOPRIGHT", 9, 1)
+            if GF.HideBottomStrips then GF.HideBottomStrips() end
+            if GF.AttachPausedPlacesDock then
+                GF.AttachPausedPlacesDock(btnPause, zoneMeta, true)
+            end
+
+            local destName, destMap
+            if WF.Places.GetTempDestination then
+                destName, destMap = WF.Places.GetTempDestination()
+            elseif WF.Places.GetTempTitle then
+                destName = WF.Places.GetTempTitle()
+            end
+            if not destName or destName == "" then
+                destName = WF.L("Destination", "Destino")
+            end
+
+            -- Keep top header short so it NEVER clips beside the Places / X / Resume buttons
+            zoneMeta:SetText(WF.Theme.TintInline("|cFF66D8FF" .. WF.L("TRAVELING", "VIAJANDO") .. "|r"))
+
+            -- Full-width main title: always shows the complete destination with zero truncation
+            local destZone = destMap and WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(destMap)
+            local zSuffix = (destZone and destZone ~= "" and destZone ~= destName) and (" (" .. destZone .. ")") or ""
+            missionTitle:ClearAllPoints()
+            missionTitle:SetPoint("TOPLEFT", vDiv, "TOPRIGHT", 9, -20)
+            missionTitle:SetPoint("RIGHT", frame, "RIGHT", -10, 0)
+            if missionTitle.SetWordWrap then missionTitle:SetWordWrap(true) end
+            missionTitle:SetText(WF.Theme.TintInline(WF.L("Heading to: ", "Dirigiendo a: ") .. "|cFFFFFFFF" .. destName .. "|r"))
+            missionTitle:SetTextColor(p.text[1], p.text[2], p.text[3])
+            missionTitle:Show()
+
+            local t = N and (N.target or N.manualTarget)
+            local stepTitle = (t and t.title and t.title ~= "") and t.title or nil
+            local actionLine = nil
+            if t and t.npcName and t.npcName ~= "" then
+                local locNpc = (WF.Data and WF.Data.GetLocalizedNPCName) and WF.Data.GetLocalizedNPCName(t.npcId, t.npcName) or t.npcName
+                local verb
+                if t.service == "boat" then verb = WF.L("Board boat: ", "Subir al barco: ")
+                elseif t.service == "zeppelin" then verb = WF.L("Board zeppelin: ", "Subir al zepelín: ")
+                elseif t.service == "elevator" then verb = WF.L("Take elevator: ", "Subir al ascensor: ")
+                elseif t.service == "portal" then verb = WF.L("Enter portal: ", "Entrar al portal: ")
+                elseif t.service == "place" or t.service == "dungeon" or t.service == "raid" then verb = WF.L("Head to ", "Ir a ")
+                else verb = WF.L("Talk to ", "Hablar con ") end
+                actionLine = verb .. "|cFFFFFFFF" .. locNpc .. "|r"
+            end
+
+            local detailLines = {}
+            if stepTitle and stepTitle ~= destName then
+                detailLines[#detailLines + 1] = "|cFFE8CA78" .. stepTitle .. "|r"
+            end
+            if actionLine then
+                detailLines[#detailLines + 1] = actionLine
+            elseif #detailLines == 0 then
+                detailLines[#detailLines + 1] = WF.L("Follow the active route to your destination", "Sigue la ruta activa hasta tu destino")
+            end
+
+            missionDetail:ClearAllPoints()
+            missionDetail:SetPoint("TOPLEFT", missionTitle, "BOTTOMLEFT", 0, -4)
+            missionDetail:SetPoint("RIGHT", frame, "RIGHT", -10, 0)
+            if missionDetail.SetWordWrap then missionDetail:SetWordWrap(true) end
+            missionDetail:SetText(WF.Theme.TintInline(table.concat(detailLines, "\n")))
+            missionDetail:Show()
+
+            local sumH = 0
+            if zSuffix ~= "" then
+                summaryDiv:Show()
+                missionSummary:SetText(WF.Theme.TintInline("|cFFAAB8CC" .. WF.L("Zone: ", "Zona: ") .. destZone .. "|r"))
+                missionSummary:Show()
+                sumH = math.max(14, missionSummary:GetStringHeight() or 14) + 10
+            else
+                summaryDiv:Hide()
+                missionSummary:SetText("")
+                missionSummary:Hide()
+            end
+
+            local titleH = math.max(16, missionTitle:GetStringHeight() or 16)
+            local detH = math.max(14, missionDetail:GetStringHeight() or 14)
+            frame:SetHeight(math.max(96, math.ceil((p.isLight and 54 or 50) + titleH + detH + sumH)))
+            return
+        end
+
+        frame._rpWasTempCard = true
+        local pauseW = p.isLight and 292 or 286
+        frame:SetWidth(pauseW)
+
         btnPause:ClearAllPoints()
-        btnPause:SetSize(34, 16)
-        btnPause:SetPoint("RIGHT", frame, "RIGHT", -6, 0)
+        btnPause:SetSize(66, 18)
+        btnPause:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -8, -8)
         btnPause:ApplyTheme()
 
         zoneMeta:ClearAllPoints()
-        zoneMeta:SetPoint("LEFT", frame, "LEFT", 11, 0)
-        if tempActive then
-            local tTitle = WF.Places.GetTempTitle and WF.Places.GetTempTitle() or WF.L("Destination", "Destino")
-            local dStr = ""
-            if N and N.distance and N.distance > 0 then
-                dStr = string.format(" · %dy", math.floor(N.distance + 0.5))
-            end
-            zoneMeta:SetText(WF.Theme.TintInline(string.format("|cFF66D8FF%s%s|r", tTitle, dStr)))
+        zoneMeta:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -10)
+        zoneMeta:SetPoint("RIGHT", btnPause, "LEFT", -6, 0)
+        if GF.HideBottomStrips then GF.HideBottomStrips() end
+        if GF.HidePausedPlacesDock then GF.HidePausedPlacesDock() end
+
+        local zId = R and R.activeMapID
+        local zLbl = zId and WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(zId) or nil
+        local pauseHex = WF.Theme.RgbToHex(p.isLight and (p.accent or { 0.55, 0.36, 0.08 }) or (p.warn or { 0.96, 0.78, 0.30 }))
+        local hdr = "|cFF" .. pauseHex .. WF.L("PAUSED", "PAUSADA") .. "|r"
+        if zLbl and zLbl ~= "" then
+            hdr = hdr .. "  •  " .. zLbl
+        end
+        zoneMeta:SetText(hdr)
+        zoneMeta:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+
+        local nextSt = R and R.steps and R.steps[1]
+        local titleTxt
+        if nextSt and nextSt.kind ~= "done" and nextSt.title and nextSt.title ~= "" then
+            titleTxt = WF.L("On hold: ", "En espera: ") .. tostring(nextSt.title)
         else
-            zoneMeta:SetText(WF.Theme.TintInline(string.format("|cFFFFCF5C%s|r", WF.L("ROUTE PAUSED", "RUTA PAUSADA"))))
+            titleTxt = WF.L("Route guide is paused", "La guía de ruta está en pausa")
         end
-        local txtW = math.ceil(zoneMeta:GetStringWidth() or 92)
-        local extraW = tempActive and 138 or 116
-        local compactW = math.max(tempActive and 236 or 198, math.min(340, txtW + extraW))
-        frame:SetSize(compactW, 26)
-        if GF.AttachPausedPlacesDock then
-            GF.AttachPausedPlacesDock(btnPause, zoneMeta, tempActive)
+        missionTitle:ClearAllPoints()
+        missionTitle:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -29)
+        missionTitle:SetPoint("RIGHT", frame, "RIGHT", -10, 0)
+        if missionTitle.SetWordWrap then missionTitle:SetWordWrap(true) end
+        missionTitle:SetText(titleTxt)
+        missionTitle:SetTextColor(p.text[1], p.text[2], p.text[3])
+        missionTitle:Show()
+
+        local ev = R and R.zoneEval
+        local subTxt
+        if ev and (ev.total or 0) > 0 then
+            subTxt = string.format(
+                WF.L("%d/%d done  •  Click Resume to continue", "%d/%d completadas  •  Pulsa Reanudar para seguir"),
+                ev.done or 0, ev.total or 0
+            )
+        else
+            subTxt = WF.L("Click Resume to continue your route", "Pulsa Reanudar para continuar tu ruta")
         end
+        missionDetail:ClearAllPoints()
+        missionDetail:SetPoint("TOPLEFT", missionTitle, "BOTTOMLEFT", 0, -4)
+        missionDetail:SetPoint("RIGHT", frame, "RIGHT", -10, 0)
+        if missionDetail.SetWordWrap then missionDetail:SetWordWrap(true) end
+        missionDetail:SetText(subTxt)
+        missionDetail:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+        missionDetail:Show()
+
+        local titleH = math.max(15, missionTitle:GetStringHeight() or 15)
+        local detH = math.max(13, missionDetail:GetStringHeight() or 13)
+        frame:SetHeight(math.max(68, math.ceil((p.isLight and 44 or 40) + titleH + detH)))
     end
 
     if not WF.ZoneIndex.ready then
@@ -1783,12 +2008,24 @@ function GF.Refresh()
     local zName = mapID and WF.Data.GetMapName(mapID) or WF.L("NO ZONE SELECTED", "SIN ZONA ACTIVA")
     local isPaused = WF.db and WF.db.routePaused == true
     if isPaused then
+        if WF.DungeonPrepTracker and WF.DungeonPrepTracker.Update and WF.DungeonPrepTracker.Update(frame) then
+            UpdateHearthButton(nil)
+            return
+        end
         ApplyCompactPausedLayout()
         return
     end
+    if WF.DungeonPrepTracker and WF.DungeonPrepTracker.Update and WF.DungeonPrepTracker.Update(frame) then
+        UpdateHearthButton(nil)
+        return
+    end
+    if WF.DungeonPrepTracker and WF.DungeonPrepTracker.Hide then
+        WF.DungeonPrepTracker.Hide(frame)
+    end
 
-    -- Ensure full HUD layout is cleanly restored when unpaused
-    if not badge:IsShown() then
+    -- Ensure full HUD layout is cleanly restored when unpaused (or exiting Services Travel Card)
+    if (not badge:IsShown()) or frame._rpWasTempCard then
+        frame._rpWasTempCard = false
         if IsOrchVisualActive() then
             orchCrownLine:Show()
             orchFootLine:Show()
@@ -1817,6 +2054,12 @@ function GF.Refresh()
         zoneMeta:ClearAllPoints()
         zoneMeta:SetPoint("TOPLEFT", vDiv, "TOPRIGHT", 9, 1)
         zoneMeta:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+        missionTitle:ClearAllPoints()
+        missionTitle:SetPoint("TOPLEFT", progBg, "BOTTOMLEFT", 0, -5)
+        missionTitle:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
+        missionDetail:ClearAllPoints()
+        missionDetail:SetPoint("TOPLEFT", missionTitle, "BOTTOMLEFT", 0, -2)
+        missionDetail:SetPoint("RIGHT", btnRadar, "LEFT", -8, 0)
         if C_Timer and C_Timer.After then
             C_Timer.After(0.05, function()
                 if GF.Refresh and not (WF.db and WF.db.routePaused) then GF.Refresh() end
@@ -1927,12 +2170,22 @@ function GF.Refresh()
                     svcVerb = WF.L("Board boat: ", "Subir al barco: ")
                 elseif cur.service == "zeppelin" then
                     svcVerb = WF.L("Board zeppelin: ", "Subir al zepelín: ")
+                elseif cur.service == "elevator" then
+                    svcVerb = WF.L("Take elevator: ", "Subir al ascensor: ")
+                elseif cur.service == "portal" then
+                    svcVerb = WF.L("Enter portal: ", "Entrar al portal: ")
                 elseif cur.service == "place" or cur.service == "dungeon" or cur.service == "raid" then
                     svcVerb = WF.L("Head to ", "Ir a ")
                 else
                     svcVerb = WF.L("Talk to ", "Hablar con ")
                 end
                 lines[1] = svcVerb .. "|cFFFFFFFF" .. locNpc .. "|r"
+            end
+            local jSvc = WF.Services and WF.Services.journey
+            if jSvc and jSvc.finalStep and jSvc.finalStep.title and jSvc.finalStep.title ~= "" and jSvc.finalStep.title ~= cur.title then
+                local fZone = jSvc.finalStep.mapID and WF.Data and WF.Data.GetMapName and WF.Data.GetMapName(jSvc.finalStep.mapID)
+                local zSuf = (fZone and fZone ~= "" and fZone ~= jSvc.finalStep.title) and (" (" .. fZone .. ")") or ""
+                subLines[#subLines + 1] = "|cFF66D8FF" .. WF.L("Heading to: ", "Dirigiendo a: ") .. jSvc.finalStep.title .. zSuf .. "|r"
             end
         elseif cur.npcName then
             local locNpc = (WF.Data and WF.Data.GetLocalizedNPCName) and WF.Data.GetLocalizedNPCName(cur.npcId, cur.npcName) or cur.npcName
@@ -1952,7 +2205,11 @@ function GF.Refresh()
         if cur.kind ~= "done" and WF.LocationNotes and WF.LocationNotes.GetForTarget then
             local loc = WF.LocationNotes.GetForTarget(cur)
             if loc and loc.hudLine then
-                subLines[#subLines + 1] = "|cFFFFD666» " .. loc.hudLine .. "|r"
+                if loc.portalHint then
+                    subLines[#subLines + 1] = "|cFF7EC8FF»|r " .. loc.hudLine
+                else
+                    subLines[#subLines + 1] = "|cFFFFD666» " .. loc.hudLine .. "|r"
+                end
             end
         end
         if #lines == 0 then
@@ -2432,6 +2689,7 @@ end
 local svcDockBtn = CreateFrame("Button", "RunepathServicesDockButton", frame, "BackdropTemplate")
 svcDockBtn:SetSize(64, 19)
 svcDockBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+svcDockBtn:Hide()
 
 local svcDockTxt = svcDockBtn:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(svcDockTxt, 9.5)
@@ -2583,7 +2841,7 @@ plUI.tabPlaces:SetPoint("TOPRIGHT", svcMenu, "TOPRIGHT", -8, -7)
 
 -- Paused compact-bar helper buttons (created once, zero per-frame allocations)
 plUI.pausedPlacesBtn = CreateFrame("Button", nil, frame, "BackdropTemplate")
-plUI.pausedPlacesBtn:SetSize(52, 16)
+plUI.pausedPlacesBtn:SetSize(56, 18)
 plUI.pausedPlacesTxt = plUI.pausedPlacesBtn:CreateFontString(nil, "OVERLAY")
 WF.Theme.SetFont(plUI.pausedPlacesTxt, 8.8)
 plUI.pausedPlacesTxt:SetPoint("CENTER", 0, 0)
@@ -2765,7 +3023,7 @@ local function OpenPlacesSubMenu(catId, catTitle)
     plUI.subCat = catId
     local p = WF.Theme.Get()
     local orchOn = IsOrchVisualActive()
-    local dAccent = orchOn and BlendGold(p.accent, 0.52) or p.accent
+    local dAccent = orchOn and (p.isLight and { 0.52, 0.30, 0.06, 1.0 } or BlendGold(p.accent, 0.52)) or p.accent
     WF.Theme.StyleBox(plUI.subMenu, orchOn and BlendGold(p.bg, 0.14) or p.bg, dAccent, math.max(0.88, WF.Theme.GetOpacity()))
     WF.Theme.ApplyGlassSheen(plUI.subMenu, dAccent, 0.22)
     plUI.subBack:ApplyTheme()
@@ -2879,6 +3137,65 @@ local function ApplySvcMenuTab()
     svcMenu:SetHeight(isPlaces and 126 or 144)
 end
 
+local function StyleSvcMenuTabBtn(btn, isHover)
+    local p = WF.Theme.Get()
+    local op = math.max(p.isLight and 0.92 or 0.60, WF.Theme.GetOpacity() * 0.94)
+    local orchOn = IsOrchVisualActive()
+    local surf = p.surface or p.header
+    local dHeader = p.isLight and { 0.89, 0.82, 0.67, 0.94 } or (orchOn and BlendGold(surf, 0.16) or surf)
+    local dBorder = orchOn and (p.isLight and { 0.56, 0.36, 0.10, 0.95 } or BlendGold(p.border, 0.55)) or p.border
+    local dAccent = orchOn and (p.isLight and { 0.52, 0.30, 0.06, 1.0 } or BlendGold(p.accent, 0.52)) or p.accent
+    if btn._active then
+        -- Selected top tab: deep dark brown + bright cream-gold (light) / strong inverted accent (dark)
+        if p.isLight then
+            WF.Theme.StyleBox(btn, { 0.22, 0.13, 0.06, 0.98 }, { 0.88, 0.68, 0.28, 1.00 }, 0.98)
+            btn.label:SetTextColor(1.00, 0.94, 0.72)
+            WF.Theme.ApplyFontShadow(btn.label, false)
+            if btn._sheen then btn._sheen:SetColorTexture(1.00, 0.88, 0.56, 0.58) end
+        else
+            WF.Theme.StyleBox(btn, { dAccent[1] * 0.30, dAccent[2] * 0.30, dAccent[3] * 0.30, 0.96 }, dAccent, math.max(0.84, op))
+            btn.label:SetTextColor(1.00, 0.96, 0.84)
+            WF.Theme.ApplyFontShadow(btn.label, false)
+            if btn._sheen then btn._sheen:SetColorTexture(math.min(1, dAccent[1] + 0.25), math.min(1, dAccent[2] + 0.25), math.min(1, dAccent[3] + 0.25), 0.54) end
+        end
+    elseif isHover then
+        if p.isLight then
+            WF.Theme.StyleBox(btn, { 0.32, 0.20, 0.10, 0.96 }, { 0.80, 0.60, 0.24, 0.96 }, 0.96)
+            btn.label:SetTextColor(0.98, 0.90, 0.68)
+            WF.Theme.ApplyFontShadow(btn.label, false)
+            if btn._sheen then btn._sheen:SetColorTexture(1.00, 0.86, 0.52, 0.36) end
+        else
+            WF.Theme.StyleBox(btn, { dAccent[1] * 0.20, dAccent[2] * 0.20, dAccent[3] * 0.20, 0.92 }, dAccent, math.max(0.76, op))
+            btn.label:SetTextColor(p.text[1], p.text[2], p.text[3])
+            WF.Theme.ApplyFontShadow(btn.label, false)
+            if btn._sheen then btn._sheen:SetColorTexture(dAccent[1], dAccent[2], dAccent[3], 0.32) end
+        end
+    else
+        -- Unselected top tab: BOTH Services & Places stay dark brown + cream on light themes (clearly separated from grid!)
+        if p.isLight then
+            WF.Theme.StyleBox(btn, { 0.37, 0.24, 0.13, 0.94 }, { 0.62, 0.44, 0.21, 0.92 }, 0.94)
+            btn.label:SetTextColor(0.92, 0.82, 0.62)
+            WF.Theme.ApplyFontShadow(btn.label, false)
+            if btn._sheen then btn._sheen:SetColorTexture(0.98, 0.86, 0.58, 0.22) end
+        else
+            WF.Theme.StyleBox(btn, { dHeader[1] * 0.55 + dAccent[1] * 0.14, dHeader[2] * 0.55 + dAccent[2] * 0.14, dHeader[3] * 0.55 + dAccent[3] * 0.14, 0.92 }, dBorder, math.max(0.72, op))
+            btn.label:SetTextColor(0.92, 0.86, 0.72)
+            WF.Theme.ApplyFontShadow(btn.label, false)
+            if btn._sheen then btn._sheen:SetColorTexture(dAccent[1], dAccent[2], dAccent[3], 0.20) end
+        end
+    end
+end
+
+for _, tb in ipairs({ plUI.tabSvc, plUI.tabPlaces }) do
+    tb.ApplyTheme = function(self) StyleSvcMenuTabBtn(self, false) end
+    tb:SetScript("OnEnter", function(self)
+        if not self._active then StyleSvcMenuTabBtn(self, true) end
+    end)
+    tb:SetScript("OnLeave", function(self)
+        StyleSvcMenuTabBtn(self, false)
+    end)
+end
+
 local function StyleServicesDock()
     local p = WF.Theme.Get()
     local op = math.max(p.isLight and 0.90 or 0.55, WF.Theme.GetOpacity() * 0.92)
@@ -2915,6 +3232,20 @@ local function StyleServicesDock()
     for _, b in ipairs(plUI.placeBtns) do
         local isAlly = b._placeCat and b._placeCat.id == "ally"
         b:SetActive(isAlly, dAccent)
+    end
+    if plUI.subMenu and plUI.subMenu:IsShown() then
+        WF.Theme.StyleBox(plUI.subMenu, orchOn and BlendGold(p.bg, 0.14) or p.bg, dAccent, math.max(0.88, WF.Theme.GetOpacity()))
+        WF.Theme.ApplyGlassSheen(plUI.subMenu, dAccent, 0.22)
+        if plUI.subBack and plUI.subBack.ApplyTheme then plUI.subBack:ApplyTheme() end
+        if plUI.subClose and plUI.subClose.ApplyTheme then plUI.subClose:ApplyTheme() end
+        if plUI.subTitle then plUI.subTitle:SetTextColor(dAccent[1], dAccent[2], dAccent[3]) end
+        if plUI.subEmpty then plUI.subEmpty:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3]) end
+        for i = 1, #plUI.subRows do
+            local r = plUI.subRows[i]
+            if r and r:IsShown() then
+                WF.Theme.StyleBox(r, p.surface or p.header, p.border, 0.88)
+            end
+        end
     end
     ApplySvcMenuTab()
 end
@@ -2964,10 +3295,12 @@ function GF.AttachPausedPlacesDock(pauseBtn, zMeta, tempActive)
     plUI.pausedPlacesBtn:ClearAllPoints()
     if tempActive then
         plUI.pausedCancelBtn:ClearAllPoints()
+        plUI.pausedCancelBtn:SetSize(18, 18)
         plUI.pausedCancelBtn:SetPoint("RIGHT", pauseBtn, "LEFT", -4, 0)
-        WF.Theme.StyleBox(plUI.pausedCancelBtn, { 0.22, 0.06, 0.07, 0.90 }, p.danger, 0.92)
-        plUI.pausedCancelX1:SetColorTexture(1.0, 0.56, 0.54, 1.0)
-        plUI.pausedCancelX2:SetColorTexture(1.0, 0.56, 0.54, 1.0)
+        WF.Theme.StyleBox(plUI.pausedCancelBtn, p.surface or p.header or p.card, p.border, 0.92)
+        local xCol = p.isLight and (p.danger or { 0.65, 0.20, 0.18 }) or (p.textDim or { 0.85, 0.85, 0.88 })
+        plUI.pausedCancelX1:SetColorTexture(xCol[1], xCol[2], xCol[3], 0.95)
+        plUI.pausedCancelX2:SetColorTexture(xCol[1], xCol[2], xCol[3], 0.95)
         plUI.pausedCancelBtn:Show()
         plUI.pausedPlacesBtn:SetPoint("RIGHT", plUI.pausedCancelBtn, "LEFT", -4, 0)
     else
@@ -3026,10 +3359,11 @@ function GF.HideBottomStrips()
     xpPill:Hide()
     modePill:Hide()
     svcDockBtn:Hide()
+    if WF.ZoneDungeonPill and WF.ZoneDungeonPill.Refresh then WF.ZoneDungeonPill.Refresh() end
 end
 
 function GF.UpdateXpStrip()
-    if WF.db and WF.db.routePaused then
+    if (WF.db and WF.db.routePaused) or (WF.DungeonPrep and WF.DungeonPrep.HasActivePrep and WF.DungeonPrep.HasActivePrep()) then
         GF.HideBottomStrips()
         return
     end
@@ -3050,6 +3384,7 @@ function GF.UpdateXpStrip()
     local maxXP = UnitXPMax and UnitXPMax("player") or 0
     if lvl >= maxLvl or maxXP <= 0 then
         xpPill:Hide()
+        if WF.ZoneDungeonPill and WF.ZoneDungeonPill.Refresh then WF.ZoneDungeonPill.Refresh() end
         return
     end
 
@@ -3086,6 +3421,7 @@ function GF.UpdateXpStrip()
     xpPill:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -3)
     xpPill:SetPoint("RIGHT", modePill, "LEFT", -4, 0)
     xpPill:Show()
+    if WF.ZoneDungeonPill and WF.ZoneDungeonPill.Refresh then WF.ZoneDungeonPill.Refresh() end
 end
 
 xpPill:SetScript("OnClick", function(_, btn)
@@ -3691,6 +4027,7 @@ end
 
 WF.On("THEME_CHANGED", function()
     StyleZoneSuggestPopup()
+    if svcMenu:IsShown() or plUI.subMenu:IsShown() then StyleServicesDock() end
     if shopPopup:IsShown() and nearPill._actions then
         PopulateShoppingPopup(nearPill._actions)
     end
@@ -3706,11 +4043,16 @@ WF.On("NAV_TARGET_CHANGED", function()
     GF.Refresh()
 end)
 
+WF.On("QUEST_PROGRESS_TICK", function()
+    GF.Refresh()
+end)
+
 WF.On("ORCH_UPDATED", function()
     if lastOrchVisualOn ~= IsOrchVisualActive() then
         GF.ApplyTheme()
         GF.Refresh()
         GF.UpdateXpStrip()
+        if svcMenu:IsShown() or plUI.subMenu:IsShown() then StyleServicesDock() end
     end
 end)
 

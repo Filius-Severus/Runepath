@@ -234,8 +234,17 @@ local function HandlePinClick(step, mouseBtn)
                     target.objs = WF.Data.GetLiveObjectives(target.questID)
                 end
             end
-            WF.Nav.SetManualTarget(target)
+            if WF.db and WF.db.routePaused and WF.Places and WF.Places.BeginTempTravel then
+                WF.Places.BeginTempTravel()
+                if WF.Places.SaveTempTravel then WF.Places.SaveTempTravel(target) end
+            end
+            if WF.Services and WF.Services.GoToPoint then
+                WF.Services.GoToPoint(target, false, false)
+            else
+                WF.Nav.SetManualTarget(target)
+            end
             if WF.GuideFrame then WF.GuideFrame.Refresh() end
+            WMT.Draw()
             WF.Print(WF.L("Guiding to: |cFFFFFFFF", "Llevándote a: |cFFFFFFFF") .. tostring(step.title) .. "|r")
         end
     end
@@ -624,9 +633,9 @@ local function DrawWorldTrail(w, h, invScale, isOpenMap, O, shownMapID, p)
     local isAtlas = (rk == "atlas")
     local isDegraded3D = (rk == "3d") and (fbLvl > 0 or N.complete == false)
     local effStyle = isDirectLike and "diamond" or ((isAtlas and style == "ribbon") and "dash" or style)
-    local sizeMul = isDirectLike and 0.70 or (isAtlas and 0.85 or (isDegraded3D and 0.95 or 1.0))
-    local spaceMul = isDirectLike and 1.60 or (isAtlas and 1.25 or (isDegraded3D and 1.25 or 1.0))
-    local alpha = isDirectLike and 0.42 or (isAtlas and 0.62 or (isDegraded3D and 0.72 or 0.96))
+    local sizeMul = isDirectLike and 0.85 or (isAtlas and 0.85 or (isDegraded3D and 0.95 or 1.0))
+    local spaceMul = isDirectLike and 1.40 or (isAtlas and 1.25 or (isDegraded3D and 1.25 or 1.0))
+    local alpha = isDirectLike and 0.65 or (isAtlas and 0.62 or (isDegraded3D and 0.72 or 0.96))
 
     -- Build contiguous in-canvas runs so unprojected/off-canvas gaps NEVER bridge mountains/oceans!
     local runs, curRun = {}, nil
@@ -1239,7 +1248,7 @@ watcher:SetScript("OnUpdate", function(_, dt)
         return
     end
     acc = acc + dt
-    if acc >= 0.10 then
+    if acc >= 0.18 then
         acc = 0
         local N = WF.Nav
         local t = N and N.target

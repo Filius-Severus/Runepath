@@ -12,7 +12,7 @@
 ## Notes-zhCN: 魔兽世界：Forever 独立原地升级指南。
 ## Notes-zhTW: 魔獸世界：Forever 獨立原地升級指南。
 ## Author: Filius-Severus
-## Version: 2.4.2
+## Version: 2.5.0
 ## X-License: GPL-3.0-or-later
 ## Dependencies: Runepath_Data
 ## OptionalDeps:
@@ -30,11 +30,17 @@ Engine\Router.lua
 Engine\Automation.lua
 Engine\Services.lua
 Engine\Places.lua
+Engine\DungeonPrep.lua
+Engine\Companion.lua
 Engine\Orchestrator.lua
 Engine\ArmoryLens.lua
 AtlasMesh\Registry.lua
 AtlasMesh\Atlas_EK.lua
 AtlasMesh\Atlas_Kalimdor.lua
+Nav\MacroGraphData.lua
+Nav\MacroGraph.lua
+Nav\FloorAnchorsData.lua
+Nav\FloorAnchors.lua
 Nav\PolyNav_Pilot.lua
 Nav\NavSmooth.lua
 Nav\NavTelemetry.lua
@@ -56,3 +62,6 @@ UI\RadarFrame.lua
 UI\OrchestratorPopup.lua
 UI\WelcomeFrame.lua
 UI\ArmoryPopup.lua
+UI\CompanionPopup.lua
+UI\DungeonPrepTracker.lua
+UI\ZoneDungeonPill.lua

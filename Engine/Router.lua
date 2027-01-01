@@ -720,7 +720,7 @@ function Router.ClearSkippedInMap(mapID)
 end
 
 -- Recompute dynamic In-Site route for Router.activeMapID
-function Router.Rebuild(fromWalkCost, resetHysteresis)
+function Router.Rebuild(fromWalkCost, resetHysteresis, isProximity)
     -- Remember current #1 step for anti-jitter hysteresis (prevents flipping targets every 2 steps!)
     local prevTop = (not resetHysteresis) and Router.steps and Router.steps[1] or nil
     local prevTopKey = (prevTop and prevTop.kind ~= "done") and StepCostKey(prevTop) or nil
@@ -728,7 +728,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
     wipe(Router.steps)
     wipe(Router.nearby)
     wipe(Router.coLocated)
-    if WF.AtlasLens and WF.AtlasLens.Invalidate then
+    if (not isProximity) and WF.AtlasLens and WF.AtlasLens.Invalidate then
         WF.AtlasLens.Invalidate()
     end
     RefreshLiveProgressTracker()
@@ -769,7 +769,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
 
     Router.activeMapID = mapID
     if not mapID then
-        WF.Emit("ROUTE_UPDATED")
+        WF.Emit("ROUTE_UPDATED", isProximity and { proximity = true } or nil)
         return
     end
     UpdateActiveMapScale(mapID)
@@ -1665,7 +1665,7 @@ function Router.Rebuild(fromWalkCost, resetHysteresis)
         Router._preEmitMarked = true
         WF.PerfMark("ROUTER_PRE_EMIT", nil, "steps=" .. tostring(#Router.steps))
     end
-    WF.Emit("ROUTE_UPDATED")
+    WF.Emit("ROUTE_UPDATED", isProximity and { proximity = true } or nil)
 end
 
 -- Build ranked list of all zones for Map Radar

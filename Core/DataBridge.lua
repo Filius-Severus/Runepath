@@ -299,6 +299,20 @@ function DB.GetAllNpcIDs()
     return {}
 end
 
+local allObjectIDsCache = nil
+function DB.GetAllObjectIDs()
+    if allObjectIDsCache then return allObjectIDsCache end
+    local rpd = GetRunepathData()
+    if rpd and rpd.Ids then
+        local ids = rpd.Ids("object")
+        if type(ids) == "table" and #ids > 0 then
+            allObjectIDsCache = ids
+            return ids
+        end
+    end
+    return {}
+end
+
 function DB.GetAllQuestIDs()
     if allQuestIDsCache then return allQuestIDsCache end
     local out = {}

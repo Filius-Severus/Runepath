@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://discord.gg/gpDjnup49x"><img src="https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord" /></a>
   <a href="https://www.curseforge.com/wow/addons/runepath-leveling-guide"><img src="https://img.shields.io/badge/CurseForge-Runepath-F16436?style=for-the-badge&logo=curseforge&logoColor=white" alt="CurseForge" /></a>
-  <img src="https://img.shields.io/badge/Version-2.4.2-2ECC71?style=for-the-badge" alt="Version 2.4.2" />
+  <img src="https://img.shields.io/badge/Version-2.5.0-2ECC71?style=for-the-badge" alt="Version 2.5.0" />
   <img src="https://img.shields.io/badge/WoW_Forever-Interface_16001-E0B450?style=for-the-badge" alt="WoW Forever 16001" />
   <img src="https://img.shields.io/badge/Languages-10_Built--in-F59E0B?style=for-the-badge" alt="10 Languages" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="GPL-3.0" />
@@ -32,9 +32,42 @@ Found a bug or have an idea? Join our Discord community: **https://discord.gg/gp
   <img src="assets/Runepath_04_Grimoire_Themes.png" alt="Grimoire and 13 Live Themes" width="900" />
 </p>
 
+<p align="center">
+  <img src="assets/01_Runepath_Dungeon_Update_Hero.png" alt="Runepath 2.5.0 Dungeon Update" width="900" />
+</p>
+
+<p align="center">
+  <img src="assets/02_Runepath_Dungeon_Workflow.png" alt="Dungeon Quest Workflow" width="445" />
+  <img src="assets/03_Runepath_Dungeon_Routing.png" alt="3D Dungeon Routing" width="445" />
+</p>
+
+<p align="center">
+  <img src="assets/04_Runepath_Dungeon_NPC_Finder.png" alt="Dungeon NPC Finder" width="445" />
+  <img src="assets/05_Runepath_Dungeon_Quest_Chains.png" alt="Outdoor Quest Chains" width="445" />
+</p>
+
+<p align="center">
+  <img src="assets/06_Runepath_Dungeon_Update_Cover.png" alt="Runepath Dungeon Update Cover" width="900" />
+</p>
+
 ---
 
-## What's New in Runepath 2.4.2
+## What's New in Runepath 2.5.0 — The Dungeon &amp; High-Precision Navigation Update
+
+- **Complete Dungeon Preparation System (All 35 WoW Forever Dungeons):** Ready for a dungeon run? Runepath now guides you through every dungeon quest and optional outdoor quest chain across all 35 dungeons (Classic + all 9 WoW Forever dungeons). Pick whether you want quick pickups or full chains — Runepath remembers your choice, walks you through each outdoor pre-quest step with clear hints and 1-click quest-item buttons, protects your dungeon quests from being accidentally dropped when you return to normal questing, and sends you straight to the entrance as soon as you're fully loaded.
+- **Discreet Collapsible Dungeon Mini-Tab:** Replaced the wide permanent zone dungeon bar with a sleek mini pull-tab tucked cleanly beneath the guide box (complete with the classic Dungeon Portal icon). It stays subtly muted when a dungeon is below your level, unfolds with one click to show all dungeons and available quests in your zone, and tucks neatly back away when you close it.
+- **High-Precision 3D Navigation &amp; Real Roads Across All of Azeroth:** Rebuilt the entire world navigation meshes across Eastern Kingdoms, Kalimdor, Riverglades, Mount Hyjal, and Zephras Isle for dramatically sharper terrain accuracy, real roads and city plazas, accurate water/shore detection, and smooth curved routes. Long cross-zone rides, mountain passes, the Thousand Needles Great Lift, ferries, boats, and flight paths now connect cleanly across the entire continent without straight-line mountain cuts or rubber-banding.
+- **Zero-Freeze Performance Overhaul:** Eliminated micro-freezes while riding across zones, crossing borders, looting, and killing quest mobs so gameplay stays silky-smooth at full FPS.
+- **Full-Clarity Travel Card &amp; Session Persistence:** Heading to a dungeon, capital, flight master, vendor, boat, or party member now shows a clean, full-width Travel Card with zero cut-off text — and remembers your active travel destination across `/reload` and game restarts with zero flicker of the default Blizzard quest tracker.
+- **UI, Language &amp; Map Polish:**
+  - Auto-detects your game client language on first login (while still letting you switch anytime in Settings).
+  - Clicking any `?`, `!`, or objective pin on the World Map or Minimap now routes you immediately — even across zones/continents or while your main guide is paused.
+  - Redesigned Paused Card with crisp contrast on every theme and a clean theme-matched Resume button, plus pixel-centered close `X` buttons across every window.
+  - Fixed mob hover tooltips so completed objectives never display another mob's progress count, and live kill counts stay 100% in sync.
+
+---
+
+## Previously in Runepath 2.4.2
 
 - **Harbor Pier Routing Fix (`PolyNav`):** Fixed an issue where boat destinations slightly off the edge of wooden piers (such as **Menethil Harbor → Theramore**) snapped to the sloped seabed polygon underneath instead of the pier deck above. Un-Z'd destinations sitting above low seabed geometry now expand the deck search radius to `14 yd` and only swap when height genuinely improves — routing straight down the wooden pier (**`285.0 yd` backtracking underwater → `96.1 yd` across the pier**, `4 pts`, `0` water). Protects docks and piers across all of Azeroth.
 

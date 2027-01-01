@@ -361,6 +361,9 @@ function Theme.TintInline(text)
         :gsub("|c[fF][fF]46[dD][cC][cC]8", "|cFF135E66")
         :gsub("|c[fF][fF]45[eE]6[cC]8", "|cFF135E66")
         :gsub("|c[fF][fF]66[dD]8[fF][fF]", "|cFF135E66")
+        :gsub("|c[fF][fF]7[eE][cC]8[fF][fF]", "|cFF165B8A")
+        :gsub("|c[fF][fF]6[eE][eE]7[bB]7", "|cFF1D6E32")
+        :gsub("|c[fF][fF][dD]8[aA]4[fF][fF]", "|cFF6B2D8A")
         :gsub("|c[fF][fF][fF][fF]9238", "|cFFA64B0C")
         :gsub("|c[fF][fF][aA]6[bB]0[cC]2", "|cFF563C23")
         :gsub("|c[fF][fF]969[cC][aA]6", "|cFF684A2A")
@@ -539,28 +542,39 @@ function Theme.CreateButton(parent, w, h, label)
     return btn
 end
 
--- Unified red X close button (matches the Guide HUD's crisp icon_skip.png style in every theme)
+-- Unified pixel-centered vector X close button (always mathematically centered at any UI scale)
 function Theme.CreateCloseButton(parent, size, onClick)
     local sz = size or 20
     local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
     btn:SetSize(sz, sz)
 
-    local ic = btn:CreateTexture(nil, "OVERLAY")
-    local icSz = math.max(10, math.floor(sz * 0.60 + 0.5))
-    ic:SetSize(icSz, icSz)
-    ic:SetPoint("CENTER", 0, 0)
-    ic:SetTexture("Interface\\AddOns\\Runepath\\Media\\icon_skip.png")
-    btn.icon = ic
+    local r = math.max(3.5, math.floor(sz * 0.21 + 0.5))
+    local x1 = btn:CreateLine(nil, "OVERLAY")
+    x1:SetThickness(1.6)
+    x1:SetStartPoint("CENTER", btn, -r, -r)
+    x1:SetEndPoint("CENTER", btn, r, r)
+
+    local x2 = btn:CreateLine(nil, "OVERLAY")
+    x2:SetThickness(1.6)
+    x2:SetStartPoint("CENTER", btn, -r, r)
+    x2:SetEndPoint("CENTER", btn, r, -r)
+
+    btn._x1 = x1
+    btn._x2 = x2
+    local function SetXColor(cr, cg, cb, ca)
+        x1:SetColorTexture(cr, cg, cb, ca or 1.0)
+        x2:SetColorTexture(cr, cg, cb, ca or 1.0)
+    end
 
     btn.ApplyTheme = function(self)
         local p = Theme.Get()
         local op = math.max(0.65, Theme.GetOpacity())
         if p.isLight then
             Theme.StyleBox(self, { 0.54, 0.14, 0.12, 0.96 }, { 0.86, 0.38, 0.32, 0.98 }, 0.98)
-            self.icon:SetVertexColor(1.0, 0.92, 0.88, 1.0)
+            SetXColor(1.0, 0.92, 0.88, 1.0)
         else
             Theme.StyleBox(self, { 0.24, 0.06, 0.07, 0.92 }, p.danger, op * 0.94)
-            self.icon:SetVertexColor(1.0, 0.58, 0.56, 0.96)
+            SetXColor(1.0, 0.58, 0.56, 0.96)
         end
     end
 
@@ -568,10 +582,10 @@ function Theme.CreateCloseButton(parent, size, onClick)
         local p = Theme.Get()
         if p.isLight then
             Theme.StyleBox(self, { 0.68, 0.17, 0.14, 1.0 }, { 0.96, 0.48, 0.40, 1.0 }, 1.0)
-            self.icon:SetVertexColor(1.0, 0.96, 0.94, 1.0)
+            SetXColor(1.0, 0.96, 0.94, 1.0)
         else
             Theme.StyleBox(self, { 0.40, 0.09, 0.10, 0.98 }, p.danger, 0.98)
-            self.icon:SetVertexColor(1.0, 0.80, 0.78, 1.0)
+            SetXColor(1.0, 0.80, 0.78, 1.0)
         end
     end)
     btn:SetScript("OnLeave", function(self)

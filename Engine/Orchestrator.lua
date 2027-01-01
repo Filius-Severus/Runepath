@@ -1061,7 +1061,7 @@ local function ApplyZoneSwitch(mapID, silent)
     end
 end
 
-function Orch.Recalculate(force)
+local function RunRecalculate(force, yieldFn)
     if not (WF.ZoneIndex and WF.ZoneIndex.ready and WF.ZoneIndex.zoneList) then
         return Orch.roadmap
     end
@@ -1092,13 +1092,21 @@ function Orch.Recalculate(force)
     local globalReadyIds = (WF.Engine and WF.Engine.BuildGlobalReadyActiveSet) and WF.Engine.BuildGlobalReadyActiveSet() or nil
     local scored, byMap = {}, {}
 
-    for _, zone in ipairs(WF.ZoneIndex.zoneList) do
+    local sliceT0 = (yieldFn and debugprofilestop) and debugprofilestop() or 0
+    for idx, zone in ipairs(WF.ZoneIndex.zoneList) do
         local ev = WF.Engine.EvaluateZone(zone, playerLvl, mode, elites, escorts, globalReadyIds)
         if ev then
             local entry = EvaluateSingleZone(zone, ev, activePtsByMap[zone.mapID], playerLvl, pMap, pCont, pInst, pwx, pwy)
             if entry then
                 scored[#scored + 1] = entry
                 byMap[entry.mapID] = entry
+            end
+        end
+        if yieldFn and (idx % 2 == 0) then
+            local tNow = debugprofilestop and debugprofilestop() or sliceT0
+            if (tNow - sliceT0) >= 2.2 then
+                yieldFn()
+                sliceT0 = debugprofilestop and debugprofilestop() or 0
             end
         end
     end
@@ -1351,25 +1359,69 @@ Orch._test = {
 
 local firstOrchDone = false
 local orchDeferPending = false
+local orchSliceCo = nil
+local orchSliceT0 = 0
+local orchSliceFrame = CreateFrame and CreateFrame("Frame") or nil
+if orchSliceFrame then
+    orchSliceFrame:Hide()
+    orchSliceFrame:SetScript("OnUpdate", function()
+        if not orchSliceCo then
+            orchSliceFrame:Hide()
+            return
+        end
+        local ok, err = coroutine.resume(orchSliceCo)
+        if (not ok) or coroutine.status(orchSliceCo) == "dead" then
+            orchSliceCo = nil
+            orchSliceFrame:Hide()
+            if (not ok) and WF.Log then
+                WF.Log("ORCH", "slice_err=" .. tostring(err))
+            end
+            if not firstOrchDone then
+                firstOrchDone = true
+                if WF.PerfMark then
+                    WF.PerfMark("FIRST_ORCH_DONE", (debugprofilestop and debugprofilestop() - orchSliceT0) or 0)
+                end
+            end
+        end
+    end)
+end
+
+function Orch.Recalculate(force)
+    orchSliceCo = nil
+    if orchSliceFrame then orchSliceFrame:Hide() end
+    return RunRecalculate(force, nil)
+end
+
+local function StartSlicedOrch(force)
+    if not (WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled()) then return end
+    if orchSliceFrame and coroutine and coroutine.create then
+        orchSliceT0 = debugprofilestop and debugprofilestop() or 0
+        orchSliceCo = coroutine.create(function()
+            RunRecalculate(force, coroutine.yield)
+        end)
+        orchSliceFrame:Show()
+    else
+        local t0 = debugprofilestop and debugprofilestop() or 0
+        Orch.Recalculate(force)
+        if not firstOrchDone then
+            firstOrchDone = true
+            if WF.PerfMark then
+                WF.PerfMark("FIRST_ORCH_DONE", (debugprofilestop and debugprofilestop() - t0) or 0)
+            end
+        end
+    end
+end
+
 local function ScheduleOrchRecalc(force, delay)
     if delay and delay > 0 and C_Timer and C_Timer.After then
         if orchDeferPending then return end
         orchDeferPending = true
         C_Timer.After(delay, function()
             orchDeferPending = false
-            if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then
-                local t0 = debugprofilestop and debugprofilestop() or 0
-                Orch.Recalculate(force)
-                if not firstOrchDone then
-                    firstOrchDone = true
-                    if WF.PerfMark then
-                        WF.PerfMark("FIRST_ORCH_DONE", (debugprofilestop and debugprofilestop() - t0) or 0)
-                    end
-                end
-            end
+            StartSlicedOrch(force)
         end)
     else
-        Orch.Recalculate(force)
+        StartSlicedOrch(force)
     end
 end
 
@@ -1385,17 +1437,19 @@ WF.On("OPTIONS_CHANGED", function()
     if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then Orch.Recalculate(true) end
 end)
 
-WF.On("ROUTE_UPDATED", function()
+WF.On("ROUTE_UPDATED", function(meta)
+    if meta and meta.proximity then return end
     if not (WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled()) then return end
     if not firstOrchDone then
         ScheduleOrchRecalc(true, 0.6)
         return
     end
-    Orch.Recalculate(false)
+    -- Defer 43-zone Orchestrator scan off the Router.Rebuild frame so both never stack into a single-frame freeze
+    ScheduleOrchRecalc(false, 0.35)
 end)
 
 WF.On("ZONE_CHANGED", function()
-    if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then Orch.Recalculate(false) end
+    if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then ScheduleOrchRecalc(false, 0.25) end
 end)
 
 local macroEv = CreateFrame and CreateFrame("Frame") or nil
@@ -1406,15 +1460,9 @@ if macroEv and macroEv.RegisterEvent then
         if WF.ZoneIndex and WF.ZoneIndex.ready and Orch.IsEnabled() then
             if event == "QUEST_TURNED_IN" then
                 lastTurnInAt = (GetTime and GetTime()) or 0
-                if C_Timer and C_Timer.After then
-                    C_Timer.After(3.0, function() Orch.Recalculate(true) end)
-                else
-                    Orch.Recalculate(true)
-                end
-            elseif C_Timer and C_Timer.After then
-                C_Timer.After(0.6, function() Orch.Recalculate(true) end)
+                ScheduleOrchRecalc(true, 3.0)
             else
-                Orch.Recalculate(true)
+                ScheduleOrchRecalc(true, 0.6)
             end
         end
     end)

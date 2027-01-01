@@ -28,6 +28,15 @@ end
 
 local function IsQuestInActiveRoute(questID)
     if not questID then return false end
+    -- Dungeon Prep override: quests the player explicitly chose to collect for a dungeon
+    -- always auto-accept even when outdoor elite/escort/level filters are OFF.
+    if WF.DungeonPrep and WF.DungeonPrep.IsPrepQuest and WF.DungeonPrep.IsPrepQuest(questID) then
+        return true
+    end
+    -- While actively collecting Dungeon Prep quests, never auto-open or auto-accept unrelated outdoor quests!
+    if WF.DungeonPrep and WF.DungeonPrep.IsRoutingPrep and WF.DungeonPrep.IsRoutingPrep() then
+        return false
+    end
     if WF.char and WF.char.skippedQuests and WF.char.skippedQuests[questID] then
         return false
     end
@@ -97,6 +106,7 @@ local function TryAcceptQuestSafe(expectedQuestID)
     if not (QuestFrame and QuestFrame:IsShown()) then return end
     local curId = GetQuestID and GetQuestID()
     if curId and not WF.IsSecret(curId) and expectedQuestID and curId ~= expectedQuestID then return end
+    if expectedQuestID and not IsQuestInActiveRoute(expectedQuestID) then return end
     if AcceptQuest then
         pcall(AcceptQuest)
     end
@@ -220,12 +230,14 @@ qFrame:RegisterEvent("GOSSIP_SHOW")
 qFrame:RegisterEvent("QUEST_GREETING")
 qFrame:RegisterEvent("QUEST_DETAIL")
 qFrame:RegisterEvent("QUEST_FINISHED")
+qFrame:RegisterEvent("QUEST_ACCEPTED")
 qFrame:RegisterEvent("QUEST_PROGRESS")
 qFrame:RegisterEvent("QUEST_COMPLETE")
 
 local recentAcceptAt = {} -- [questID] = GetTime(), protects against GOSSIP_SHOW/QUEST_DETAIL race!
 local lastAnyAcceptAt = -100
 local lastAutoBatchAt = -100 -- tracks auto-accept / auto-turnin bursts so we only auto-close after Runepath acted
+local lastBatchWasPrep = false
 
 function Auto.IsQuestAccepting(windowSec)
     local now = (GetTime and GetTime()) or 0
@@ -239,8 +251,9 @@ local function MarkRecentAccept(qId)
     lastAnyAcceptAt = now
 end
 
-local function MarkAutoBatch()
+local function MarkAutoBatch(isPrep)
     lastAutoBatchAt = (GetTime and GetTime()) or 0
+    if isPrep then lastBatchWasPrep = true end
 end
 
 local function WasRecentAutoBatch(windowSec)
@@ -250,6 +263,10 @@ end
 
 local function GetQuestSkipReason(q, qId, curMap)
     if not q then return nil end
+    -- Dungeon Prep override: never nag/block dungeon quests the player chose to pick up!
+    if WF.DungeonPrep and WF.DungeonPrep.IsPrepQuest and WF.DungeonPrep.IsPrepQuest(qId) then
+        return nil
+    end
     local pLvl = UnitLevel("player") or 1
     local mode = (WF.db and WF.db.mode) or "normal"
     local qlvl = tonumber(q.level)
@@ -275,6 +292,7 @@ end
 
 local function CloseQuestWindowAfterBatch(isGossip, leftCount)
     lastAutoBatchAt = -100 -- consume burst so the next manual click on this NPC stays open!
+    lastBatchWasPrep = false
     if leftCount and leftCount > 0 then
         WF.Print(string.format(
             WF.L(
@@ -310,6 +328,7 @@ end
 local function CheckSilentMissingAccept(offeredSet)
     local cur = WF.Nav and WF.Nav.target
     if not (cur and cur.kind == "accept" and cur.questID and cur.npcId) then return end
+    if cur.isDungeonPrep then return end -- Never permanently skip a Dungeon Prep quest!
     local targetQId = cur.questID
     local targetNpcId = cur.npcId
     local now = (GetTime and GetTime()) or 0
@@ -346,7 +365,7 @@ local function CheckSilentMissingAccept(offeredSet)
     end
 end
 
-qFrame:SetScript("OnEvent", function(_, event)
+qFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
     if event == "GOSSIP_SHOW" and C_GossipInfo then
         local avail = C_GossipInfo.GetAvailableQuests and C_GossipInfo.GetAvailableQuests() or {}
         local offered = {}
@@ -365,17 +384,20 @@ qFrame:SetScript("OnEvent", function(_, event)
         end
         if not IsManualGuideMode() then
             for _, q in ipairs(avail) do
-                if q.questID and not WF.IsSecret(q.questID) and (not IsQuestDeclinedRecently(q.questID)) and IsQuestInActiveRoute(q.questID) then
-                    MarkAutoBatch()
+                if q.questID and not WF.IsSecret(q.questID)
+                    and not (WF.Engine and WF.Engine.IsOnQuest and WF.Engine.IsOnQuest(q.questID))
+                    and (not IsQuestDeclinedRecently(q.questID)) and IsQuestInActiveRoute(q.questID) then
+                    local isP = WF.DungeonPrep and WF.DungeonPrep.IsPrepQuest and WF.DungeonPrep.IsPrepQuest(q.questID)
+                    MarkAutoBatch(isP)
                     C_GossipInfo.SelectAvailableQuest(q.questID)
                     return
                 end
             end
             -- Finished all needed turn-ins & accepts here: close automatically ONLY after a Runepath auto-batch
-            -- and ONLY when the NPC has no non-quest gossip options (vendor, flight master, dialogue, etc.).
+            -- (For Dungeon Prep, close cleanly even if gossip/extra quests exist so we never chain into unrelated quests!)
             if WasRecentAutoBatch(3.5) then
                 local opts = C_GossipInfo.GetOptions and C_GossipInfo.GetOptions() or {}
-                if #opts == 0 then
+                if #opts == 0 or lastBatchWasPrep then
                     CloseQuestWindowAfterBatch(true, #avail)
                     return
                 end
@@ -404,8 +426,11 @@ qFrame:SetScript("OnEvent", function(_, event)
         if not IsManualGuideMode() then
             for i = 1, nAvail do
                 local qId = GetAvailableQuestInfo and select(5, GetAvailableQuestInfo(i))
-                if qId and not WF.IsSecret(qId) and (not IsQuestDeclinedRecently(qId)) and IsQuestInActiveRoute(qId) then
-                    MarkAutoBatch()
+                if qId and not WF.IsSecret(qId)
+                    and not (WF.Engine and WF.Engine.IsOnQuest and WF.Engine.IsOnQuest(qId))
+                    and (not IsQuestDeclinedRecently(qId)) and IsQuestInActiveRoute(qId) then
+                    local isP = WF.DungeonPrep and WF.DungeonPrep.IsPrepQuest and WF.DungeonPrep.IsPrepQuest(qId)
+                    MarkAutoBatch(isP)
                     SelectAvailableQuest(i)
                     return
                 end
@@ -422,6 +447,57 @@ qFrame:SetScript("OnEvent", function(_, event)
             pcall(StaticPopup_Hide, "RUNEPATH_CROSS_ZONE_CONFIRM")
         end
 
+    elseif event == "QUEST_ACCEPTED" then
+        local a1 = (arg1 ~= nil and not WF.IsSecret(arg1)) and tonumber(arg1) or nil
+        local a2 = (arg2 ~= nil and not WF.IsSecret(arg2)) and tonumber(arg2) or nil
+        local qid = a2 or a1
+        if qid and WF.DungeonPrep and WF.DungeonPrep.IsPrepQuest and WF.DungeonPrep.IsPrepQuest(qid)
+            and WF.DungeonPrep.IsRoutingPrep and WF.DungeonPrep.IsRoutingPrep() then
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.18, function()
+                    if not ShouldAutomate() then return end
+                    local isGossip = (GossipFrame and GossipFrame:IsShown()) and true or false
+                    local isQuest = (QuestFrame and QuestFrame:IsShown()) and true or false
+                    if not isGossip and not isQuest then return end
+                    -- Keep open only if another unaccepted DungeonPrep quest is offered on this same NPC
+                    local morePrep = false
+                    if isGossip and C_GossipInfo and C_GossipInfo.GetAvailableQuests then
+                        for _, aq in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do
+                            if aq.questID and not WF.IsSecret(aq.questID) and aq.questID ~= qid
+                                and not (WF.Engine and WF.Engine.IsOnQuest and WF.Engine.IsOnQuest(aq.questID))
+                                and WF.DungeonPrep.IsPrepQuest(aq.questID) then
+                                morePrep = true
+                                break
+                            end
+                        end
+                    elseif isQuest and GetNumAvailableQuests and GetAvailableQuestInfo then
+                        for i = 1, (GetNumAvailableQuests() or 0) do
+                            local aqId = select(5, GetAvailableQuestInfo(i))
+                            if aqId and not WF.IsSecret(aqId) and aqId ~= qid
+                                and not (WF.Engine and WF.Engine.IsOnQuest and WF.Engine.IsOnQuest(aqId))
+                                and WF.DungeonPrep.IsPrepQuest(aqId) then
+                                morePrep = true
+                                break
+                            end
+                        end
+                    end
+                    if morePrep then return end
+                    lastAutoBatchAt = -100
+                    lastBatchWasPrep = false
+                    if isGossip then
+                        if C_GossipInfo and C_GossipInfo.CloseGossip then
+                            pcall(C_GossipInfo.CloseGossip)
+                        elseif CloseGossip then
+                            pcall(CloseGossip)
+                        end
+                    end
+                    if isQuest and CloseQuest then
+                        pcall(CloseQuest)
+                    end
+                end)
+            end
+        end
+
     elseif event == "QUEST_DETAIL" then
         if StaticPopup_Hide then
             pcall(StaticPopup_Hide, "RUNEPATH_HIGH_LEVEL_CONFIRM")
@@ -429,6 +505,12 @@ qFrame:SetScript("OnEvent", function(_, event)
         end
         local qId = GetQuestID and GetQuestID()
         if qId and not WF.IsSecret(qId) then
+            local isPrep = WF.DungeonPrep and WF.DungeonPrep.IsPrepQuest and WF.DungeonPrep.IsPrepQuest(qId)
+            local routingPrep = WF.DungeonPrep and WF.DungeonPrep.IsRoutingPrep and WF.DungeonPrep.IsRoutingPrep()
+            -- While actively preparing a dungeon, never auto-accept or pop filter/cross-zone dialogs for unrelated quests!
+            if routingPrep and not isPrep then
+                return
+            end
             MarkRecentAccept(qId)
             local q = WF.Data.GetQuest(qId)
             local curMap = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player"))
@@ -498,7 +580,7 @@ qFrame:SetScript("OnEvent", function(_, event)
                 return
             end
             -- Cross-zone turn-in guard: warn before accepting quests that turn in on another zone!
-            local destMap = IsTurnInOutsideCurrentZone(q, curMap)
+            local destMap = (not isPrep) and IsTurnInOutsideCurrentZone(q, curMap) or nil
             if destMap then
                 local qTitle = WF.Data.GetQuestTitle(qId) or (GetTitleText and GetTitleText()) or ("Quest #" .. qId)
                 local destName = WF.Data.GetMapName and WF.Data.GetMapName(destMap) or ("Zone #" .. destMap)
@@ -530,7 +612,7 @@ qFrame:SetScript("OnEvent", function(_, event)
             end
             if (not IsManualGuideMode()) and ShouldAutomate() and IsQuestInActiveRoute(qId) then
                 MarkRecentAccept(qId)
-                MarkAutoBatch()
+                MarkAutoBatch(isPrep)
                 WF.Log("AUTO", string.format("AUTO_ACCEPT q=%d", qId))
                 -- Slight 0.08s delay + 0.24s safety retry prevents WoW 16001 from ignoring instant same-frame AcceptQuest()
                 C_Timer.After(0.08, function() TryAcceptQuestSafe(qId) end)
@@ -694,14 +776,18 @@ end
 
 local trkEv = CreateFrame("Frame")
 trkEv:RegisterEvent("PLAYER_REGEN_ENABLED")
+trkEv:RegisterEvent("PLAYER_LOGIN")
 trkEv:RegisterEvent("PLAYER_ENTERING_WORLD")
 trkEv:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_REGEN_ENABLED" then
         if (WF.db and WF.db.hideBlizzTracker) or pendingTrackerShow then
             Auto.ApplyHideBlizzTracker(pendingTrackerShow)
         end
-    elseif event == "PLAYER_ENTERING_WORLD" then
-        C_Timer.After(1.2, function() Auto.ApplyHideBlizzTracker(false) end)
+    elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+        Auto.ApplyHideBlizzTracker(false)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.5, function() Auto.ApplyHideBlizzTracker(false) end)
+        end
     end
 end)
 
@@ -761,9 +847,10 @@ end
 function Auto.GetOutsideGuideQuests(includeReady)
     local out = {}
     local keptReady = {}
+    local keptDungeon = {}
     local R = WF.Router
     local mapID = R and R.activeMapID
-    if not mapID then return out, keptReady end
+    if not mapID then return out, keptReady, keptDungeon end
     local z = WF.ZoneIndex and WF.ZoneIndex.zones and WF.ZoneIndex.zones[mapID]
     local inGuide = {}
     if z and z.questById then
@@ -775,6 +862,7 @@ function Auto.GetOutsideGuideQuests(includeReady)
         end
     end
 
+    local isDungFn = WF.DungeonPrep and WF.DungeonPrep.IsProtectedDungeonQuest
     local escortsOff = (WF.db and WF.db.escorts == false)
     if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
         local n = C_QuestLog.GetNumQuestLogEntries() or 0
@@ -793,7 +881,9 @@ function Auto.GetOutsideGuideQuests(includeReady)
                         ready = isReady,
                         reason = isFilteredEscort and "escort" or "outside",
                     }
-                    if isReady and not includeReady then
+                    if isDungFn and isDungFn(qId) then
+                        keptDungeon[#keptDungeon + 1] = rec
+                    elseif isReady and not includeReady then
                         keptReady[#keptReady + 1] = rec
                     else
                         out[#out + 1] = rec
@@ -802,7 +892,7 @@ function Auto.GetOutsideGuideQuests(includeReady)
             end
         end
     end
-    return out, keptReady
+    return out, keptReady, keptDungeon
 end
 
 function Auto.GetIncompleteLocalQuestsForMap(mapID)
@@ -838,9 +928,21 @@ function Auto.AbandonIncompleteQuestsInMap(mapID)
 end
 
 function Auto.PromptAbandonOutsideGuide()
-    local outside, keptReady = Auto.GetOutsideGuideQuests(false)
+    local outside, keptReady, keptDungeon = Auto.GetOutsideGuideQuests(false)
     if #outside == 0 then
-        if #keptReady > 0 then
+        if #keptDungeon > 0 and #keptReady > 0 then
+            WF.Print(string.format(
+                WF.L("Keeping %d completed quest(s) and %d dungeon quest(s).",
+                     "Se conservan %d misión(es) lista(s) y %d de mazmorra."),
+                #keptReady, #keptDungeon
+            ))
+        elseif #keptDungeon > 0 then
+            WF.Print(string.format(
+                WF.L("Keeping %d dungeon quest(s) in your log.",
+                     "Se conservan %d misión(es) de mazmorra en tu diario."),
+                #keptDungeon
+            ))
+        elseif #keptReady > 0 then
             WF.Print(string.format(
                 WF.L("Keeping %d completed off-guide quest(s) ready to turn in.",
                      "Se conservan %d misiones listas para entregar (fuera de guía)."),
@@ -865,10 +967,17 @@ function Auto.PromptAbandonOutsideGuide()
     end
     local keptNote = ""
     if #keptReady > 0 then
-        keptNote = string.format(
+        keptNote = keptNote .. string.format(
             WF.L("\n|cFF44FF66(Keeping %d completed quest(s) ready to turn in)|r",
                  "\n|cFF44FF66(Se conservarán %d listas para entregar)|r"),
             #keptReady
+        )
+    end
+    if #keptDungeon > 0 then
+        keptNote = keptNote .. string.format(
+            WF.L("\n|cFF44FF66(Keeping %d dungeon quest(s) and chains)|r",
+                 "\n|cFF44FF66(Se conservarán %d misiones/cadenas de mazmorra)|r"),
+            #keptDungeon
         )
     end
     local msg = string.format(
@@ -1025,8 +1134,11 @@ local function IsTradeablePreFarmItem(itemID)
     return WF.Data.IsTradeablePreFarmItem(itemID)
 end
 
+local doneKillNpcs = {}
+
 local function RebuildMobCache()
     wipe(targetNpcs)
+    wipe(doneKillNpcs)
     local R = WF.Router
     if not (R and R.activeMapID) then return end
 
@@ -1040,12 +1152,17 @@ local function RebuildMobCache()
             if q and type(q.objectives) == "table" then
                 for idx, obj in ipairs(q.objectives) do
                     local done = liveObjs and liveObjs[idx] and liveObjs[idx].finished
-                    if not done then
+                    if done then
+                        if obj.kind == "kill" and obj.target then
+                            doneKillNpcs[obj.target] = true
+                        end
+                    else
                         local line = (liveObjs and liveObjs[idx] and liveObjs[idx].text) or qTitle
                         local prog = type(line) == "string" and line:match("(%d+/%d+)") or nil
                         if obj.kind == "kill" and obj.target then
                             targetNpcs[obj.target] = {
                                 questID   = aq.id,
+                                objIdx    = idx,
                                 quest     = qTitle,
                                 line      = line,
                                 isPreFarm = false,
@@ -1059,6 +1176,7 @@ local function RebuildMobCache()
                                     if src.kind == "npc" and src.id then
                                         targetNpcs[src.id] = {
                                             questID   = aq.id,
+                                            objIdx    = idx,
                                             quest     = qTitle,
                                             line      = line,
                                             isPreFarm = false,
@@ -1165,7 +1283,34 @@ local function MatchQuestHintByUnitName(unit)
     for i = 1, #activeQuestHints do
         local h = activeQuestHints[i]
         if h.summaryLower:find(low, 1, true) or (#stem >= 5 and h.summaryLower:find(stem, 1, true)) then
-            return h
+            local liveObjs = WF.Data and WF.Data.GetLiveObjectives and WF.Data.GetLiveObjectives(h.questID)
+            if type(liveObjs) == "table" and #liveObjs > 0 then
+                local matchedAny, matchedUnfinished, firstUnfinished = false, nil, nil
+                for _, o in ipairs(liveObjs) do
+                    if o and type(o.text) == "string" and o.text ~= "" then
+                        if (not o.finished) and (not firstUnfinished) then
+                            firstUnfinished = o.text
+                        end
+                        local oLow = o.text:lower()
+                        if oLow:find(low, 1, true) or (#stem >= 5 and oLow:find(stem, 1, true)) then
+                            matchedAny = true
+                            if not o.finished then
+                                matchedUnfinished = o.text
+                                break
+                            end
+                        end
+                    end
+                end
+                -- If this mob has its own objective line and it is already finished (e.g. 8/8 Gordunni Warlock),
+                -- NEVER show another unfinished mob's objective (e.g. 6/8 Gordunni Shaman) on its tooltip!
+                if matchedUnfinished then
+                    return { questID = h.questID, quest = h.quest, line = matchedUnfinished }
+                elseif not matchedAny and firstUnfinished then
+                    return { questID = h.questID, quest = h.quest, line = firstUnfinished }
+                end
+            else
+                return h
+            end
         end
     end
     return nil
@@ -1187,8 +1332,25 @@ local function AppendMobTooltip(tooltip)
     if not okG or not guid or WF.IsSecret(guid) or type(guid) ~= "string" then return end
     local uType, _, _, _, _, npcId = strsplit("-", guid)
     if uType ~= "Creature" and uType ~= "Vehicle" then return end
-    local info = targetNpcs[tonumber(npcId)] or MatchQuestHintByUnitName(unit)
+    local npcNum = tonumber(npcId)
+    local info = npcNum and targetNpcs[npcNum] or nil
+    if not info then
+        if npcNum and doneKillNpcs[npcNum] then return end
+        info = MatchQuestHintByUnitName(unit)
+    end
     if not info then return end
+
+    local lineText = info.line
+    if (not info.isPreFarm) and info.questID and info.objIdx and WF.Data and WF.Data.GetLiveObjectives then
+        local liveObjs = WF.Data.GetLiveObjectives(info.questID)
+        local lo = liveObjs and liveObjs[info.objIdx]
+        if lo then
+            if lo.finished then return end
+            if type(lo.text) == "string" and lo.text ~= "" then
+                lineText = lo.text
+            end
+        end
+    end
 
     local p = WF.Theme.Get()
     tooltip:AddLine(" ")
@@ -1197,12 +1359,12 @@ local function AppendMobTooltip(tooltip)
         local ch = (info.chance and info.chance > 0 and info.chance < 100) and string.format(" (%.0f%%)", info.chance) or ""
         tooltip:AddLine(string.format(
             WF.L("  Drops: %s (%d/%d)%s", "  Dropea: %s (%d/%d)%s"),
-            tostring(info.line), info.have or 0, info.need or 1, ch
+            tostring(lineText), info.have or 0, info.need or 1, ch
         ), 0.95, 0.91, 0.82)
     else
         tooltip:AddLine("|cFF" .. WF.Theme.RgbToHex(p.accent) .. "[Runepath]|r " .. tostring(info.quest))
-        if info.line and info.line ~= info.quest then
-            tooltip:AddLine("  • " .. tostring(info.line), 0.92, 0.92, 0.94)
+        if lineText and lineText ~= info.quest then
+            tooltip:AddLine("  • " .. tostring(lineText), 0.92, 0.92, 0.94)
         end
     end
 end
@@ -1340,7 +1502,10 @@ function Auto.GetZoneAuctionBuys(ev)
     return out
 end
 
-WF.On("ROUTE_UPDATED", RebuildMobCache)
+WF.On("ROUTE_UPDATED", function(meta)
+    if meta and meta.proximity then return end
+    RebuildMobCache()
+end)
 
 -- Smart End-of-Zone Summary helper (ready turn-ins + pre-farmed items in bags)
 function Auto.GetZoneCompletionSummary(mapID)
@@ -1569,7 +1734,8 @@ elseif GameTooltip and GameTooltip.HookScript then
     GameTooltip:HookScript("OnTooltipSetItem", AppendItemTooltip)
 end
 
-WF.On("ROUTE_UPDATED", function()
+WF.On("ROUTE_UPDATED", function(meta)
+    if meta and meta.proximity then return end
     RebuildNeededItemsCache()
     RebuildActiveQuestHints()
 end)
@@ -1614,10 +1780,16 @@ local function ScanStarterItems()
     end
 end
 
+local starterPending = false
 local starterEv = CreateFrame("Frame")
 starterEv:RegisterEvent("BAG_UPDATE_DELAYED")
 starterEv:SetScript("OnEvent", function()
-    C_Timer.After(0.4, ScanStarterItems)
+    if starterPending then return end
+    starterPending = true
+    C_Timer.After(0.45, function()
+        starterPending = false
+        ScanStarterItems()
+    end)
 end)
 
 -- =============================================================================
@@ -2003,7 +2175,8 @@ partyFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         end
         C_Timer.After(0.4, function() SnapshotPartyQuests(false) end)
     elseif event == "QUEST_LOG_UPDATE" then
-        if partyBaselineReady and not partyPending then
+        if partyBaselineReady and not partyPending
+            and (IsInGroup and IsInGroup()) and not (IsInRaid and IsInRaid()) then
             partyPending = true
             C_Timer.After(0.35, function()
                 partyPending = false
@@ -2404,10 +2577,23 @@ local function IsBagSlotQuestItem(bag, slot)
 end
 
 local function RefreshBagQuestBadges()
+    -- Skip bag-quest scanning completely when all bags are closed (avoids work on every combat loot/kill)
+    local combined = _G.ContainerFrameCombinedBags
+    local anyShown = (combined and combined.IsShown and combined:IsShown()) and true or false
+    if not anyShown then
+        for f = 1, 13 do
+            local cf = _G["ContainerFrame" .. f]
+            if cf and cf.IsShown and cf:IsShown() then
+                anyShown = true
+                break
+            end
+        end
+    end
+    if not anyShown then return end
+
     RebuildBagQuestItemSet()
 
     -- 1. Combined Bags (WoW Forever / Modern Retail)
-    local combined = _G.ContainerFrameCombinedBags
     if combined and combined.IsShown and combined:IsShown() then
         if type(combined.EnumerateValidItems) == "function" then
             local ok, iter, state, init = pcall(combined.EnumerateValidItems, combined)
@@ -2460,6 +2646,7 @@ local function EnsureBagQuestHooks()
     end
 end
 
+local bagQuestPending = false
 local bagQuestFrame = CreateFrame("Frame")
 bagQuestFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 bagQuestFrame:RegisterEvent("BAG_UPDATE_DELAYED")
@@ -2471,7 +2658,12 @@ bagQuestFrame:SetScript("OnEvent", function(_, event)
         EnsureBagQuestHooks()
     end
     if C_Timer and C_Timer.After then
-        C_Timer.After(0.10, RefreshBagQuestBadges)
+        if bagQuestPending then return end
+        bagQuestPending = true
+        C_Timer.After(0.15, function()
+            bagQuestPending = false
+            RefreshBagQuestBadges()
+        end)
     else
         RefreshBagQuestBadges()
     end

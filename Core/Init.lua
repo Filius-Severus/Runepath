@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "2.4.2"
+WF.Version = "2.5.0"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -73,6 +73,15 @@ local DEFAULTS = {
     hideMinimap            = false,
     welcomeShown           = false, -- First-run welcome & quick-setup screen
     ignoreConflictWarnings = false, -- Silence addon overlap notices forever
+    -- Companion helpers
+    companionEnabled       = true,
+    companionLowRank       = true,
+    companionLeftover      = true,
+    companionBooks         = true,
+    companionBuffThanks    = true,
+    companionBranding      = true,
+    autoBuffThanks         = false,
+    ignoredLowRank         = {},
 }
 
 local CHAR_DEFAULTS = {
@@ -81,6 +90,9 @@ local CHAR_DEFAULTS = {
     orchPinnedMap    = nil,
     orchDismissedKey = nil,
     orchCommittedMap = nil,
+    activeDungeonPrep = nil, -- persistent { key, en, es, mapID, x, y, mode, chainQ, chainTitle, autoPaused }
+    activeTempTravel  = nil, -- persistent per-character Services/Places travel destination
+    hiddenDungeonPills = {}, -- per-character dungeons hidden from ZoneDungeonPill via right-click
 }
 
 function WF.InitDB()
@@ -372,6 +384,10 @@ SlashCmdList["RUNEPATH"] = function(msg)
                 #reps, rec.zone, rec.subzone
             ))
         end
+    elseif cmd == "dungeonpills" or cmd == "dpills" then
+        if WF.ZoneDungeonPill and WF.ZoneDungeonPill.ResetHidden then
+            WF.ZoneDungeonPill.ResetHidden()
+        end
     elseif cmd == "pause" or cmd == "play" or cmd == "resume" then
         if WF.db then
             if cmd == "pause" then
@@ -385,6 +401,9 @@ SlashCmdList["RUNEPATH"] = function(msg)
                 if WF.Services and WF.Services.HideTaxiBeacon then WF.Services.HideTaxiBeacon() end
                 if WF.OrchestratorPopup and WF.OrchestratorPopup.Hide then WF.OrchestratorPopup.Hide() end
             else
+                if WF.DungeonPrep and WF.DungeonPrep.HasActivePrep and WF.DungeonPrep.HasActivePrep() and WF.DungeonPrep.StopTracking then
+                    WF.DungeonPrep.StopTracking(true)
+                end
                 if WF.Nav and WF.Nav.ResolveTarget then WF.Nav.ResolveTarget() end
                 if WF.Services and WF.Services.AutoRouteIfFar and WF.Router and WF.Router.steps and WF.Router.steps[1] then
                     WF.Services.AutoRouteIfFar(WF.Router.steps[1])
@@ -484,6 +503,159 @@ SlashCmdList["RUNEPATH"] = function(msg)
         else
             WF.Print("ArmoryLens is not loaded.")
         end
+    elseif cmd == "dungeonbug" or cmd:sub(1, 11) == "dungeonbug " or cmd == "dbug" or cmd:sub(1, 5) == "dbug " then
+        if not WF.db then return end
+        local prefixLen = (cmd:sub(1, 4) == "dbug") and 5 or 11
+        local arg = strtrim(origMsg:sub(prefixLen))
+        local argLow = arg:lower()
+        if argLow == "clear" then
+            WF.db._dungeonReports = {}
+            WF.Print(WF.L("Saved dungeon reports cleared.", "Reportes de mazmorra borrados."))
+        elseif argLow == "list" then
+            local reps = WF.db._dungeonReports or {}
+            WF.Print(string.format(WF.L("Saved dungeon reports: %d (in SavedVariables\\Runepath.lua -> _dungeonReports)",
+                "Reportes de mazmorra guardados: %d (en SavedVariables\\Runepath.lua -> _dungeonReports)"), #reps))
+            for i = math.max(1, #reps - 2), #reps do
+                local r = reps[i]
+                WF.Print(string.format("  #%d [%s] %s: %s", i, tostring(r.at), tostring(r.dungeonKey or "?"),
+                    (r.note and r.note ~= "") and r.note or "(sin nota)"))
+            end
+        else
+            WF.db._dungeonReports = WF.db._dungeonReports or {}
+            local reps = WF.db._dungeonReports
+            local pMap, px, py = nil, nil, nil
+            if WF.Engine and WF.Engine.GetPlayerPosition then
+                pMap, px, py = WF.Engine.GetPlayerPosition()
+            end
+            local mt = WF.Nav and WF.Nav.manualTarget or nil
+            local mtSnap = mt and {
+                questID       = mt.questID,
+                title         = mt.title,
+                service       = mt.service,
+                isDungeonPrep = mt.isDungeonPrep and true or false,
+                npcId         = mt.npcId,
+                npcName       = mt.npcName,
+                mapID         = mt.mapID,
+                x             = mt.x,
+                y             = mt.y,
+            } or nil
+            local dpSnap = (WF.DungeonPrep and WF.DungeonPrep.GetDebugSnapshot and WF.DungeonPrep.GetDebugSnapshot()) or {}
+            local r1 = function(v) return (type(v) == "number") and (math.floor(v * 10 + 0.5) / 10) or nil end
+            local cls = UnitClass and select(2, UnitClass("player")) or "?"
+            local race = UnitRace and select(2, UnitRace("player")) or "?"
+            local rep = {
+                at              = (date and date("%Y-%m-%d %H:%M:%S")) or "",
+                version         = tostring(WF.Version or "?"),
+                note            = arg,
+                faction         = (UnitFactionGroup and UnitFactionGroup("player")) or "?",
+                race            = race,
+                class           = cls,
+                level           = (UnitLevel and UnitLevel("player")) or 0,
+                mapID           = pMap,
+                zone            = (GetZoneText and GetZoneText()) or "",
+                subzone         = (GetSubZoneText and GetSubZoneText()) or "",
+                x               = r1(px),
+                y               = r1(py),
+                dungeonKey      = dpSnap.dungeonKey,
+                dungeonName     = dpSnap.dungeonName,
+                queueActive     = dpSnap.queueActive,
+                missing         = dpSnap.missing,
+                active          = dpSnap.active,
+                done            = dpSnap.done,
+                chains          = dpSnap.chains,
+                quests          = dpSnap.quests,
+                manualTarget    = mtSnap,
+                routePaused     = WF.db.routePaused and true or false,
+                tempTravel      = (WF.Places and WF.Places.tempTravel) and true or false,
+                autoPaused      = (WF.Places and WF.Places.autoPaused) and true or false,
+                elites          = WF.db.elites and true or false,
+                escorts         = WF.db.escorts and true or false,
+                autoQuest       = WF.db.autoQuest and true or false,
+                companionOn     = (WF.db.companionEnabled ~= false),
+                popupShown      = (WF.CompanionPopup and WF.CompanionPopup.IsShown and WF.CompanionPopup.IsShown()) and true or false,
+                popupPriority   = (WF.CompanionPopup and WF.CompanionPopup.GetPriority and WF.CompanionPopup.GetPriority()) or 0,
+            }
+            reps[#reps + 1] = rep
+            while #reps > 30 do table.remove(reps, 1) end
+            WF.Print(string.format(WF.L(
+                "Dungeon report #%d saved [%s | %d miss, %d chain]. Type /reload to flush to disk.",
+                "Reporte de mazmorra #%d guardado [%s | %d pend., %d cad.]. Escribe /reload para guardarlo en disco."
+            ), #reps, tostring(rep.dungeonKey or "none"), rep.missing or 0, rep.chains or 0))
+        end
+    elseif cmd == "ranks" or cmd == "lowrank" then
+        if WF.db and WF.db.companionEnabled == false then
+            WF.Print(WF.L("Companion is disabled (/rp companion on).", "Companion está desactivado (/rp companion on)."))
+        elseif WF.Companion and WF.Companion.ScanLowRanks then
+            local found = WF.Companion.ScanLowRanks(true)
+            if #found == 0 then
+                WF.Print(WF.L("All spells on your bars are max rank!", "¡Todos los hechizos de tus barras están al rango máximo!"))
+            end
+        end
+    elseif cmd == "leftover" or cmd == "bags" then
+        if WF.db and WF.db.companionEnabled == false then
+            WF.Print(WF.L("Companion is disabled (/rp companion on).", "Companion está desactivado (/rp companion on)."))
+        elseif WF.Companion and WF.Companion.ScanLeftoverItems then
+            local found = WF.Companion.ScanLeftoverItems(true)
+            if #found == 0 then
+                WF.Print(WF.L("No leftover quest items found in your bags.", "No hay objetos de misión sobrantes en tus bolsas."))
+            end
+        end
+    elseif cmd == "books" then
+        if WF.db and WF.db.companionEnabled == false then
+            WF.Print(WF.L("Companion is disabled (/rp companion on).", "Companion está desactivado (/rp companion on)."))
+        elseif WF.Companion and WF.Companion.CheckProximity then
+            local bk, dist = WF.Companion.CheckProximity(true)
+            if not bk then
+                WF.Print(WF.L("No Library Books or chests found nearby on this map.", "No hay libros ni cofres cerca en este mapa."))
+            else
+                WF.Print(string.format(WF.L("Nearest: %s (~%d yd)", "Más cercano: %s (~%d yd)"), bk.name, dist or 0))
+            end
+        end
+    elseif cmd == "dungprep" or cmd:sub(1, 9) == "dungprep " then
+        local dKey = (cmd:sub(10) or ""):match("^%s*(%S+)") or "zf"
+        local found = nil
+        if WF.Places and WF.Places.DUNGEONS then
+            for i = 1, #WF.Places.DUNGEONS do
+                local d = WF.Places.DUNGEONS[i]
+                if d.key == dKey then found = d; break end
+            end
+        end
+        if found and WF.DungeonPrep and WF.DungeonPrep.GetQuestsForDungeon then
+            local prep = WF.DungeonPrep.GetQuestsForDungeon(found)
+            if prep and WF.CompanionPopup and WF.CompanionPopup.ShowDungeonPrep then
+                WF.CompanionPopup.ShowDungeonPrep(prep)
+                WF.Print(string.format("DungeonPrep [%s]: missing=%d active=%d done=%d", dKey, prep.missing, prep.active, prep.done))
+            else
+                WF.Print("DungeonPrep: no quests found for " .. dKey)
+            end
+        else
+            WF.Print("Usage: /rp dungprep <key> (e.g. zf, brd, dm, bfd, smcat, mara)")
+        end
+    elseif cmd == "companion" or cmd:sub(1, 10) == "companion " then
+        if not WF.db then return end
+        local sub = (cmd:sub(11) or ""):match("^%s*(.-)%s*$") or ""
+        if sub == "branding" then
+            WF.db.companionBranding = (WF.db.companionBranding == false)
+            WF.Print("Companion social branding: " .. (WF.db.companionBranding and "ON" or "OFF"))
+        elseif sub == "autobuff" then
+            WF.db.autoBuffThanks = (WF.db.autoBuffThanks ~= true)
+            WF.Print("Auto buff thanks: " .. (WF.db.autoBuffThanks and "ON" or "OFF"))
+            if WF.db.autoBuffThanks then
+                WF.Print(WF.L("Note: On WoW Forever, whispers outside a click may be blocked by the client.", "Nota: en WoW Forever, los susurros automáticos fuera de un clic pueden ser bloqueados por el cliente."))
+            end
+        elseif sub == "off" then
+            WF.db.companionEnabled = false
+            if WF.DungeonPrep and WF.DungeonPrep.StopTracking then WF.DungeonPrep.StopTracking(true) end
+            WF.Print("Runepath Companion helpers OFF.")
+        elseif sub == "on" then
+            WF.db.companionEnabled = true
+            WF.Print("Runepath Companion helpers ON.")
+        else
+            WF.Print(WF.L(
+                "Companion: /rp ranks | /rp leftover | /rp books | /rp dungprep <zf|brd|dm...> | /rp companion <on|off|branding|autobuff>",
+                "Companion: /rp ranks | /rp leftover | /rp books | /rp dungprep <zf|brd|dm...> | /rp companion <on|off|branding|autobuff>"
+            ))
+        end
     elseif cmd == "dump clear" then
         if WF.db then WF.db._snapshot = nil end
         WF.Print("Diagnostic snapshot cleared from SavedVariables.")
@@ -513,8 +685,8 @@ SlashCmdList["RUNEPATH"] = function(msg)
         end
     elseif cmd == "help" then
         WF.Print(WF.L(
-            "Commands: /rp (Map Radar), /rp wayfinder (Wayfinder tab), /rp setup (Setup Wizard), /rp navbug [note] (report nav bug), /rp unskip (restore skipped quests), /rp pause (Pause/Play), /rp guide (toggle HUD), /rp reset (reset positions)",
-            "Comandos: /rp (Radar de Mapas), /rp wayfinder (pestaña Wayfinder), /rp setup (Asistente inicial), /rp navbug [nota] (reportar fallo de nav), /rp unskip (restaurar omitidas), /rp pause (Pausa/Play), /rp guide (mostrar/ocultar HUD), /rp reset (restablecer posiciones)"
+            "Commands: /rp (Map Radar), /rp wayfinder (Wayfinder tab), /rp setup (Setup Wizard), /rp ranks | leftover | books | dungprep <key> | dungeonbug [note] | dungeonpills | companion <on|off|branding|autobuff>, /rp navbug [note], /rp unskip, /rp pause, /rp guide, /rp reset",
+            "Comandos: /rp (Radar), /rp wayfinder (Wayfinder), /rp setup (Asistente), /rp ranks | leftover | books | dungprep <clave> | dungeonbug [nota] | dungeonpills | companion <on|off|branding|autobuff>, /rp navbug [nota], /rp unskip, /rp pause, /rp guide, /rp reset"
         ))
     else
         if WF.RadarFrame then WF.RadarFrame.Toggle() end
@@ -780,8 +952,8 @@ end
 -- Friendly startup warning if Runepath_Data is missing or disabled in the AddOns list
 StaticPopupDialogs["RUNEPATH_MISSING_DATA"] = {
     text = WF.L(
-        "|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 5 folders (Runepath, Runepath_Data, Runepath_Nav, Runepath_NavEK, Runepath_NavKAL) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu.",
-        "|cFFE0B450Runepath — Falta la base de datos|r\n\nSe necesita |cFFFFFFFFRunepath_Data|r para cargar las misiones, NPCs y mapas.\n\nAsegúrate de descomprimir las 5 carpetas (Runepath, Runepath_Data, Runepath_Nav, Runepath_NavEK, Runepath_NavKAL) en Interface\\AddOns\\ y activarlas en la lista de AddOns."
+        "|cFFE0B450Runepath — Missing Database|r\n\n|cFFFFFFFFRunepath_Data|r is required for quest, NPC, and zone data.\n\nMake sure all 4 folders (Runepath, Runepath_Data, Runepath_PolyEK, Runepath_PolyKAL) are extracted into Interface\\AddOns\\ and enabled in your AddOns menu.",
+        "|cFFE0B450Runepath — Falta la base de datos|r\n\nSe necesita |cFFFFFFFFRunepath_Data|r para cargar las misiones, NPCs y mapas.\n\nAsegúrate de descomprimir las 4 carpetas (Runepath, Runepath_Data, Runepath_PolyEK, Runepath_PolyKAL) en Interface\\AddOns\\ y activarlas en la lista de AddOns."
     ),
     button1 = OKAY or "OK",
     timeout = 0,
