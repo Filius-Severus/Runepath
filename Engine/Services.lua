@@ -14,6 +14,7 @@ local Svc = {}
 WF.Services = Svc
 
 Svc.indexReady = false
+local ApplyNextJourneyStage
 Svc.byKind     = {} -- [kind] = { { id, name, mapID, x, y, instID, wx, wy }, ... }
 Svc.trainReminderLevel = nil
 
@@ -72,7 +73,7 @@ local AUCTION_HOUSES = {
 -- Cross-continent Boat & Zeppelin hubs (source instID -> target instID, with paired arrival coords)
 local TRANSIT_PORTS = {
     -- Eastern Kingdoms (0) -> Kalimdor (1)
-    { fromInst = 0, toInst = 1, faction = "A", mapID = 1453, x = 21.8, y = 56.9, destMapID = 1439, destX = 30.5, destY = 40.9, kind = "boat",     waitRide = 200, name = "Stormwind Harbor -> Auberdine" },
+    { fromInst = 0, toInst = 1, faction = "A", mapID = 1453, x = 23.0, y = 56.2, destMapID = 1439, destX = 30.5, destY = 40.9, kind = "boat",     waitRide = 200, name = "Stormwind Harbor -> Auberdine" },
     { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 5.0,  y = 63.5, destMapID = 1445, destX = 71.6, destY = 56.4, kind = "boat",     waitRide = 215, name = "Menethil Harbor -> Theramore" },
     { fromInst = 0, toInst = 1, faction = "A", mapID = 1437, x = 4.6,  y = 57.1, destMapID = 1439, destX = 32.4, destY = 43.8, kind = "boat",     waitRide = 200, name = "Menethil Harbor -> Auberdine" },
     { fromInst = 0, toInst = 1, faction = "B", mapID = 1434, x = 25.8, y = 73.1, destMapID = 1413, destX = 63.7, destY = 38.6, kind = "boat",     waitRide = 190, name = "Booty Bay -> Ratchet" },
@@ -80,7 +81,7 @@ local TRANSIT_PORTS = {
     { fromInst = 0, toInst = 1, faction = "H", mapID = 1420, x = 60.7, y = 58.8, destMapID = 1411, destX = 50.8, destY = 13.8, kind = "zeppelin", waitRide = 185, name = "Tirisfal Zeppelin -> Orgrimmar" },
     { fromInst = 0, toInst = 1, faction = "H", mapID = 1434, x = 31.6, y = 29.1, destMapID = 1411, destX = 50.8, destY = 13.8, kind = "zeppelin", waitRide = 180, name = "Grom'gol Zeppelin -> Orgrimmar" },
     -- Kalimdor (1) -> Eastern Kingdoms (0)
-    { fromInst = 1, toInst = 0, faction = "A", mapID = 1439, x = 30.5, y = 40.9, destMapID = 1453, destX = 21.8, destY = 56.9, kind = "boat",     waitRide = 200, name = "Auberdine -> Stormwind Harbor" },
+    { fromInst = 1, toInst = 0, faction = "A", mapID = 1439, x = 30.5, y = 40.9, destMapID = 1453, destX = 23.0, destY = 56.2, kind = "boat",     waitRide = 200, name = "Auberdine -> Stormwind Harbor" },
     { fromInst = 1, toInst = 0, faction = "A", mapID = 1439, x = 32.4, y = 43.8, destMapID = 1437, destX = 4.6,  destY = 57.1, kind = "boat",     waitRide = 200, name = "Auberdine -> Menethil Harbor" },
     { fromInst = 1, toInst = 0, faction = "A", mapID = 1445, x = 71.6, y = 56.4, destMapID = 1437, destX = 5.0,  destY = 63.5, kind = "boat",     waitRide = 215, name = "Theramore -> Menethil Harbor" },
     { fromInst = 1, toInst = 0, faction = "B", mapID = 1413, x = 63.7, y = 38.6, destMapID = 1434, destX = 25.8, destY = 73.1, kind = "boat",     waitRide = 190, name = "Ratchet -> Booty Bay" },
@@ -1144,6 +1145,14 @@ local function FinalizeServiceIndex(isHorde)
     svcIdxBuilding = false
     Svc.indexReady = true
     if WF.PerfMark then WF.PerfMark("SVC_INDEX_DONE") end
+    if Svc.journey and Svc.journey.stage == "pending" and C_Timer and C_Timer.After then
+        C_Timer.After(0.05, function()
+            if Svc.journey and Svc.journey.stage == "pending" then
+                ApplyNextJourneyStage()
+                if WF.GuideFrame then WF.GuideFrame.Refresh() end
+            end
+        end)
+    end
 end
 
 -- Known town flight masters whose true zone boundary sits closer to a map edge
@@ -1342,7 +1351,7 @@ local function FindNearestTransitPort(fromInst, toInst, destWX, destWY)
     return best, bestStartDist
 end
 
-local function ApplyNextJourneyStage()
+ApplyNextJourneyStage = function()
     local j = Svc.journey
     if not (j and j.finalStep) then return end
     local fin = j.finalStep
@@ -1350,17 +1359,21 @@ local function ApplyNextJourneyStage()
     local tInst, twx, twy = WF.Nav.MapToWorld(fin.mapID, fin.x, fin.y)
     local curMapNow = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil
 
-    -- Cold-start guard: on fresh game login, player world pos / map ID may still be nil for ~1-3s.
-    -- Defer stage selection instead of blindly jumping to "final" (which bypasses ferries/elevators/flights
-    -- and causes straight-line cross-cliff x_timeout micro-freezes!).
-    if not (pInst and pwx and pwy and tInst and twx and twy and curMapNow) then
+    -- Cold-start guard: on fresh game login / reload, player world pos OR async flight-master index
+    -- may still be warming up for ~0.5-1.5s. Defer stage selection instead of routing on foot with
+    -- zero flight masters (which bypassed Stormwind Harbor/Menethil flights and walked 6,400 yd!).
+    Svc.EnsureIndex()
+    local needFlights = (pInst and tInst and pInst ~= tInst)
+        or (pInst and tInst and pInst == tInst and pwx and pwy and twx and twy
+            and ((twx - pwx) ^ 2 + (twy - pwy) ^ 2) >= (MIN_FLIGHT_EVAL_YD * MIN_FLIGHT_EVAL_YD))
+    if not (pInst and pwx and pwy and tInst and twx and twy and curMapNow) or (needFlights and not Svc.indexReady) then
         local tries = (j.pendingTries or 0) + 1
         j.pendingTries = tries
-        if tries <= 15 then
+        if tries <= 20 then
             j.stage = "pending"
             if C_Timer and C_Timer.After then
                 local refJ = j
-                C_Timer.After(0.6, function()
+                C_Timer.After(0.45, function()
                     if Svc.journey == refJ and refJ.stage == "pending" then
                         ApplyNextJourneyStage()
                         if WF.GuideFrame then WF.GuideFrame.Refresh() end
@@ -1563,7 +1576,7 @@ function Svc.AutoRouteIfFar(step)
     if WF.db and WF.db.routePaused then return false end
     if WF.DungeonPrep and WF.DungeonPrep.HasActivePrep and WF.DungeonPrep.HasActivePrep() then return false end
     local isOrch = WF.Orchestrator and WF.Orchestrator.IsEnabled and WF.Orchestrator.IsEnabled()
-    if (not isOrch) and WF.db and WF.db.guideMode == "manual" then return false end
+    local isManualMode = (not isOrch) and WF.db and WF.db.guideMode == "manual"
     if not (step and step.mapID and step.x and step.y) then return false end
     -- Shortest Path Forever already plans flights, boats and portals when it is actively guiding
     if WF.SPFBridge and WF.SPFBridge.IsGuiding and WF.SPFBridge.IsGuiding() then return false end
@@ -1580,6 +1593,9 @@ function Svc.AutoRouteIfFar(step)
         if WF.Log then WF.Log("TRAVEL", "skip:noWorldPos stepMap=" .. tostring(step.mapID)) end
         return false
     end
+    -- In Manual mode, skip same-continent auto-flight hijacking, but ALWAYS route cross-continent
+    -- (pInst ~= tInst) via boat/zeppelin/portal so chevrons never go blank across the ocean!
+    if isManualMode and pInst == tInst then return false end
 
     -- If player hearthed, portaled, or moved to a different map, clear any old dismiss so we immediately route to flight!
     local curPlayerMap = (C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) or nil

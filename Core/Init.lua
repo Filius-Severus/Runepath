@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "2.5.0"
+WF.Version = "2.5.1"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -47,6 +47,8 @@ local DEFAULTS = {
     -- Navigation & HUD
     nav3D            = true,       -- Blizzard native 3D UserWaypoint
     customArrow      = true,       -- Runepath tactical arrow
+    devMode          = false,      -- Hidden account-wide developer debug menu (/rp dev)
+    navWatch         = false,      -- Zero-CPU automatic 3D route dropout black-box recorder (/rp navwatch)
     routePaused      = false,      -- Pause mode: hides custom arrow & marks HUD as paused
     minimapDots      = true,       -- Animated minimap route trail
     atlasLens        = true,       -- Full World Map clustered objective & spawn pins
@@ -281,6 +283,44 @@ SlashCmdList["RUNEPATH"] = function(msg)
             end
             WF.Print(WF.L("Nav telemetry cleared.", "Telemetría de navegación borrada."))
         end
+    elseif cmd == "dev" then
+        if not WF.db then return end
+        WF.db.devMode = not WF.db.devMode
+        WF.Print(WF.db.devMode
+            and WF.L("Developer Debug button enabled in /rp -> Settings (account-wide).",
+                     "Botón Debug activado en /rp -> Ajustes (en toda tu cuenta).")
+            or  WF.L("Developer Debug button hidden.", "Botón Debug ocultado."))
+        if WF.RadarFrame and WF.RadarFrame.Refresh then WF.RadarFrame.Refresh() end
+        if WF.GuideFrame and WF.GuideFrame.Refresh then WF.GuideFrame.Refresh() end
+    elseif cmd == "navwatch" or cmd:sub(1, 9) == "navwatch " then
+        if not WF.db then return end
+        local sub = strtrim(cmd:sub(9))
+        if sub == "on" then
+            WF.db.navWatch = true
+            WF.Print(WF.L("Nav Watchdog (black box) ENABLED (0 ms idle).", "Caja negra de navegación ACTIVADA (0 ms en reposo)."))
+        elseif sub == "off" then
+            WF.db.navWatch = false
+            WF.Print(WF.L("Nav Watchdog (black box) DISABLED.", "Caja negra de navegación DESACTIVADA."))
+        elseif sub == "clear" then
+            WF.db._navWatch = {}
+            WF.Print(WF.L("Nav Watchdog log cleared.", "Registro de caja negra borrado."))
+        elseif sub == "list" then
+            local list = WF.db._navWatch or {}
+            WF.Print(string.format(WF.L("Nav Watchdog incidents: %d (SavedVariables -> _navWatch)",
+                "Incidentes en caja negra: %d (SavedVariables -> _navWatch)"), #list))
+            for i = math.max(1, #list - 4), #list do
+                local e = list[i]
+                WF.Print(string.format("  #%d [%s] %s (%s->%s) rsn=%s dur=%ss mov=%sy",
+                    i, tostring(e.at), tostring(e.zone), tostring(e.fromKind), tostring(e.toKind),
+                    tostring(e.reason), tostring(e.durationSec or "?"), tostring(e.movedYd or "?")))
+            end
+        else
+            WF.db.navWatch = not WF.db.navWatch
+            WF.Print(WF.db.navWatch
+                and WF.L("Nav Watchdog (black box) ENABLED (0 ms idle).", "Caja negra de navegación ACTIVADA (0 ms en reposo).")
+                or  WF.L("Nav Watchdog (black box) DISABLED.", "Caja negra de navegación DESACTIVADA."))
+        end
+        if WF.RadarFrame and WF.RadarFrame.Refresh then WF.RadarFrame.Refresh() end
     elseif cmd == "navbug" or cmd:sub(1, 7) == "navbug " then
         if not WF.db then return end
         local arg = strtrim(origMsg:sub(7))
@@ -694,11 +734,12 @@ SlashCmdList["RUNEPATH"] = function(msg)
 end
 
 -- Full diagnostic snapshot persisted to RunepathDB._snapshot (SavedVariables\Runepath.lua)
-function WF.SaveSnapshot()
+function WF.SaveSnapshot(note)
     if not WF.db then return end
     local snap = {
         at      = (date and date("%Y-%m-%d %H:%M:%S")) or "",
         version = tostring(WF.Version or "?"),
+        note    = (type(note) == "string" and note ~= "") and note or nil,
     }
 
     local pMap, px, py = nil, nil, nil

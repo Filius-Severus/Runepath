@@ -308,6 +308,16 @@ local function ExtractSeamEdges(d, ax, ay, maybeYield)
     local yMin = ORIGIN - (ax + 1) * TILE_SIZE
     local yMax = ORIGIN - ax * TILE_SIZE
     local sides = { {}, {}, {}, {} } -- 1=yMin(ax+1), 2=yMax(ax-1), 3=xMin(ay+1), 4=xMax(ay-1)
+    local polySides = {} -- [p] = list of boundary side indices (1..4) touched by poly p
+    local function MarkPolySide(poly, sIdx)
+        local ps = polySides[poly]
+        if not ps then
+            polySides[poly] = { sIdx }
+        else
+            for k = 1, #ps do if ps[k] == sIdx then return end end
+            ps[#ps + 1] = sIdx
+        end
+    end
     local tol = 1.2
     local vx, vy, vz, pv, pn, pcnt, stride, pa = d.vx, d.vy, d.vz, d.pv, d.pn, d.pcnt, d.stride, d.pa
     for p = 0, d.np - 1 do
@@ -325,18 +335,22 @@ local function ExtractSeamEdges(d, ax, ay, maybeYield)
                         local lo, hi, zlo, zhi = x1, x2, z1, z2
                         if lo > hi then lo, hi, zlo, zhi = x2, x1, z2, z1 end
                         sides[1][#sides[1] + 1] = { p = p, e = j, lo = lo, hi = hi, zlo = zlo, zhi = zhi, perp = (y1 + y2) * 0.5 }
+                        MarkPolySide(p, 1)
                     elseif abs(y1 - yMax) <= tol and abs(y2 - yMax) <= tol then
                         local lo, hi, zlo, zhi = x1, x2, z1, z2
                         if lo > hi then lo, hi, zlo, zhi = x2, x1, z2, z1 end
                         sides[2][#sides[2] + 1] = { p = p, e = j, lo = lo, hi = hi, zlo = zlo, zhi = zhi, perp = (y1 + y2) * 0.5 }
+                        MarkPolySide(p, 2)
                     elseif abs(x1 - xMin) <= tol and abs(x2 - xMin) <= tol then
                         local lo, hi, zlo, zhi = y1, y2, z1, z2
                         if lo > hi then lo, hi, zlo, zhi = y2, y1, z2, z1 end
                         sides[3][#sides[3] + 1] = { p = p, e = j, lo = lo, hi = hi, zlo = zlo, zhi = zhi, perp = (x1 + x2) * 0.5 }
+                        MarkPolySide(p, 3)
                     elseif abs(x1 - xMax) <= tol and abs(x2 - xMax) <= tol then
                         local lo, hi, zlo, zhi = y1, y2, z1, z2
                         if lo > hi then lo, hi, zlo, zhi = y2, y1, z2, z1 end
                         sides[4][#sides[4] + 1] = { p = p, e = j, lo = lo, hi = hi, zlo = zlo, zhi = zhi, perp = (x1 + x2) * 0.5 }
+                        MarkPolySide(p, 4)
                     end
                 end
             end
@@ -346,6 +360,9 @@ local function ExtractSeamEdges(d, ax, ay, maybeYield)
         table.sort(sides[s], SortSeamEdge)
     end
     d.seamEdges = sides
+    d.polySides = polySides
+    d.stitchedSides = {}
+    d.ax, d.ay = ax, ay
 end
 
 local function InterpSeamZ(ed, t)
@@ -454,6 +471,8 @@ local function GetAdtTileByKey(instID, tKey, onBackLinks, maybeYield)
                     local nt = map[nk]
                     if nt and nt.dec and nt.dec.seamEdges then
                         local touched = StitchSeamPair(d, tKey, nt.dec, nk, nb[3], nb[4])
+                        d.stitchedSides[nb[3]] = true
+                        if nt.dec.stitchedSides then nt.dec.stitchedSides[nb[4]] = true end
                         if touched and onBackLinks then
                             onBackLinks(nk, touched)
                         end
@@ -616,9 +635,10 @@ function PN.SampleFloor(instID, wx, wy, falling, isOutdoors, isSwimming, softZ)
             end
         end
     end
+    local usedWetOnly = (#dryZ == 0 and #wetZ > 0)
     local list = (isSwimming ~= true and #dryZ > 0) and dryZ or ((#dryZ > 0 or #wetZ > 0) and (#dryZ > 0 and dryZ or wetZ) or nil)
     if not list then
-        return nil, false
+        return nil, false, false
     end
     -- Cluster distinct stacked floor heights
     local layers = {}
@@ -662,7 +682,7 @@ function PN.SampleFloor(instID, wx, wy, falling, isOutdoors, isSwimming, softZ)
     if chosen then
         floorState = { inst = instID, x = wx, y = wy, z = chosen, swim = isSwimming }
     end
-    return chosen, isMulti
+    return chosen, isMulti, usedWetOnly
 end
 
 local function DistToSegSq(px, py, ax, ay, bx, by)
@@ -698,8 +718,9 @@ end
 --     under a harbor pier edge), also checks nearby radius for a dry deck matching softZ!
 --   * If neither refZ nor softZ is given, prefers the HIGHEST dry surface (pier/bridge/street)
 --     over underwater seabeds instead of arbitrary bucket order.
-local function FindPoly(d, wx, wy, refZ, maxDist, softZ)
+local function FindPoly(d, wx, wy, refZ, maxDist, softZ, requireDry, preferLow)
     local pa, grid, pminz, pmaxz = d.pa, d.grid, d.pminz, d.pmaxz
+    local maxPass = requireDry and 1 or 2
     local zPad = 5.0
     local function PolyZGap(p)
         if not refZ then return 0 end
@@ -719,7 +740,7 @@ local function FindPoly(d, wx, wy, refZ, maxDist, softZ)
     local bucket = grid[(floor(wy * GRID_INV) + GRID_BIAS) * GRID_STRIDE + (floor(wx * GRID_INV) + GRID_BIAS)]
     local bucketHit, bucketArea = nil, 0
     if bucket then
-        for pass = 1, 2 do
+        for pass = 1, maxPass do
             local dryOnly = (pass == 1)
             local bestP, bestScore = nil, 1e18
             for i = 1, #bucket do
@@ -733,8 +754,11 @@ local function FindPoly(d, wx, wy, refZ, maxDist, softZ)
                             sc = zg + abs(d.pcz[p] - refZ) * 0.01 + span * 0.005
                         elseif softZ then
                             sc = SoftZDist(p) + span * 0.005
+                        elseif preferLow then
+                            -- Indoors / inside a cave: pick the LOWEST dry floor instead of the mountain roof overhead!
+                            sc = d.pcz[p]
                         else
-                            -- No Z hint: prefer highest dry deck/ground over deep seabed beneath piers
+                            -- Outdoors with no Z hint: prefer highest dry deck/ground over deep seabed beneath piers
                             sc = -d.pcz[p]
                         end
                         if sc < bestScore then bestScore = sc; bestP = p end
@@ -765,7 +789,7 @@ local function FindPoly(d, wx, wy, refZ, maxDist, softZ)
     local cy1 = floor((wy + md) * GRID_INV) + GRID_BIAS
     local seen = {}
     local radBest, radZGap = nil, 1e18
-    for pass = 1, 2 do
+    for pass = 1, maxPass do
         local dryOnly = (pass == 1)
         local bestP, bestScore = nil, 1e18
         for cy = cy0, cy1 do
@@ -788,6 +812,8 @@ local function FindPoly(d, wx, wy, refZ, maxDist, softZ)
                                             sc = d2 + zg * zg * 4
                                         elseif softZ then
                                             sc = d2 + szd * szd * 0.25
+                                        elseif preferLow then
+                                            sc = d2 + d.pcz[p] * 0.05
                                         else
                                             sc = d2 - d.pcz[p] * 0.05
                                         end
@@ -1182,6 +1208,29 @@ local function RunCrossTileAStar(instID, sKey, sp, gKey, gp, allowWater, allowed
                         end
                     end
                 end
+                -- On-demand lazy decode + stitch for cold adjacent tiles touched by this boundary poly!
+                -- Fixes the chicken-and-egg deadlock where diagonal/multi-tile paths exhausted with no_x_path
+                -- because intermediate cold tiles had never been decoded or stitched into cd.links yet.
+                local pSides = cd.polySides and cd.polySides[cp]
+                if pSides and map and cd.ax and cd.ay then
+                    for si = 1, #pSides do
+                        local sIdx = pSides[si]
+                        if not (cd.stitchedSides and cd.stitchedSides[sIdx]) then
+                            local nb = SEAM_NEIGHBORS[sIdx]
+                            local nax, nay = cd.ax + nb[1], cd.ay + nb[2]
+                            if nax >= 0 and nax <= 63 and nay >= 0 and nay <= 63 then
+                                local nk = nay * 64 + nax
+                                if map[nk] and ((not allowedTiles) or allowedTiles[nk]) then
+                                    local wasDec = map[nk].dec ~= nil
+                                    GetAdtTileByKey(instID, nk, ReopenBackLinks, maybeYield)
+                                    if (not wasDec) and maybeYield then maybeYield(false, true) end
+                                end
+                            elseif cd.stitchedSides then
+                                cd.stitchedSides[sIdx] = true
+                            end
+                        end
+                    end
+                end
                 -- Cross-tile seam links (while-loop safely sees any links retroactively appended on neighbor decode!)
                 local lnks = cd.links and cd.links[cp]
                 if lnks then
@@ -1370,11 +1419,22 @@ local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, 
     local gd = GetAdtTileByKey(instID, gKey, nil, yieldFn and MaybeYield or nil)
     if (not gWasDec) and gd then MaybeYield(false, true) end
     if not (sd and gd) then return nil, "no_tile" end
-    local sp, spIn = FindPoly(sd, sx, sy, fromZ, 6.0, softZ or goalZ)
-    local gp, gpIn = FindPoly(gd, gx, gy, goalZ, 8.0, softZ or fromZ or (sp and sd.pcz[sp]))
+    local preferLowStart = (IsOutdoors and not IsOutdoors()) and true or false
+    local sp, spIn = FindPoly(sd, sx, sy, fromZ, 6.0, preferLowStart and softZ or (softZ or goalZ), false, preferLowStart)
+    local gpSoftZ = softZ or fromZ or (sp and sd.pcz[sp])
+    local gp, gpIn = FindPoly(gd, gx, gy, goalZ, 8.0, gpSoftZ)
     if not gp then
         -- Off-mesh gap recovery (e.g. unbaked 13.6 yd strip in central Feralas)
-        gp, gpIn = FindPoly(gd, gx, gy, goalZ, 18.0, softZ or fromZ or (sp and sd.pcz[sp]))
+        gp, gpIn = FindPoly(gd, gx, gy, goalZ, 18.0, gpSoftZ)
+    end
+    -- Pier / dock / waterfront seabed recovery: if goal snapped to a deep water/seabed poly
+    -- (e.g. Stormwind Harbor pier tip over Z=-54 water) without an explicit underwater goalZ,
+    -- search up to 34 yd for the nearest dry pier/shore polygon so A* routes cleanly onto the dock!
+    if gp and gd.pa[gp] == 1 and goalZ == nil then
+        local dryGp, dryIn = FindPoly(gd, gx, gy, nil, 34.0, gpSoftZ, true)
+        if dryGp then
+            gp, gpIn = dryGp, dryIn
+        end
     end
     if not sp or not gp then
         LogPolySolve({ instID = instID, ok = false, reason = (not sp) and "no_sp" or "no_gp",
@@ -1408,16 +1468,20 @@ local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, 
         local spent = yieldFn and PassCpu() or (debugprofilestop and (debugprofilestop() - tSearch) or 0)
         local remMs = totalBudgetMs - spent
         local skipPass2 = (allowed == nil and exhausted)
+        local waterReserveMs = bothDry and (yieldFn and 65 or 25) or 0
         if not skipPass2 then
-            if remMs >= 5 then
+            local pass2Budget = remMs - waterReserveMs
+            if pass2Budget >= 5 then
                 local cpuBase2 = TotalCpu()
                 local function Pass2Cpu() return TotalCpu() - cpuBase2 end
-                seq, timedOut, _, isPartial = RunCrossTileAStar(instID, sKey, sp, gKey, gp, not bothDry, nil, 1.25, pass2Cap, remMs, debugprofilestop and debugprofilestop() or tSearch, sx, sy, sz, gx, gy, yieldFn and MaybeYield or nil, yieldFn and Pass2Cpu or nil, (yieldFn ~= nil))
+                seq, timedOut, _, isPartial = RunCrossTileAStar(instID, sKey, sp, gKey, gp, not bothDry, nil, 1.25, pass2Cap, pass2Budget, debugprofilestop and debugprofilestop() or tSearch, sx, sy, sz, gx, gy, yieldFn and MaybeYield or nil, yieldFn and Pass2Cpu or nil, (yieldFn ~= nil) and (not bothDry))
             else
                 timedOut = true
             end
         end
-        if not seq and bothDry and not timedOut then
+        -- Always allow Pass 3 (water-crossing) when both endpoints are dry land separated by shallow water/river/island
+        -- even if Pass 2 exhausted its dry-land budget (fixes Forgotten Coast / island x_timeout loops!).
+        if not seq and bothDry then
             MaybeYield(false)
             local spent2 = yieldFn and PassCpu() or (debugprofilestop and (debugprofilestop() - tSearch) or 0)
             local remMs2 = totalBudgetMs - spent2
@@ -1561,8 +1625,15 @@ function PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
         return nil
     end
     PN.lastReason = nil
-    local sp, spIn = FindPoly(d, sx, sy, fromZ, 6.0, softZ or goalZ)
+    local preferLowStart = (IsOutdoors and not IsOutdoors()) and true or false
+    local sp, spIn = FindPoly(d, sx, sy, fromZ, 6.0, preferLowStart and softZ or (softZ or goalZ), false, preferLowStart)
     local gp, gpIn = FindPoly(d, gx, gy, goalZ, 8.0, softZ or fromZ)
+    if gp and d.pa[gp] == 1 and goalZ == nil then
+        local dryGp, dryIn = FindPoly(d, gx, gy, nil, 34.0, softZ or fromZ, true)
+        if dryGp then
+            gp, gpIn = dryGp, dryIn
+        end
+    end
     if not sp or not gp then
         local rsn = (not sp) and "no_sp" or "no_gp"
         PN.lastReason = rsn
@@ -1639,8 +1710,9 @@ function PN.FindAsync(instID, sx, sy, gx, gy, fromZ, goalZ, softZ, onDone, slice
         local sAx, sAy = WorldToTileXY(sx, sy)
         local gAx, gAy = WorldToTileXY(gx, gy)
         if sAx and gAx and map[sAy * 64 + sAx] and map[gAy * 64 + gAx] then
-            -- Fast early-exit for >4200 yd walks (0 coroutine overhead!)
-            if (gx - sx) ^ 2 + (gy - sy) ^ 2 > 4200 * 4200 then
+            -- Only early-exit >4200 yd when MacroGraph chunking is unavailable; otherwise FindCrossTile
+            -- picks the farthest MacroGraph waypoint within 2200 yd and solves that active leg in 3D!
+            if (gx - sx) ^ 2 + (gy - sy) ^ 2 > 4200 * 4200 and not (WF.MacroGraph and WF.MacroGraph.FindMacroRoute) then
                 LogPolySolve({ instID = instID, ok = false, reason = "x_too_long",
                     sx = R1(sx), sy = R1(sy), fromZ = R1(fromZ), gx = R1(gx), gy = R1(gy), goalZ = R1(goalZ),
                     cross = (sAx ~= gAx or sAy ~= gAy), ms = 0 })

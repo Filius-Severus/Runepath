@@ -1376,8 +1376,76 @@ elseif GameTooltip and GameTooltip.HookScript then
 end
 
 -- =============================================================================
--- 5. Optional Plater Nameplate Highlight for Active Objective / Dropper Mobs
+-- 5. Automatic Golden '!' Nameplate Badge + Optional Plater Highlight
 -- =============================================================================
+local PLATE_QUEST_TEX = "Interface\\AddOns\\Runepath\\Media\\rp_plate_quest.png"
+
+local function IsUnitActiveQuestMob(unit)
+    if not unit or (WF.IsSecret and WF.IsSecret(unit)) then return false end
+    if not next(targetNpcs) and #activeQuestHints == 0 then return false end
+    if IsInInstance and select(1, IsInInstance()) then return false end
+    local okE, exists = pcall(UnitExists, unit)
+    if not okE or not exists or (WF.IsSecret and WF.IsSecret(exists)) then return false end
+    local okP, isPl = pcall(UnitIsPlayer, unit)
+    if not okP or isPl or (WF.IsSecret and WF.IsSecret(isPl)) then return false end
+    local okD, isDead = pcall(UnitIsDeadOrGhost, unit)
+    if okD and isDead and not (WF.IsSecret and WF.IsSecret(isDead)) then return false end
+    local okA, canAtk = pcall(UnitCanAttack, "player", unit)
+    if not okA or not canAtk or (WF.IsSecret and WF.IsSecret(canAtk)) then return false end
+    local okG, guid = pcall(UnitGUID, unit)
+    if not okG or not guid or type(guid) ~= "string" or (WF.IsSecret and WF.IsSecret(guid)) then return false end
+    local uType, _, _, _, _, npcId = strsplit("-", guid)
+    if uType ~= "Creature" and uType ~= "Vehicle" then return false end
+    local npcNum = tonumber(npcId)
+    local info = npcNum and targetNpcs[npcNum] or nil
+    if info then
+        if (not info.isPreFarm) and info.questID and info.objIdx and WF.Data and WF.Data.GetLiveObjectives then
+            local liveObjs = WF.Data.GetLiveObjectives(info.questID)
+            local lo = liveObjs and liveObjs[info.objIdx]
+            if lo and lo.finished then return false end
+        end
+        return true
+    end
+    if npcNum and doneKillNpcs[npcNum] then return false end
+    return MatchQuestHintByUnitName(unit) ~= nil
+end
+
+local function UpdateNameplateQuestBadge(unit, forceHide)
+    if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit and unit) then return end
+    local okP, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+    if not okP or not plate then return end
+    local show = (not forceHide) and IsUnitActiveQuestMob(unit)
+    if not show then
+        if plate._rpQuestBadge then plate._rpQuestBadge:Hide() end
+        return
+    end
+    local badge = plate._rpQuestBadge
+    if not badge then
+        local anchor = plate.UnitFrame or plate.unitFrame or plate
+        badge = plate:CreateTexture(nil, "OVERLAY", nil, 7)
+        badge:SetSize(20, 20)
+        badge:SetTexture(PLATE_QUEST_TEX)
+        badge:SetPoint("RIGHT", anchor, "LEFT", -3, 0)
+        plate._rpQuestBadge = badge
+    end
+    badge:Show()
+end
+
+local function RefreshAllNameplateBadges()
+    if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end
+    local ok, plates = pcall(C_NamePlate.GetNamePlates)
+    if not ok or type(plates) ~= "table" then return end
+    for i = 1, #plates do
+        local plate = plates[i]
+        local unit = plate and (plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit))
+        if unit then
+            UpdateNameplateQuestBadge(unit, false)
+        elseif plate and plate._rpQuestBadge then
+            plate._rpQuestBadge:Hide()
+        end
+    end
+end
+
 local function TintPlaterPlate(unit)
     if not (_G.Plater and Plater.SetNameplateColor) then return end
     if not next(targetNpcs) then return end
@@ -1396,10 +1464,17 @@ end
 
 local plateEv = CreateFrame("Frame")
 plateEv:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+plateEv:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 plateEv:RegisterEvent("PLAYER_TARGET_CHANGED")
 plateEv:SetScript("OnEvent", function(_, event, unit)
     if event == "NAME_PLATE_UNIT_ADDED" then
-        C_Timer.After(0.05, function() TintPlaterPlate(unit) end)
+        UpdateNameplateQuestBadge(unit, false)
+        C_Timer.After(0.05, function()
+            UpdateNameplateQuestBadge(unit, false)
+            TintPlaterPlate(unit)
+        end)
+    elseif event == "NAME_PLATE_UNIT_REMOVED" then
+        UpdateNameplateQuestBadge(unit, true)
     elseif event == "PLAYER_TARGET_CHANGED" then
         if WF.Nav and WF.Nav.manualTarget then return end
         if IsInInstance and select(1, IsInInstance()) then return end
@@ -1418,6 +1493,9 @@ plateEv:SetScript("OnEvent", function(_, event, unit)
         end
     end
 end)
+
+WF.On("QUEST_PROGRESS_TICK", RefreshAllNameplateBadges)
+WF.On("STATE_CHANGED", RefreshAllNameplateBadges)
 
 -- =============================================================================
 -- 6. Suggested Auction House Buys for a Zone (tradeable quest items only)
@@ -2236,6 +2314,88 @@ local function ExtractRequiredItemName(msg)
 end
 
 Auto.missingItemAlert = nil
+
+local function ExtractToolFromSummary(summary)
+    if type(summary) ~= "string" or summary == "" then return nil end
+    local pats = {
+        "[Uu]se the ([A-Z][%a%d'%- ]-) on ",
+        "[Uu]se ([A-Z][%a%d'%- ]-) on ",
+        "[Uu]se the ([A-Z][%a%d'%- ]-) to ",
+        "[Uu]se ([A-Z][%a%d'%- ]-) to ",
+        "[Uu]se the ([A-Z][%a%d'%- ]-) at ",
+        "[Uu]se ([A-Z][%a%d'%- ]-) at ",
+        "[Uu]se the ([A-Z][%a%d'%- ]-) near ",
+        "[Uu]se ([A-Z][%a%d'%- ]-) near ",
+        "[Uu]sa el ([A-Z][%a%d'%- ]-) en ",
+        "[Uu]sa la ([A-Z][%a%d'%- ]-) en ",
+        "[Uu]sa ([A-Z][%a%d'%- ]-) en ",
+        "[Uu]sa ([A-Z][%a%d'%- ]-) para ",
+    }
+    for i = 1, #pats do
+        local m = summary:match(pats[i])
+        if m then
+            m = m:gsub("^%s+", ""):gsub("%s+$", "")
+            if #m >= 5 and #m <= 42 and not m:find("[%.,;:]") then
+                return m
+            end
+        end
+    end
+    return nil
+end
+
+local function PlayerHasItemNamed(targetName)
+    if not (targetName and C_Container and C_Container.GetContainerNumSlots) then return false end
+    local tl = targetName:lower()
+    local maxBag = _G.NUM_BAG_SLOTS or 4
+    for bag = 0, maxBag do
+        local slots = C_Container.GetContainerNumSlots(bag) or 0
+        for slot = 1, slots do
+            local info = C_Container.GetContainerItemInfo and C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.hyperlink then
+                local nm = (info.itemName or info.hyperlink:match("%[(.-)%]") or ""):lower()
+                if nm ~= "" and (nm == tl or nm:find(tl, 1, true) or tl:find(nm, 1, true)) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- Proactively detects when an active quest's objective requires a provided quest tool
+-- (e.g. "Use Zorbin's Ultra-Shrinker on ...") that is missing from the player's bags,
+-- and surfaces the golden "Missing Item -> Go NPC" pill automatically!
+function Auto.CheckMissingQuestTool(questID, hasBagTool)
+    if not questID then return end
+    if hasBagTool then
+        if Auto.missingItemAlert and Auto.missingItemAlert.questID == questID then
+            Auto.missingItemAlert = nil
+        end
+        return
+    end
+    if WF.Engine and WF.Engine.IsQuestReadyToTurnIn and WF.Engine.IsQuestReadyToTurnIn(questID) then return end
+    if WF.Engine and WF.Engine.IsCompleted and WF.Engine.IsCompleted(questID) then return end
+    if Auto.missingItemAlert and Auto.missingItemAlert.questID == questID then return end
+    local summary = WF.Data and WF.Data.GetQuestSummary and WF.Data.GetQuestSummary(questID) or nil
+    local toolName = ExtractToolFromSummary(summary)
+    if not toolName then return end
+    if PlayerHasItemNamed(toolName) then return end
+    local q = WF.Data and WF.Data.GetQuest and WF.Data.GetQuest(questID)
+    if not (q and q.start and WF.Data.ResolveEntityPoint) then return end
+    local mapID = (WF.Router and WF.Router.activeMapID) or nil
+    local giverPt = WF.Data.ResolveEntityPoint(q.start, mapID)
+    if not (giverPt and giverPt.mapID and giverPt.x and giverPt.y) then return end
+    Auto.missingItemAlert = {
+        itemName   = toolName,
+        questID    = questID,
+        questTitle = WF.Data.GetQuestTitle and WF.Data.GetQuestTitle(questID) or q.title or "",
+        npcName    = giverPt.name or "NPC",
+        hint       = summary,
+        mapID      = giverPt.mapID,
+        x          = giverPt.x,
+        y          = giverPt.y,
+    }
+end
 
 function Auto.GuideToQuestGiver(questID)
     local t = WF.Nav and WF.Nav.target

@@ -204,6 +204,21 @@ function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ, opts)
                     cPts, cDist, cComp, cFb = p2, d2, comp2, fb2 or 1
                 end
             end
+            if not cPts and WF.RoadGraph and WF.RoadGraph.FindPath and directDist >= 120 then
+                local rPts, rDist = WF.RoadGraph.FindPath(instID, swx, swy, fromZ, gwx, gwy, opts and opts.goalZ, 180)
+                if rPts and #rPts >= 2 then
+                    local gz = (opts and opts.goalZ) or rPts[#rPts].wz or fromZ
+                    local out = { { wx = swx, wy = swy, wz = fromZ or rPts[1].wz } }
+                    for i = 1, #rPts do out[#out + 1] = rPts[i] end
+                    out[#out + 1] = { wx = gwx, wy = gwy, wz = gz }
+                    local dHead = math.sqrt((rPts[1].wx - swx) ^ 2 + (rPts[1].wy - swy) ^ 2)
+                    local dTail = math.sqrt((gwx - rPts[#rPts].wx) ^ 2 + (gwy - rPts[#rPts].wy) ^ 2)
+                    cPts = out
+                    cDist = (rDist or 0) + dHead + dTail
+                    cComp = false
+                    cFb = 1
+                end
+            end
             if not cPts then
                 local gz = (opts and opts.goalZ) or fromZ
                 cPts = { { wx = swx, wy = swy, wz = fromZ }, { wx = gwx, wy = gwy, wz = gz } }

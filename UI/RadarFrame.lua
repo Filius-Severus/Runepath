@@ -582,6 +582,216 @@ AttachTip(btnLanguage,
     "Auto-detects your WoW client language by default. Click to switch Runepath to any of the 10 supported languages instantly.",
     "Autodetecta el idioma de tu cliente WoW por defecto. Haz clic para cambiar Runepath al instante a cualquiera de los 10 idiomas.")
 
+-- Hidden Developer Debug Button + Popup (ONLY visible when WF.db.devMode == true via /rp dev!)
+local btnDevDebug = WF.Theme.CreateButton(cardTheme, 58, 20, "Debug")
+btnDevDebug:SetPoint("RIGHT", btnLanguage, "LEFT", -6, 0)
+WF.Theme.SetFont(btnDevDebug.label, 9.5)
+btnDevDebug:Hide()
+
+local debugPopup = CreateFrame("Frame", "RunepathDebugPopup", UIParent, "BackdropTemplate")
+debugPopup:SetSize(324, 214)
+debugPopup:SetPoint("CENTER", UIParent, "CENTER", 0, 30)
+debugPopup:SetFrameStrata("DIALOG")
+debugPopup:SetFrameLevel(132)
+debugPopup:SetClampedToScreen(true)
+debugPopup:EnableMouse(true)
+debugPopup:Hide()
+if UISpecialFrames then
+    table.insert(UISpecialFrames, "RunepathDebugPopup")
+end
+
+local dpHdr = CreateFrame("Frame", nil, debugPopup, "BackdropTemplate")
+dpHdr:SetPoint("TOPLEFT", debugPopup, "TOPLEFT", 3, -3)
+dpHdr:SetPoint("TOPRIGHT", debugPopup, "TOPRIGHT", -3, -3)
+dpHdr:SetHeight(28)
+
+local dpTitle = dpHdr:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(dpTitle, 11.5)
+dpTitle:SetPoint("LEFT", dpHdr, "LEFT", 10, 0)
+dpTitle:SetText("RUNEPATH  •  DEBUG")
+
+local dpClose = WF.Theme.CreateCloseButton(dpHdr, 20, function() debugPopup:Hide() end)
+dpClose:SetPoint("RIGHT", dpHdr, "RIGHT", -5, 0)
+
+local dpNavWatch = WF.Theme.CreatePillSwitch(debugPopup, 300, 24, WF.L("Nav Black Box (Auto Dropout Log)", "Caja Negra Nav (Auto-registro caídas)"))
+dpNavWatch:SetPoint("TOPLEFT", dpHdr, "BOTTOMLEFT", 9, -10)
+
+local dpChatDbg = WF.Theme.CreatePillSwitch(debugPopup, 300, 24, WF.L("Verbose Chat Logs (/rp debug)", "Logs detallados en chat (/rp debug)"))
+dpChatDbg:SetPoint("TOPLEFT", dpNavWatch, "BOTTOMLEFT", 0, -6)
+
+local dpStats = debugPopup:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(dpStats, 10)
+dpStats:SetPoint("TOPLEFT", dpChatDbg, "BOTTOMLEFT", 2, -10)
+dpStats:SetPoint("RIGHT", debugPopup, "RIGHT", -12, 0)
+dpStats:SetJustifyH("LEFT")
+
+local dpBtnDump = WF.Theme.CreateButton(debugPopup, 146, 24, WF.L("Save Dump", "Guardar Dump"))
+dpBtnDump:SetPoint("TOPLEFT", dpStats, "BOTTOMLEFT", -2, -10)
+
+local dpBtnNavBug = WF.Theme.CreateButton(debugPopup, 146, 24, WF.L("Capture NavBug", "Capturar NavBug"))
+dpBtnNavBug:SetPoint("LEFT", dpBtnDump, "RIGHT", 8, 0)
+
+local dpBtnClear = WF.Theme.CreateButton(debugPopup, 146, 24, WF.L("Clear Logs", "Limpiar Logs"))
+dpBtnClear:SetPoint("TOPLEFT", dpBtnDump, "BOTTOMLEFT", 0, -8)
+
+local dpBtnReload = WF.Theme.CreateButton(debugPopup, 146, 24, "Reload UI")
+dpBtnReload:SetPoint("LEFT", dpBtnClear, "RIGHT", 8, 0)
+
+local function RefreshDebugPopup()
+    local p = WF.Theme.Get()
+    local op = math.max(0.92, WF.Theme.GetOpacity())
+    WF.Theme.StyleBox(debugPopup, p.bg, p.accent, op)
+    WF.Theme.StyleBox(dpHdr, p.header, p.border, op)
+    dpTitle:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    dpClose:ApplyTheme()
+    dpNavWatch:SetActive(WF.db and WF.db.navWatch == true, false)
+    dpChatDbg:SetActive(WF.db and WF.db.debug == true, false)
+    dpBtnDump:ApplyTheme()
+    dpBtnNavBug:ApplyTheme()
+    dpBtnClear:ApplyTheme()
+    dpBtnReload:ApplyTheme()
+    local nW = (WF.db and type(WF.db._navWatch) == "table") and #WF.db._navWatch or 0
+    local nR = (WF.db and type(WF.db._navReports) == "table") and #WF.db._navReports or 0
+    local nP = (WF.db and type(WF.db._polyLog) == "table") and #WF.db._polyLog or 0
+    dpStats:SetText(string.format("NavWatch: %d   ·   NavBugs: %d   ·   PolyLog: %d", nW, nR, nP))
+    dpStats:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+end
+
+dpNavWatch:SetScript("OnClick", function()
+    if WF.db then WF.db.navWatch = not WF.db.navWatch end
+    RefreshDebugPopup()
+end)
+dpChatDbg:SetScript("OnClick", function()
+    if WF.db then WF.db.debug = not WF.db.debug end
+    RefreshDebugPopup()
+end)
+-- Optional short-note popup when clicking Save Dump or Capture NavBug
+local notePopup = CreateFrame("Frame", "RunepathDebugNotePopup", UIParent, "BackdropTemplate")
+notePopup:SetSize(336, 122)
+notePopup:SetPoint("CENTER", UIParent, "CENTER", 0, 50)
+notePopup:SetFrameStrata("FULLSCREEN_DIALOG")
+notePopup:SetFrameLevel(160)
+notePopup:SetClampedToScreen(true)
+notePopup:EnableMouse(true)
+notePopup:Hide()
+if UISpecialFrames then
+    table.insert(UISpecialFrames, "RunepathDebugNotePopup")
+end
+
+local npTitle = notePopup:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(npTitle, 11.5)
+npTitle:SetPoint("TOPLEFT", notePopup, "TOPLEFT", 12, -10)
+npTitle:SetPoint("RIGHT", notePopup, "RIGHT", -12, 0)
+npTitle:SetJustifyH("LEFT")
+
+local npSub = notePopup:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(npSub, 9.5)
+npSub:SetPoint("TOPLEFT", npTitle, "BOTTOMLEFT", 0, -4)
+npSub:SetPoint("RIGHT", notePopup, "RIGHT", -12, 0)
+npSub:SetJustifyH("LEFT")
+npSub:SetText(WF.L("Short description (optional — leave empty and press OK):",
+                   "Breve descripción (opcional — déjalo vacío y pulsa OK):"))
+
+local npBoxBg = CreateFrame("Frame", nil, notePopup, "BackdropTemplate")
+npBoxBg:SetPoint("TOPLEFT", npSub, "BOTTOMLEFT", 0, -8)
+npBoxBg:SetPoint("RIGHT", notePopup, "RIGHT", -12, 0)
+npBoxBg:SetHeight(24)
+
+local npEdit = CreateFrame("EditBox", nil, npBoxBg)
+npEdit:SetPoint("TOPLEFT", npBoxBg, "TOPLEFT", 6, -2)
+npEdit:SetPoint("BOTTOMRIGHT", npBoxBg, "BOTTOMRIGHT", -6, 2)
+npEdit:SetAutoFocus(false)
+npEdit:SetMaxLetters(180)
+WF.Theme.SetFont(npEdit, 10)
+
+local npBtnOk = WF.Theme.CreateButton(notePopup, 96, 22, "OK")
+npBtnOk:SetPoint("BOTTOMRIGHT", notePopup, "BOTTOMRIGHT", -12, 10)
+
+local npBtnCancel = WF.Theme.CreateButton(notePopup, 96, 22, WF.L("Cancel", "Cancelar"))
+npBtnCancel:SetPoint("RIGHT", npBtnOk, "LEFT", -8, 0)
+
+local pendingNoteAction = nil
+local function SubmitDebugNote()
+    local txt = (npEdit:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local act = pendingNoteAction
+    pendingNoteAction = nil
+    notePopup:Hide()
+    if act == "dump" then
+        if WF.SaveSnapshot then WF.SaveSnapshot(txt) end
+        WF.Print(WF.L("Diagnostic dump saved (/reload to flush to disk).", "Dump guardado (haz /reload para escribirlo en disco)."))
+    elseif act == "navbug" then
+        if SlashCmdList and SlashCmdList["RUNEPATH"] then
+            SlashCmdList["RUNEPATH"](txt ~= "" and ("navbug " .. txt) or "navbug")
+        end
+    end
+    RefreshDebugPopup()
+end
+
+local function OpenDebugNotePopup(action, titleText)
+    pendingNoteAction = action
+    local p = WF.Theme.Get()
+    local op = math.max(0.95, WF.Theme.GetOpacity())
+    WF.Theme.StyleBox(notePopup, p.bg, p.accent, op)
+    WF.Theme.StyleBox(npBoxBg, p.card, p.border, 0.96)
+    npTitle:SetText(titleText)
+    npTitle:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+    npSub:SetTextColor(p.textDim[1], p.textDim[2], p.textDim[3])
+    npEdit:SetTextColor(p.text[1], p.text[2], p.text[3])
+    npBtnOk:ApplyTheme()
+    npBtnCancel:ApplyTheme()
+    npEdit:SetText("")
+    notePopup:Show()
+    notePopup:Raise()
+    npEdit:SetFocus()
+end
+
+npBtnOk:SetScript("OnClick", SubmitDebugNote)
+npBtnCancel:SetScript("OnClick", function()
+    pendingNoteAction = nil
+    notePopup:Hide()
+end)
+npEdit:SetScript("OnEnterPressed", SubmitDebugNote)
+npEdit:SetScript("OnEscapePressed", function()
+    pendingNoteAction = nil
+    notePopup:Hide()
+end)
+
+dpBtnDump:SetScript("OnClick", function()
+    OpenDebugNotePopup("dump", WF.L("Save Dump", "Guardar Dump"))
+end)
+dpBtnNavBug:SetScript("OnClick", function()
+    OpenDebugNotePopup("navbug", WF.L("Capture NavBug", "Capturar NavBug"))
+end)
+dpBtnClear:SetScript("OnClick", function()
+    if WF.db then
+        WF.db._navWatch = {}
+        WF.db._navReports = {}
+        WF.db._polyLog = {}
+    end
+    WF.Print(WF.L("NavWatch, NavBugs & PolyLog cleared.", "Caja Negra, NavBugs y PolyLog limpiados."))
+    RefreshDebugPopup()
+end)
+dpBtnReload:SetScript("OnClick", function()
+    if C_UI and C_UI.Reload then
+        C_UI.Reload()
+    elseif ReloadUI then
+        ReloadUI()
+    end
+end)
+
+function RF.ToggleDebugPopup()
+    if debugPopup:IsShown() then
+        debugPopup:Hide()
+    else
+        RefreshDebugPopup()
+        if WF.Theme and WF.Theme.Anim then WF.Theme.Anim.Show(debugPopup, "pop") else debugPopup:Show() end
+    end
+end
+
+btnDevDebug:SetScript("OnClick", function()
+    RF.ToggleDebugPopup()
+end)
+
 -- Sleek In-Game Language Picker Popup (Auto + all 10 official WoW languages)
 local langPopup = CreateFrame("Frame", "RunepathLangPopup", UIParent, "BackdropTemplate")
 langPopup:SetSize(316, 184)
@@ -1490,6 +1700,14 @@ function RF.Refresh()
     btnLanguage.label:SetText(WF.L("Language", "Idioma") .. ": " .. langCode)
     btnLanguage:ApplyTheme()
     if langPopup:IsShown() then RefreshLangPopup() end
+    if WF.db and WF.db.devMode then
+        btnDevDebug:ApplyTheme()
+        btnDevDebug:Show()
+    else
+        btnDevDebug:Hide()
+        if debugPopup:IsShown() then debugPopup:Hide() end
+    end
+    if debugPopup:IsShown() then RefreshDebugPopup() end
 
     local curTrail = cfg.trailStyle or "chevron"
     for _, b in ipairs(trailBtns) do

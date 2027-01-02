@@ -1393,7 +1393,13 @@ local function HookOpenMapCallbacks()
         pcall(O.RegisterCallback, omCallbackOwner, "OpenMap_ViewChanged", function() WMT.Draw() end)
     end
 end
-C_Timer.After(1.0, HookOpenMapCallbacks)
+C_Timer.After(1.0, function()
+    HookOpenMapCallbacks()
+    -- Pre-create the world map overlay out of combat so opening the map mid-combat always shows the route!
+    if not (InCombatLockdown and InCombatLockdown()) then
+        EnsureOverlay()
+    end
+end)
 
 WF.On("NAV_TARGET_CHANGED", function() WMT.Draw() end)
 WF.On("ROUTE_UPDATED", function() WMT.Draw() end)

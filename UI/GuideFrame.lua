@@ -796,6 +796,62 @@ btnPause:SetScript("OnLeave", function(self)
     self:ApplyTheme()
     GameTooltip:Hide()
 end)
+
+-- Hidden Developer "DEV" quick-access tab adhered cleanly to the outer top-right rim of GuideFrame
+-- (ONLY shown when WF.db.devMode == true! Never overlaps inner text/buttons in normal, travel, or paused modes.)
+local btnDevHud = CreateFrame("Button", "RunepathDevHudButton", frame, "BackdropTemplate")
+btnDevHud:SetSize(38, 15)
+btnDevHud:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -6, -1)
+btnDevHud:SetFrameLevel((frame:GetFrameLevel() or 5) + 4)
+local devHudLbl = btnDevHud:CreateFontString(nil, "OVERLAY")
+WF.Theme.SetFont(devHudLbl, 8.5)
+devHudLbl:SetPoint("CENTER", 0, 0)
+devHudLbl:SetText("DEV")
+local nearPill
+local function PositionDevHud()
+    if not (WF.db and WF.db.devMode) then
+        btnDevHud:Hide()
+        return
+    end
+    btnDevHud:ClearAllPoints()
+    btnDevHud:SetSize(38, 15)
+    local topAnchor = (nearPill and nearPill:IsShown()) and nearPill or frame
+    btnDevHud:SetPoint("BOTTOMRIGHT", topAnchor, "TOPRIGHT", -6, -1)
+    btnDevHud:ApplyTheme()
+    btnDevHud:Show()
+end
+btnDevHud.ApplyTheme = function(self)
+    local p = WF.Theme.Get()
+    local op = math.max(0.65, WF.Theme.GetOpacity())
+    local watchOn = WF.db and WF.db.navWatch == true
+    local acc = watchOn and (p.ok or { 0.35, 0.92, 0.62, 1.0 }) or p.accent
+    if p.isLight then
+        WF.Theme.StyleBox(self, { 0.36, 0.23, 0.11, 0.96 }, acc, 0.96)
+        devHudLbl:SetTextColor(watchOn and 0.55 or 0.99, watchOn and 0.98 or 0.91, watchOn and 0.72 or 0.68)
+    else
+        WF.Theme.StyleBox(self, p.card, acc, op * 0.92)
+        devHudLbl:SetTextColor(acc[1], acc[2], acc[3])
+    end
+end
+btnDevHud:SetScript("OnEnter", function(self)
+    local p = WF.Theme.Get()
+    WF.Theme.StyleBox(self, p.cardHover, p.accent, 0.98)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine("Runepath Debug", p.accent[1], p.accent[2], p.accent[3])
+    GameTooltip:AddLine(WF.L("Click to open the Developer Debug panel (Nav Black Box, Dump, NavBug).",
+                             "Clic para abrir el panel Debug (Caja Negra Nav, Dump, NavBug)."), 0.90, 0.91, 0.94, true)
+    GameTooltip:Show()
+end)
+btnDevHud:SetScript("OnLeave", function(self)
+    self:ApplyTheme()
+    GameTooltip:Hide()
+end)
+btnDevHud:SetScript("OnClick", function()
+    if WF.RadarFrame and WF.RadarFrame.ToggleDebugPopup then
+        WF.RadarFrame.ToggleDebugPopup()
+    end
+end)
+btnDevHud:Hide()
 btnPause:SetScript("OnClick", function(self)
     if not WF.db then return end
     WF.db.routePaused = not WF.db.routePaused
@@ -1057,11 +1113,14 @@ qItemBtn:SetScript("OnHide", function(self)
     end
 end)
 
--- Fallback bag scan for custom/Forever quests whose usable quest item isn't flagged in GetQuestLogSpecialItemInfo
+-- Fallback bag scan for Classic/Forever quests whose usable quest tool isn't flagged in GetQuestLogSpecialItemInfo
+-- (In Classic, C_Container.GetContainerItemQuestInfo only sets questID on quest-starter items, NOT provided quest tools
+-- like Zorbin's Ultra-Shrinker! So we also match usable quest items in bags against the quest's full log text.)
 local function FindUsableQuestBagItem(questID)
     if not (questID and C_Container and C_Container.GetContainerNumSlots) then return nil, nil, nil end
     local GetSpell = (C_Item and C_Item.GetItemSpell) or _G.GetItemSpell
     local GetIcon  = (C_Item and C_Item.GetItemIconByID) or _G.GetItemIcon
+    local GetInfo  = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
     local q = WF.Data and WF.Data.GetQuest and WF.Data.GetQuest(questID)
     local objItems = nil
     if q and type(q.objectives) == "table" then
@@ -1073,28 +1132,69 @@ local function FindUsableQuestBagItem(questID)
         end
     end
 
-    for bag = 0, 4 do
+    local fullText = WF.Data and WF.Data.GetQuestFullText and WF.Data.GetQuestFullText(questID) or nil
+    local qTitle = WF.Data and WF.Data.GetQuestTitle and WF.Data.GetQuestTitle(questID) or nil
+    if type(qTitle) == "string" and qTitle ~= "" then
+        local tl = qTitle:lower()
+        fullText = fullText and (tl .. " " .. fullText) or tl
+    end
+
+    local textMatchID, textMatchLink, textMatchTex = nil, nil, nil
+    local maxBag = _G.NUM_BAG_SLOTS or 4
+    local dbgUsable = (WF.db and WF.db.devMode) and {} or nil
+    for bag = 0, maxBag do
         local slots = C_Container.GetContainerNumSlots(bag) or 0
         for slot = 1, slots do
             local info = C_Container.GetContainerItemInfo and C_Container.GetContainerItemInfo(bag, slot)
             if info and info.itemID and info.hyperlink then
-                local qInfo = C_Container.GetContainerItemQuestInfo and C_Container.GetContainerItemQuestInfo(bag, slot)
-                -- Never treat collectible/turn-in objective items (e.g. food/stews/potions) as usable quest tools!
                 local isCollectibleObj = (objItems and objItems[info.itemID]) and true or false
-                local matchesQuest = (not isCollectibleObj) and (qInfo and qInfo.questID == questID)
-                if matchesQuest and GetSpell then
-                    local spellName = GetSpell(info.itemID)
+                if not isCollectibleObj and GetSpell then
+                    local spellName = GetSpell(info.hyperlink) or GetSpell(info.itemID)
                     if spellName and spellName ~= "" then
+                        local qInfo = C_Container.GetContainerItemQuestInfo and C_Container.GetContainerItemQuestInfo(bag, slot)
                         local tex = info.iconFileID or (GetIcon and GetIcon(info.itemID))
+                        local iName = info.itemName or info.hyperlink:match("%[(.-)%]")
+                        local isQItem = (qInfo and qInfo.isQuestItem) and true or false
+                        if not isQItem and GetInfo then
+                            local _, _, _, _, _, classID = GetInfo(info.itemID)
+                            if classID == 12 then isQItem = true end
+                        end
+                        if dbgUsable and (isQItem or (qInfo and qInfo.questID)) then
+                            dbgUsable[#dbgUsable + 1] = tostring(info.itemID) .. ":" .. tostring(iName)
+                                .. "(q=" .. tostring(qInfo and qInfo.questID) .. ",qi=" .. tostring(isQItem) .. ",sp=" .. tostring(spellName) .. ")"
+                        end
                         if tex then
-                            return info.itemID, info.hyperlink, tex
+                            if qInfo and qInfo.questID == questID then
+                                return info.itemID, info.hyperlink, tex
+                            end
+                            if not textMatchID and fullText and type(iName) == "string" and #iName >= 4 then
+                                local nl = iName:lower()
+                                local stripped = nl:gsub("^the ", ""):gsub("^a ", ""):gsub("^an ", ""):gsub("^el ", ""):gsub("^la ", "")
+                                local exactHit = fullText:find(nl, 1, true)
+                                    or (#stripped >= 5 and fullText:find(stripped, 1, true))
+                                -- Exact full-name mention in quest description matches regardless of item classID
+                                -- (some Classic/Forever quest tools are classID 0/15 instead of 12).
+                                -- Partial 7+ char token fallback still requires isQItem to avoid matching random potions/food.
+                                local matched = exactHit
+                                if (not matched) and isQItem then
+                                    for tok in stripped:gmatch("[%a%-']+") do
+                                        if #tok >= 7 and fullText:find(tok, 1, true) then
+                                            matched = true
+                                            break
+                                        end
+                                    end
+                                end
+                                if matched then
+                                    textMatchID, textMatchLink, textMatchTex = info.itemID, info.hyperlink, tex
+                                end
+                            end
                         end
                     end
                 end
             end
         end
     end
-    return nil, nil, nil
+    return textMatchID, textMatchLink, textMatchTex
 end
 
 local pendingQItemQuest = nil
@@ -1121,7 +1221,8 @@ local function UpdateQuestItemButton(questID, anchorFrame)
     end
 
     local itemID, link, icon = nil, nil, nil
-    local logIdx = C_QuestLog and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(questID)
+    local logIdx = (GetQuestLogIndexByID and GetQuestLogIndexByID(questID))
+        or (C_QuestLog and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(questID))
     if logIdx and GetQuestLogSpecialItemInfo then
         local spLink, spIcon = GetQuestLogSpecialItemInfo(logIdx)
         if spLink and spIcon then
@@ -1139,7 +1240,13 @@ local function UpdateQuestItemButton(questID, anchorFrame)
     if not (itemID and link and icon) then
         qItemBtn._link = nil
         qItemBtn:Hide()
+        if WF.Auto and WF.Auto.CheckMissingQuestTool then
+            WF.Auto.CheckMissingQuestTool(questID, false)
+        end
         return
+    end
+    if WF.Auto and WF.Auto.CheckMissingQuestTool then
+        WF.Auto.CheckMissingQuestTool(questID, true)
     end
 
     local p = WF.Theme.Get()
@@ -1253,9 +1360,244 @@ function GF.HideHearthButton()
     UpdateHearthButton(nil)
 end
 
+-- Dynamic 1-click Target & Star-Mark Side Button (Option 2: always available across Zones, Manual, Wayfinder, Travel & Services!)
+local TARGET_BANG_TEX = "Interface\\AddOns\\Runepath\\Media\\rp_plate_quest.png"
+local targetSideBtn = CreateFrame("Button", "RunepathTargetNpcSideBtn", UIParent, "SecureActionButtonTemplate,BackdropTemplate")
+targetSideBtn:SetSize(34, 34)
+targetSideBtn:SetPoint("TOPRIGHT", frame, "TOPLEFT", -6, 0)
+targetSideBtn:SetFrameStrata("MEDIUM")
+targetSideBtn:SetFrameLevel(23)
+targetSideBtn:SetClampedToScreen(true)
+targetSideBtn:RegisterForClicks("AnyUp", "AnyDown")
+targetSideBtn:Hide()
+
+local tsIcon = targetSideBtn:CreateTexture(nil, "ARTWORK")
+tsIcon:SetSize(20, 20)
+tsIcon:SetPoint("CENTER", targetSideBtn, "CENTER", 0, 4)
+tsIcon:SetTexture(TARGET_BANG_TEX)
+
+local tsTagBg = targetSideBtn:CreateTexture(nil, "OVERLAY", nil, 1)
+tsTagBg:SetPoint("BOTTOMLEFT", targetSideBtn, "BOTTOMLEFT", 2, 2)
+tsTagBg:SetPoint("BOTTOMRIGHT", targetSideBtn, "BOTTOMRIGHT", -2, 2)
+tsTagBg:SetHeight(11)
+tsTagBg:SetColorTexture(0, 0, 0, 0.72)
+
+local tsTag = targetSideBtn:CreateFontString(nil, "OVERLAY", nil, 2)
+WF.Theme.SetFont(tsTag, 8.5)
+tsTag:SetPoint("CENTER", tsTagBg, "CENTER", 0, 0)
+tsTag:SetText("TAR")
+
+local NON_NPC_SIDE_SVC = {
+    boat = true, zeppelin = true, ferry = true, elevator = true, portal = true,
+    dungeon = true, raid = true, place = true, mailbox = true,
+}
+
+local function SanitizeSideMacroName(nm)
+    if type(nm) ~= "string" then return nil end
+    local s = nm:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
+    s = s:gsub("[\r\n%z;%[%]]", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if s == "" or #s > 180 or s:match("^NPC #%d+$") then return nil end
+    return s
+end
+
+local function ResolveSideNpcName(npcId, fallback)
+    if npcId and WF.Data and WF.Data.GetLocalizedNPCName then
+        local okL, loc = pcall(WF.Data.GetLocalizedNPCName, npcId, fallback)
+        if okL and type(loc) == "string" and loc ~= "" then
+            return SanitizeSideMacroName(loc)
+        end
+    end
+    return SanitizeSideMacroName(fallback)
+end
+
+local function CanSideSetRaidMark()
+    if IsInRaid and IsInRaid() then
+        return (UnitIsGroupLeader and UnitIsGroupLeader("player"))
+            or (UnitIsGroupAssistant and UnitIsGroupAssistant("player"))
+    end
+    return true
+end
+
+local function BuildTargetSideSpec(step)
+    if not step or step.kind == "corpse" or step.kind == "done" or step.isObject == true then return nil end
+    if step.service and NON_NPC_SIDE_SVC[step.service] then return nil end
+
+    -- 1. Objective step (kill/loot): gather ALL unfinished mob names for multi-mob quests (e.g. Warlocks + Shamans + Brutes)
+    if step.kind == "objective" and step.questID and WF.Data and WF.Data.GetQuest then
+        local q = WF.Data.GetQuest(step.questID)
+        local liveObjs = WF.Data.GetLiveObjectives and WF.Data.GetLiveObjectives(step.questID) or nil
+        local names, seen, ids = {}, {}, {}
+        local function AddMob(id, rawName)
+            local nm = ResolveSideNpcName(id, rawName)
+            if nm and not seen[nm] and #names < 4 then
+                seen[nm] = true
+                names[#names + 1] = nm
+                if type(id) == "number" and id > 0 then ids[id] = true end
+            end
+        end
+        if q and type(q.objectives) == "table" then
+            for idx, obj in ipairs(q.objectives) do
+                local done = liveObjs and liveObjs[idx] and liveObjs[idx].finished
+                if not done then
+                    if obj.kind == "kill" and obj.target then
+                        local npcRec = WF.Data.GetNpc and WF.Data.GetNpc(obj.target)
+                        AddMob(obj.target, npcRec and npcRec.name)
+                    elseif obj.kind == "item" and obj.target and WF.Data.GetItem then
+                        local it = WF.Data.GetItem(obj.target)
+                        if it and type(it.sources) == "table" then
+                            local added = 0
+                            for _, src in ipairs(it.sources) do
+                                if src.kind == "npc" and src.id then
+                                    local npcRec = WF.Data.GetNpc and WF.Data.GetNpc(src.id)
+                                    AddMob(src.id, npcRec and npcRec.name)
+                                    added = added + 1
+                                    if added >= 2 then break end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if #names == 0 and step.npcName then
+            AddMob(step.npcId, step.npcName)
+        end
+        if #names > 0 then
+            local lines = { "/cleartarget [dead]" }
+            for i = 1, #names do
+                local line = (i == 1) and ("/targetexact " .. names[i]) or ("/targetexact [noexists][dead] " .. names[i])
+                local candidate = table.concat(lines, "\n") .. "\n" .. line
+                if #candidate <= 228 then
+                    lines[#lines + 1] = line
+                end
+            end
+            if CanSideSetRaidMark() then
+                lines[#lines + 1] = "/tm [exists,harm,nodead] 1"
+            end
+            return { isHostile = true, names = names, ids = ids, macro = table.concat(lines, "\n") }
+        end
+        return nil
+    end
+
+    -- 2. Friendly NPC step (accept, turnin, talk, flight, trainer, vendor, auction, bank, inn, ally)
+    local nm = ResolveSideNpcName(step.npcId, step.npcName)
+    if not nm then return nil end
+    local macro = "/targetexact " .. nm
+    if CanSideSetRaidMark() and #macro <= 232 then
+        macro = macro .. "\n/tm [exists,noharm] 1"
+    end
+    local ids = {}
+    if type(step.npcId) == "number" and step.npcId > 0 then ids[step.npcId] = true end
+    return { isHostile = false, names = { nm }, ids = ids, macro = macro }
+end
+
+local function IsCurrentTargetMatchingSideSpec(spec)
+    if not spec then return false end
+    local okE, ex = pcall(UnitExists, "target")
+    if not okE or not ex or (WF.IsSecret and WF.IsSecret(ex)) then return false end
+    local okG, guid = pcall(UnitGUID, "target")
+    if okG and type(guid) == "string" and not (WF.IsSecret and WF.IsSecret(guid)) then
+        local uType, _, _, _, _, id = strsplit("-", guid)
+        local nId = (uType == "Creature" or uType == "Vehicle") and tonumber(id) or nil
+        if nId and spec.ids and spec.ids[nId] then return true end
+    end
+    local okN, tName = pcall(UnitName, "target")
+    if okN and type(tName) == "string" and not (WF.IsSecret and WF.IsSecret(tName)) then
+        for i = 1, #spec.names do
+            if spec.names[i] == tName then return true end
+        end
+    end
+    return false
+end
+
+local function StyleTargetSideBtn()
+    local spec = targetSideBtn._spec
+    if not spec then return end
+    local p = WF.Theme.Get()
+    local op = WF.Theme.GetOpacity()
+    local matched = IsCurrentTargetMatchingSideSpec(spec)
+    local okCol = p.ok or { 0.35, 0.92, 0.62, 1.0 }
+    local bdr = matched and okCol or p.border
+    WF.Theme.StyleBox(targetSideBtn, p.bg, bdr, op)
+    if p.isLight then
+        tsTagBg:SetColorTexture(0.76, 0.67, 0.50, 0.65)
+    else
+        local hdr = p.header or { 0.08, 0.09, 0.12, 0.85 }
+        tsTagBg:SetColorTexture(hdr[1], hdr[2], hdr[3], 0.82)
+    end
+    tsTag:SetText(matched and "OK" or "TAR")
+    if matched then
+        if p.isLight then
+            tsTag:SetTextColor(0.14, 0.48, 0.22)
+        else
+            tsTag:SetTextColor(okCol[1], okCol[2], okCol[3])
+        end
+    else
+        if p.isLight then
+            tsTag:SetTextColor(p.text[1], p.text[2], p.text[3])
+        else
+            tsTag:SetTextColor(p.accent[1], p.accent[2], p.accent[3])
+        end
+    end
+end
+
+targetSideBtn:SetScript("OnEnter", function(self)
+    local spec = self._spec
+    if not spec then return end
+    local p = WF.Theme.Get()
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    if spec.isHostile then
+        GameTooltip:AddLine(WF.L("Find Quest Target (Star)", "Buscar objetivo de misión (Estrella)"), p.accent[1], p.accent[2], p.accent[3])
+    else
+        GameTooltip:AddLine(WF.L("Find NPC (Star)", "Buscar NPC (Estrella)"), p.accent[1], p.accent[2], p.accent[3])
+    end
+    for i = 1, #spec.names do
+        GameTooltip:AddLine("  • " .. tostring(spec.names[i]), 0.94, 0.95, 0.98)
+    end
+    GameTooltip:AddLine(WF.L("Click: /target & mark with Star", "Clic: /tar y marcar con Estrella"), 0.45, 0.92, 0.60)
+    GameTooltip:Show()
+end)
+targetSideBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+local pendingSideStep = nil
+local lastSideStep = nil
+local function UpdateTargetSideButton(step)
+    lastSideStep = step
+    if InCombatLockdown and InCombatLockdown() then
+        pendingSideStep = step or false
+        return
+    end
+    pendingSideStep = nil
+    local dpActive = WF.DungeonPrep and WF.DungeonPrep.HasActivePrep and WF.DungeonPrep.HasActivePrep()
+    local spec = (not dpActive and frame:IsShown()) and BuildTargetSideSpec(step) or nil
+    if not spec then
+        targetSideBtn._spec = nil
+        targetSideBtn:Hide()
+        return
+    end
+    targetSideBtn._spec = spec
+    targetSideBtn:SetAttribute("type", "macro")
+    targetSideBtn:SetAttribute("macrotext", spec.macro)
+    targetSideBtn:ClearAllPoints()
+    local fh = (frame.GetHeight and frame:GetHeight()) or 100
+    if fh < 78 and (qItemBtn:IsShown() or hsBtn:IsShown()) then
+        local bot = hsBtn:IsShown() and hsBtn or qItemBtn
+        targetSideBtn:SetPoint("RIGHT", bot, "LEFT", -4, 0)
+    else
+        targetSideBtn:SetPoint("TOPRIGHT", frame, "TOPLEFT", -6, 0)
+    end
+    StyleTargetSideBtn()
+    targetSideBtn:Show()
+end
+
+frame:HookScript("OnHide", function()
+    UpdateTargetSideButton(nil)
+end)
+
 local qItemRegen = CreateFrame("Frame")
 qItemRegen:RegisterEvent("PLAYER_REGEN_ENABLED")
 qItemRegen:RegisterEvent("BAG_UPDATE_DELAYED")
+qItemRegen:RegisterEvent("PLAYER_TARGET_CHANGED")
 qItemRegen:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_REGEN_ENABLED" then
         if pendingQItemQuest ~= nil then
@@ -1263,6 +1605,13 @@ qItemRegen:SetScript("OnEvent", function(_, event)
         end
         if pendingHsInfo ~= nil then
             UpdateHearthButton(pendingHsInfo or nil)
+        end
+        if pendingSideStep ~= nil then
+            UpdateTargetSideButton(pendingSideStep or nil)
+        end
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        if targetSideBtn:IsShown() then
+            StyleTargetSideBtn()
         end
     elseif event == "BAG_UPDATE_DELAYED" and lastQItemQuest then
         if WF.DungeonPrep and WF.DungeonPrep.HasActivePrep and WF.DungeonPrep.HasActivePrep() and lastQItemAnchor == frame then
@@ -1273,9 +1622,11 @@ qItemRegen:SetScript("OnEvent", function(_, event)
 end)
 
 -- Top floating pill: Manual Focus Return / Flight / Services / Missing Item
-local nearPill = CreateFrame("Button", nil, frame, "BackdropTemplate")
+nearPill = CreateFrame("Button", nil, frame, "BackdropTemplate")
 nearPill:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 0, 4)
 nearPill:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", 0, 4)
+nearPill:HookScript("OnShow", PositionDevHud)
+nearPill:HookScript("OnHide", PositionDevHud)
 nearPill:SetHeight(23)
 nearPill:Hide()
 
@@ -1747,6 +2098,7 @@ function GF.ApplyTheme()
     btnWowhead:ApplyTheme()
     btnHelp:ApplyTheme()
     btnPause:ApplyTheme()
+    PositionDevHud()
 
     for i = 1, MAX_QUEUE do
         WF.Theme.StyleBox(qRows[i], orchOn and BlendGold(p.bg, 0.12) or p.bg, orchOn and BlendGold(p.border, 0.50) or p.border, op)
@@ -1793,11 +2145,13 @@ function GF.Refresh()
         btnHelp:Hide()
         helpPopup:Hide()
         nearPill:Hide()
+        PositionDevHud()
         if GF.HideShoppingPopup then GF.HideShoppingPopup() end
         drawer:Hide()
         offGuideBtn:Hide()
         UpdateQuestItemButton(nil)
         UpdateHearthButton(nil)
+        UpdateTargetSideButton(nil)
 
         local tempActive = WF.Places and WF.Places.IsTempTravelActive and WF.Places.IsTempTravelActive()
         if tempActive then
@@ -1903,6 +2257,7 @@ function GF.Refresh()
             local titleH = math.max(16, missionTitle:GetStringHeight() or 16)
             local detH = math.max(14, missionDetail:GetStringHeight() or 14)
             frame:SetHeight(math.max(96, math.ceil((p.isLight and 54 or 50) + titleH + detH + sumH)))
+            UpdateTargetSideButton(t)
             return
         end
 
@@ -2010,6 +2365,7 @@ function GF.Refresh()
     if isPaused then
         if WF.DungeonPrepTracker and WF.DungeonPrepTracker.Update and WF.DungeonPrepTracker.Update(frame) then
             UpdateHearthButton(nil)
+            UpdateTargetSideButton(nil)
             return
         end
         ApplyCompactPausedLayout()
@@ -2017,6 +2373,7 @@ function GF.Refresh()
     end
     if WF.DungeonPrepTracker and WF.DungeonPrepTracker.Update and WF.DungeonPrepTracker.Update(frame) then
         UpdateHearthButton(nil)
+        UpdateTargetSideButton(nil)
         return
     end
     if WF.DungeonPrepTracker and WF.DungeonPrepTracker.Hide then
@@ -2045,6 +2402,15 @@ function GF.Refresh()
         btnWowhead:Show()
         btnHelp:Show()
         btnHelp:ApplyTheme()
+        if WF.db and WF.db.devMode then
+            btnDevHud:ClearAllPoints()
+            btnDevHud:SetSize(44, 15)
+            btnDevHud:SetPoint("TOPLEFT", btnHelp, "BOTTOMLEFT", 0, -4)
+            btnDevHud:ApplyTheme()
+            btnDevHud:Show()
+        else
+            btnDevHud:Hide()
+        end
         if GF.HidePausedPlacesDock then GF.HidePausedPlacesDock() end
         btnPause:ClearAllPoints()
         btnPause:SetSize(20, 16)
@@ -2459,6 +2825,7 @@ function GF.Refresh()
         hsAdvice = WF.Services.EvaluateHearthstoneSavings(cur.mapID, cur.x, cur.y, N and N.distance or 0, flightSavedSec)
     end
     UpdateHearthButton(hsAdvice)
+    UpdateTargetSideButton(cur)
 
     if hsAdvice and not (N and N.manualTarget) then
         local saveLabel = hsAdvice.crossCont
@@ -4045,6 +4412,7 @@ end)
 
 WF.On("QUEST_PROGRESS_TICK", function()
     GF.Refresh()
+    if lastSideStep then UpdateTargetSideButton(lastSideStep) end
 end)
 
 WF.On("ORCH_UPDATED", function()

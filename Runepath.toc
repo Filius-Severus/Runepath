@@ -12,7 +12,7 @@
 ## Notes-zhCN: 魔兽世界：Forever 独立原地升级指南。
 ## Notes-zhTW: 魔獸世界：Forever 獨立原地升級指南。
 ## Author: Filius-Severus
-## Version: 2.5.0
+## Version: 2.5.1
 ## X-License: GPL-3.0-or-later
 ## Dependencies: Runepath_Data
 ## OptionalDeps:
@@ -41,6 +41,8 @@ Nav\MacroGraphData.lua
 Nav\MacroGraph.lua
 Nav\FloorAnchorsData.lua
 Nav\FloorAnchors.lua
+Nav\RoadGraphData.lua
+Nav\RoadGraph.lua
 Nav\PolyNav_Pilot.lua
 Nav\NavSmooth.lua
 Nav\NavTelemetry.lua

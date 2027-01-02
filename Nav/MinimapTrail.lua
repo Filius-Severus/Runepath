@@ -629,11 +629,14 @@ overlay:SetScript("OnUpdate", function(_, dt)
 
     local pInst, pwx, pwy = N.GetPlayerWorldPos()
     local nowMM = GetTime and GetTime() or 0
+    local inCombatMM = (InCombatLockdown and InCombatLockdown())
+        or (UnitAffectingCombat and UnitAffectingCombat("player"))
     if pInst and pwx and pwy then
         lastPosInst, lastPosWX, lastPosWY, lastPosAt = pInst, pwx, pwy, nowMM
-    elseif lastPosInst and lastPosWX and lastPosWY and (nowMM - lastPosAt) <= 1.5
+    elseif lastPosInst and lastPosWX and lastPosWY
+        and ((nowMM - lastPosAt) <= 1.5 or inCombatMM)
         and not (IsInInstance and select(1, IsInInstance())) then
-        -- Brief grace across zone borders / mountain flight gaps so chevrons don't blink out
+        -- Keep chevrons visible across zone borders AND throughout open-world combat (never hide when fleeing!)
         pInst, pwx, pwy = lastPosInst, lastPosWX, lastPosWY
     else
         HideAll()

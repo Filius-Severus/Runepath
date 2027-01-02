@@ -738,31 +738,55 @@ end
 
 -- Short 1-2 line official objective summary from the player's Quest Log (e.g. "Collect 5 Farmers' Mementos from Twilight Raiders...")
 local questSummaryCache = {}
+local questFullTextCache = {}
 function DB.GetQuestSummary(questID)
     if not questID then return nil end
     local cached = questSummaryCache[questID]
     if cached ~= nil then return cached or nil end
     if InCombatLockdown and InCombatLockdown() then return nil end
-    if not (C_QuestLog and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.SetSelectedQuest and GetQuestLogQuestText) then
-        return nil
-    end
-    local idx = C_QuestLog.GetLogIndexForQuestID(questID)
+    if not GetQuestLogQuestText then return nil end
+    local idx = (GetQuestLogIndexByID and GetQuestLogIndexByID(questID))
+        or (C_QuestLog and C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(questID))
     if not idx or idx <= 0 then return nil end
-    local prevQ = C_QuestLog.GetSelectedQuest and C_QuestLog.GetSelectedQuest() or nil
-    pcall(C_QuestLog.SetSelectedQuest, questID)
-    local ok, _, objText = pcall(GetQuestLogQuestText)
-    if prevQ and prevQ ~= questID then
-        pcall(C_QuestLog.SetSelectedQuest, prevQ)
+    local ok, descText, objText
+    if SelectQuestLogEntry then
+        local prevIdx = GetQuestLogSelection and GetQuestLogSelection() or nil
+        pcall(SelectQuestLogEntry, idx)
+        ok, descText, objText = pcall(GetQuestLogQuestText)
+        if prevIdx and prevIdx > 0 and prevIdx ~= idx then
+            pcall(SelectQuestLogEntry, prevIdx)
+        end
+    elseif C_QuestLog and C_QuestLog.SetSelectedQuest then
+        local prevQ = C_QuestLog.GetSelectedQuest and C_QuestLog.GetSelectedQuest() or nil
+        pcall(C_QuestLog.SetSelectedQuest, questID)
+        ok, descText, objText = pcall(GetQuestLogQuestText)
+        if prevQ and prevQ ~= questID then
+            pcall(C_QuestLog.SetSelectedQuest, prevQ)
+        end
     end
-    if ok and type(objText) == "string" and not WF.IsSecret(objText) then
-        local clean = objText:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if ok then
+        local dStr = (type(descText) == "string" and not WF.IsSecret(descText)) and descText or ""
+        local oStr = (type(objText) == "string" and not WF.IsSecret(objText)) and objText or ""
+        local full = (dStr .. " " .. oStr):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        questFullTextCache[questID] = (full ~= "") and full:lower() or false
+        local clean = oStr:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
         if clean ~= "" then
             questSummaryCache[questID] = clean
             return clean
         end
     end
     questSummaryCache[questID] = false
+    if questFullTextCache[questID] == nil then questFullTextCache[questID] = false end
     return nil
+end
+
+function DB.GetQuestFullText(questID)
+    if not questID then return nil end
+    local cached = questFullTextCache[questID]
+    if cached ~= nil then return cached or nil end
+    DB.GetQuestSummary(questID)
+    local c = questFullTextCache[questID]
+    return (type(c) == "string" and c ~= "") and c or nil
 end
 
 -- Detects cave / underground / mine / basement / tower / underwater location hints

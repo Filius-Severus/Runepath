@@ -43,11 +43,35 @@ function Nav.MapToWorld(mapID, xPct, yPct)
     return nil, nil, nil
 end
 
+local lastGoodInst, lastGoodWX, lastGoodWY, lastGoodMap = nil, nil, nil, nil
 function Nav.GetPlayerWorldPos()
     local mapID, px, py = WF.Engine.GetPlayerPosition()
-    if not (mapID and px and py) then return nil, nil, nil, nil end
-    local instID, wx, wy = Nav.MapToWorld(mapID, px, py)
-    return instID, wx, wy, mapID
+    if mapID and px and py then
+        local instID, wx, wy = Nav.MapToWorld(mapID, px, py)
+        if instID and wx and wy then
+            lastGoodInst, lastGoodWX, lastGoodWY, lastGoodMap = instID, wx, wy, mapID
+            return instID, wx, wy, mapID
+        end
+    end
+    -- Fallback when C_Map.GetPlayerMapPosition returns nil/secret during open-world combat:
+    -- try UnitPosition("player") and self-verify axis order against the last known world position.
+    if UnitPosition and lastGoodInst and not (IsInInstance and select(1, IsInInstance())) then
+        local ok, a, b, _, uInst = pcall(UnitPosition, "player")
+        if ok and type(a) == "number" and type(b) == "number" and type(uInst) == "number"
+            and not WF.IsSecret(a) and not WF.IsSecret(b) and not WF.IsSecret(uInst)
+            and uInst == lastGoodInst then
+            local dAB = math.abs(a - lastGoodWX) + math.abs(b - lastGoodWY)
+            local dBA = math.abs(b - lastGoodWX) + math.abs(a - lastGoodWY)
+            if dAB <= dBA and dAB < 600 then
+                lastGoodWX, lastGoodWY = a, b
+                return uInst, a, b, mapID or lastGoodMap
+            elseif dBA < 600 then
+                lastGoodWX, lastGoodWY = b, a
+                return uInst, b, a, mapID or lastGoodMap
+            end
+        end
+    end
+    return nil, nil, nil, mapID
 end
 
 function Nav.SetManualTarget(step)
@@ -128,14 +152,123 @@ local function BumpRev()
     Nav.polylineRev = (Nav.polylineRev or 0) + 1
 end
 
+-- Zero-CPU event-driven Nav Watchdog (black box): runs ONLY when routeKind transitions!
+local activeWatchInc = nil
+local WATCH_MAX = 60
+
+local function Round1(v)
+    return (type(v) == "number") and (math.floor(v * 10 + 0.5) * 0.1) or nil
+end
+
+local function WatchTileStr(wx, wy)
+    if type(wx) ~= "number" or type(wy) ~= "number" then return nil end
+    local ax = math.floor((17066.6666667 - wy) / 533.3333333333334)
+    local ay = math.floor((17066.6666667 - wx) / 533.3333333333334)
+    return ax .. "," .. ay
+end
+
+local function OnNavWatchTransition(prevKind, newKind, isComp, gapYd)
+    if not (WF.db and WF.db.navWatch and _G.RunepathDB) then
+        activeWatchInc = nil
+        return
+    end
+    if IsInInstance and select(1, IsInInstance()) then
+        activeWatchInc = nil
+        return
+    end
+    if newKind == "taxi" or newKind == "computing" or newKind == nil then
+        return
+    end
+    local now = (GetTime and GetTime()) or 0
+    local isPartial3D = (newKind == "3d") and (isComp == false) and ((gapYd or 0) > 20)
+        and (WF.PolyNav and WF.PolyNav.lastReason == "ok_partial")
+    -- Close open dropout incident the moment a complete 3D route recovers!
+    if newKind == "3d" and not isPartial3D then
+        if activeWatchInc then
+            local _, pwx, pwy = Nav.GetPlayerWorldPos()
+            activeWatchInc.recAt = (date and date("%H:%M:%S")) or ""
+            activeWatchInc.recWX = Round1(pwx)
+            activeWatchInc.recWY = Round1(pwy)
+            activeWatchInc.recWZ = Round1(trackedZ)
+            activeWatchInc.recTile = WatchTileStr(pwx, pwy)
+            activeWatchInc.durationSec = Round1(now - (activeWatchInc._t0 or now))
+            if pwx and pwy and activeWatchInc.wx and activeWatchInc.wy then
+                activeWatchInc.movedYd = Round1(math.sqrt((pwx - activeWatchInc.wx) ^ 2 + (pwy - activeWatchInc.wy) ^ 2))
+            end
+            activeWatchInc._t0 = nil
+            activeWatchInc = nil
+        end
+        return
+    end
+    -- Open a new incident when dropping from 3d (or failing to get 3d) into a fallback, cross-continent blank, or partial stall
+    local effKind = isPartial3D and "3d_partial" or newKind
+    local isFallback = isPartial3D
+        or (newKind == "direct" or newKind == "reentry" or newKind == "unreachable" or newKind == "atlas" or newKind == "cross_cont")
+    if isFallback and (prevKind == "3d" or prevKind == "computing" or prevKind == nil or isPartial3D) and not activeWatchInc then
+        if retryState and retryState.onTransport then return end
+        local pInst, pwx, pwy, pMap = Nav.GetPlayerWorldPos()
+        if not (pInst and pwx and pwy) then return end
+        local t = Nav.target
+        local outRaw = IsOutdoors and IsOutdoors()
+        local isOut = (outRaw ~= nil and not WF.IsSecret(outRaw)) and (outRaw and true or false) or nil
+        local swimRaw = IsSwimming and IsSwimming()
+        local isSwim = (swimRaw ~= nil and not WF.IsSecret(swimRaw)) and (swimRaw and true or false) or false
+        local fallRaw = IsFalling and IsFalling()
+        local isFall = (fallRaw ~= nil and not WF.IsSecret(fallRaw)) and (fallRaw and true or false) or false
+        local inc = {
+            at       = (date and date("%Y-%m-%d %H:%M:%S")) or "",
+            _t0      = now,
+            fromKind = prevKind or "none",
+            toKind   = effKind,
+            reason   = (effKind == "cross_cont") and "cross_continent_unrouted"
+                or ((WF.PolyNav and WF.PolyNav.lastReason) or "unknown"),
+            gapYd    = gapYd and Round1(gapYd) or nil,
+            zone     = (GetZoneText and GetZoneText()) or "",
+            subzone  = (GetSubZoneText and GetSubZoneText()) or "",
+            instID   = pInst,
+            mapID    = pMap,
+            wx       = Round1(pwx),
+            wy       = Round1(pwy),
+            wz       = Round1(trackedZ),
+            tile     = WatchTileStr(pwx, pwy),
+            outdoors = isOut,
+            swimming = isSwim,
+            falling  = isFall,
+            mounted  = (IsMounted and IsMounted()) and true or false,
+            target   = t and {
+                title   = t.title,
+                kind    = t.kind,
+                questID = t.questID,
+                mapID   = t.mapID,
+                wx      = Round1(cachedTargetWX),
+                wy      = Round1(cachedTargetWY),
+                dist    = Round1(Nav.distance),
+            } or nil,
+        }
+        local db = _G.RunepathDB
+        if type(db._navWatch) ~= "table" then db._navWatch = {} end
+        db._navWatch[#db._navWatch + 1] = inc
+        while #db._navWatch > WATCH_MAX do
+            table.remove(db._navWatch, 1)
+        end
+        activeWatchInc = inc
+    end
+end
+
 local function SetRouteState(kind, prov, fbLevel, comp, gap)
+    local compBool = comp and true or false
     if Nav.routeKind ~= kind or Nav.isProvisional ~= prov or Nav.fallbackLevel ~= fbLevel
-        or Nav.complete ~= comp or Nav.endpointGapYd ~= gap then
+        or Nav.complete ~= compBool or Nav.endpointGapYd ~= gap then
+        local prevKind = Nav.routeKind
+        local prevComp = Nav.complete
         Nav.routeKind     = kind
         Nav.isProvisional = prov and true or false
         Nav.fallbackLevel = fbLevel or 0
-        Nav.complete      = comp and true or false
+        Nav.complete      = compBool
         Nav.endpointGapYd = gap
+        if prevKind ~= kind or prevComp ~= compBool then
+            OnNavWatchTransition(prevKind, kind, compBool, gap)
+        end
         BumpRev()
     end
 end
@@ -175,6 +308,7 @@ local function ResetRouteState()
     Nav.targetZ = nil
     Nav.targetDeltaZ = nil
     Nav.targetSpatial = nil
+    activeWatchInc = nil
     SetRouteState(nil, false, 0, false, nil)
     BumpRev()
 end
@@ -509,16 +643,18 @@ driver:SetScript("OnUpdate", function(_, dt)
 
     local liveFloorZ = nil
     local isMultiFloor = true -- strict default when SampleFloor omits 2nd return (legacy/mock)
+    local isWetFloor = false
     -- Underground capitals (Ironforge=1455, Undercity=1458) report IsOutdoors()==true inside open caverns,
     -- which caused SampleFloor to snap to the mountain/ruins roof (e.g. z=770 above The Great Forge z=502).
     local sampleOut = (pMap == 1455 or pMap == 1458) and false or isOut
     local softZFloor = (pMap == 1455 and 502.0) or (pMap == 1458 and -42.0) or nil
     if pInst and pwx and pwy and polyFloor and polyFloor.SampleFloor and polyFloor.HasAnyTiles and polyFloor.HasAnyTiles(pInst) then
-        local floorZ, multiFlag = polyFloor.SampleFloor(pInst, pwx, pwy, falling, sampleOut, isSwim, softZFloor)
+        local floorZ, multiFlag, wetFlag = polyFloor.SampleFloor(pInst, pwx, pwy, falling, sampleOut, isSwim, softZFloor)
         if type(floorZ) == "number" then
             liveFloorZ = floorZ
             trackedZ = floorZ
             isMultiFloor = (multiFlag ~= false)
+            isWetFloor = (wetFlag == true)
         elseif multiFlag ~= nil then
             isMultiFloor = (multiFlag == true)
         end
@@ -611,12 +747,25 @@ driver:SetScript("OnUpdate", function(_, dt)
     end
 
     if not (pInst and pwx and pwy and tInst and twx and twy and pInst == tInst) then
+        -- Never wipe an active route during open-world combat if player position is momentarily unavailable/secret!
+        local inCombatNow = (InCombatLockdown and InCombatLockdown())
+            or (UnitAffectingCombat and UnitAffectingCombat("player"))
+        if inCombatNow and not (pInst and pwx and pwy) and Nav.polyline
+            and not (IsInInstance and select(1, IsInInstance())) then
+            return
+        end
         local hadPoly = (Nav.polyline ~= nil)
         Nav.distance = nil
         Nav.angle    = nil
         Nav.polyline = nil
         Nav.arrived  = false
         Nav.sameMap  = (pMap == t.mapID)
+        if pInst and tInst and pInst ~= tInst then
+            -- Only flag cross_cont in Black Box once Services has finished its async boot index
+            if WF.Services and WF.Services.indexReady then
+                SetRouteState("cross_cont", false, 2, false, nil)
+            end
+        end
         if hadPoly then BumpRev() end
         return
     end
@@ -698,6 +847,8 @@ driver:SetScript("OnUpdate", function(_, dt)
     if WF.IsSecret and WF.IsSecret(uSpd) then uSpd = 0 end
     local fastMove = (IsMounted and IsMounted()) or uSpd >= 9.0 or velSpd >= 9.0
     -- Detect moving transports (boats, zeppelins, trams, elevators): world coords move while relative unit speed is ~0!
+    -- Also detect standing dry on a boat/ship deck hovering above deep water (seabed < -4 yd, not swimming, not falling).
+    local onBoatDeck = isWetFloor and (not isSwim) and (not falling) and (liveFloorZ ~= nil and liveFloorZ < -4.0)
     if (not falling) and (not isSwim) and uSpd < 1.5 and velSpd >= 4.0 then
         if not retryState.tSince then retryState.tSince = now end
         local needWait = (velSpd >= 6.0) and 0.35 or 0.8
@@ -706,7 +857,37 @@ driver:SetScript("OnUpdate", function(_, dt)
         retryState.tSince = nil
         retryState.onTransport = false
     end
-    if retryState.onTransport or (isSwim and liveFloorZ == nil) then
+    if retryState.onTransport or onBoatDeck then
+        -- Aboard a boat, zeppelin, or moving transport: pause 3D seabed pathing and hide noisy chevrons cleanly
+        -- until the player steps back onto dry land/pier (arrow still points calmly toward destination).
+        if asyncInFlight and WF.PathEngine and WF.PathEngine.CancelAsync then WF.PathEngine.CancelAsync() end
+        asyncInFlight = false
+        fullRoute = nil
+        offMeshConn = nil
+        progressSeg = 1
+        progressT = 0
+        lastSliceKey = nil
+        is3DPath = false
+        pathComplete = false
+        local hadPoly = (Nav.polyline ~= nil)
+        Nav.polyline = nil
+        Nav.targetDeltaZ = nil
+        local trDist = math.sqrt((twx - pwx) ^ 2 + (twy - pwy) ^ 2)
+        SetRouteState("taxi", false, 0, true, 0)
+        if hadPoly then BumpRev() end
+        Nav.distance = trDist
+        local dx, dy = twx - pwx, twy - pwy
+        local facing = GetPlayerFacing and GetPlayerFacing() or 0
+        if WF.IsSecret(facing) then facing = 0 end
+        local rel = math.atan2(dy, dx) - facing
+        while rel > math.pi do rel = rel - TWO_PI end
+        while rel < -math.pi do rel = rel + TWO_PI end
+        Nav.angle = rel
+        Nav.arrived = (trDist <= 14)
+        Nav.sameMap = (pMap == t.mapID)
+        return
+    end
+    if isSwim and liveFloorZ == nil then
         if asyncInFlight and WF.PathEngine and WF.PathEngine.CancelAsync then WF.PathEngine.CancelAsync() end
         asyncInFlight = false
         fullRoute = nil
@@ -972,7 +1153,9 @@ driver:SetScript("OnUpdate", function(_, dt)
         elseif not pathComplete and not asyncInFlight and failRetryOk and (now - lastRecomputeAt) >= minGap then
             -- Never bypass backoff on a non-3D fallback whose endpoint sits < 160 yd away (prevents 12.5 Hz A* loops!).
             -- Allow retrying a 2-point direct fallback as soon as player moves >= failMoveSq (45-60 yd).
-            local nearEnd = is3DPath and (((fullRoute[#fullRoute].wx - pwx) ^ 2 + (fullRoute[#fullRoute].wy - pwy) ^ 2) < 160 * 160)
+            local nearEnd = is3DPath
+                and (((fullRoute[#fullRoute].wx - pwx) ^ 2 + (fullRoute[#fullRoute].wy - pwy) ^ 2) < 160 * 160)
+                and (partialAcc >= math.min(4.0, failBackoff))
             if partialAcc >= failBackoff or failZChanged or (movedFailSq >= failMoveSq and retryState.wx ~= nil) or nearEnd then
                 needRecompute = true
             end
@@ -1052,9 +1235,9 @@ driver:SetScript("OnUpdate", function(_, dt)
                     local lastPt = pts[#pts]
                     local gapYd = math.sqrt((lastPt.wx - twx) ^ 2 + (lastPt.wy - twy) ^ 2)
                     local isComp = (complete == true) and (gapYd <= 20)
-                    -- Only clear failure backoff on a real 3D or complete route; keep backoff active on
-                    -- partial/2D fallback routes so disconnected spots (e.g. house upper floors) never spam A*!
-                    if used3D or isComp then
+                    -- Only clear failure backoff on a COMPLETE route; keep backoff active on
+                    -- partial 3D (ok_partial) and 2D fallback routes so off-mesh docks/upper floors never spam A*!
+                    if isComp then
                         retryState.wx, retryState.wy, retryState.z, retryState.isDirectFb = nil, nil, nil, false
                         failCount = 0
                     else
