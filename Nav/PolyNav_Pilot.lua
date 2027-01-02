@@ -775,13 +775,15 @@ local function FindPoly(d, wx, wy, refZ, maxDist, softZ, requireDry, preferLow)
     -- If direct hit is dry and either we have an exact refZ OR it agrees reasonably with softZ, accept it!
     -- Also catch boat piers where a seabed poly (pcz < 2.0, often sloped up near shore so SoftZDist looks
     -- small) sits well below an elevated wooden pier (softZ >= 3.0, e.g. Menethil Harbor & Stormwind Harbor).
-    if bucketHit and bucketArea ~= 1 then
+    -- When preferLow is true (underground cave/hive/mine goal with no refZ), do NOT short-circuit on a surface
+    -- bucketHit — check the 14 yd radial neighborhood in case the underground tunnel floor sits a few yards off!
+    if bucketHit and bucketArea ~= 1 and not (preferLow and not refZ) then
         local seabedUnderPier = (not refZ) and softZ and d.pcz[bucketHit] < 2.0 and softZ >= 3.0 and (softZ - d.pcz[bucketHit]) >= 5.0
         if refZ or (not softZ) or (not seabedUnderPier and SoftZDist(bucketHit) <= 20.0) then
             return bucketHit, true
         end
     end
-    local md = (bucketHit and (not refZ) and softZ) and math.max(maxDist or 6.0, 14.0) or (maxDist or 6.0)
+    local md = (bucketHit and (not refZ) and (softZ or preferLow)) and math.max(maxDist or 6.0, 14.0) or (maxDist or 6.0)
     local maxD2 = md * md
     local cx0 = floor((wx - md) * GRID_INV) + GRID_BIAS
     local cx1 = floor((wx + md) * GRID_INV) + GRID_BIAS
@@ -813,7 +815,8 @@ local function FindPoly(d, wx, wy, refZ, maxDist, softZ, requireDry, preferLow)
                                         elseif softZ then
                                             sc = d2 + szd * szd * 0.25
                                         elseif preferLow then
-                                            sc = d2 + d.pcz[p] * 0.05
+                                            -- Strongly prefer genuinely lower underground tunnel floors over surface hills
+                                            sc = d2 * 0.25 + d.pcz[p] * 4.0
                                         else
                                             sc = d2 - d.pcz[p] * 0.05
                                         end
@@ -832,9 +835,13 @@ local function FindPoly(d, wx, wy, refZ, maxDist, softZ, requireDry, preferLow)
             break
         end
     end
-    -- If we rejected a far-off bucketHit (e.g. seabed -46/-9 under pier +5/+8), only replace it with a deck matching softZ!
+    -- If we rejected a far-off bucketHit (e.g. seabed -46/-9 under pier +5/+8, or surface hill +53 above
+    -- an underground hive/cave tunnel +11), replace it with the matching deck or tunnel floor!
     if bucketHit then
-        if radBest and (not softZ or (radZGap <= 12.0 and (radZGap + 2.0 < SoftZDist(bucketHit) or abs(d.pcz[radBest] - softZ) + 4.0 < abs(d.pcz[bucketHit] - softZ)))) then
+        if preferLow and (not refZ) and radBest and d.pa[radBest] ~= 1 and d.pcz[radBest] <= d.pcz[bucketHit] - 8.0 then
+            return radBest, false
+        end
+        if radBest and (not preferLow) and (not softZ or (radZGap <= 12.0 and (radZGap + 2.0 < SoftZDist(bucketHit) or abs(d.pcz[radBest] - softZ) + 4.0 < abs(d.pcz[bucketHit] - softZ)))) then
             return radBest, false
         end
         return bucketHit, true
@@ -1350,7 +1357,7 @@ local function MeasureDist(pts)
     return total
 end
 
-local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, goalZ, t0, softZ, sliceBudgetMs, yieldFn)
+local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, goalZ, t0, softZ, sliceBudgetMs, yieldFn, preferLowGoal)
     -- Early-exit BEFORE decompressing any tiles, FindPoly, or BuildMacroCorridor.
     -- Frame-sliced async searches allow full east-west zone rides (up to 4200 yd);
     -- beyond that, pick the farthest MacroGraph waypoint within 2200 yd and solve that
@@ -1420,12 +1427,18 @@ local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, 
     if (not gWasDec) and gd then MaybeYield(false, true) end
     if not (sd and gd) then return nil, "no_tile" end
     local preferLowStart = (IsOutdoors and not IsOutdoors()) and true or false
-    local sp, spIn = FindPoly(sd, sx, sy, fromZ, 6.0, preferLowStart and softZ or (softZ or goalZ), false, preferLowStart)
-    local gpSoftZ = softZ or fromZ or (sp and sd.pcz[sp])
-    local gp, gpIn = FindPoly(gd, gx, gy, goalZ, 8.0, gpSoftZ)
+    local spSoftZ = preferLowStart and softZ or nil
+    if not preferLowStart then spSoftZ = softZ or goalZ end
+    local sp, spIn = FindPoly(sd, sx, sy, fromZ, 6.0, spSoftZ, false, preferLowStart)
+    local lowGoal = (preferLowGoal == true) and (goalZ == nil)
+    local gpSoftZ = nil
+    if not lowGoal then
+        gpSoftZ = softZ or fromZ or (sp and sd.pcz[sp])
+    end
+    local gp, gpIn = FindPoly(gd, gx, gy, goalZ, 8.0, gpSoftZ, false, lowGoal)
     if not gp then
         -- Off-mesh gap recovery (e.g. unbaked 13.6 yd strip in central Feralas)
-        gp, gpIn = FindPoly(gd, gx, gy, goalZ, 18.0, gpSoftZ)
+        gp, gpIn = FindPoly(gd, gx, gy, goalZ, 18.0, gpSoftZ, false, lowGoal)
     end
     -- Pier / dock / waterfront seabed recovery: if goal snapped to a deep water/seabed poly
     -- (e.g. Stormwind Harbor pier tip over Z=-54 water) without an explicit underwater goalZ,
@@ -1602,7 +1615,43 @@ local function FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, 
     return pts, total, { polyCount = #seq, waterPassUsed = waterPassUsed, waterInPath = waterInPath, roadPolys = roadInPath, tileChanges = tileChanges, partial = isPartial or nil }
 end
 
-function PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
+function PN.InspectPoint(instID, wx, wy, z)
+    if type(instID) ~= "number" or type(wx) ~= "number" or type(wy) ~= "number" or type(z) ~= "number" then
+        return nil
+    end
+    local d = nil
+    local map = adtTiles[instID]
+    if map then
+        local ax, ay = WorldToTileXY(wx, wy)
+        local entry = ax and map[ay * 64 + ax]
+        if entry and entry.dec then d = entry.dec end
+    end
+    if not d then d = GetV1Tile(instID, wx, wy) end
+    if not (d and d.grid) then return nil end
+    local bucket = d.grid[(floor(wy * GRID_INV) + GRID_BIAS) * GRID_STRIDE + (floor(wx * GRID_INV) + GRID_BIAS)]
+    if not bucket then return nil end
+    local hasOverhead = false
+    local hasLower = false
+    for i = 1, #bucket do
+        local p = bucket[i]
+        if d.pa[p] ~= 1 and PointInPoly(d, p, wx, wy) then
+            local pz = SamplePolyZ(d, p, wx, wy)
+            if pz >= z + 8.0 then
+                hasOverhead = true
+            elseif pz <= z - 8.0 then
+                hasLower = true
+            end
+        end
+    end
+    if hasOverhead then
+        return { ceilingKind = "terrain", groundRel = "down" }
+    elseif hasLower then
+        return { groundRel = "up" }
+    end
+    return nil
+end
+
+function PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ, preferLowGoal)
     PN.lastHit = false
     PN.lastReason = nil
     local t0 = debugprofilestop and debugprofilestop() or 0
@@ -1613,7 +1662,7 @@ function PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
         local sAx, sAy = WorldToTileXY(sx, sy)
         local gAx, gAy = WorldToTileXY(gx, gy)
         if sAx and gAx and map[sAy * 64 + sAx] and map[gAy * 64 + gAx] then
-            local pts, dist, meta = FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, goalZ, t0, softZ)
+            local pts, dist, meta = FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, goalZ, t0, softZ, nil, nil, preferLowGoal)
             if pts then return pts, dist, meta end
             PN.lastReason = dist -- preserve "x_too_long" / "x_timeout" / "no_x_path" / "no_gp" for PathEngine!
         end
@@ -1626,8 +1675,15 @@ function PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
     end
     PN.lastReason = nil
     local preferLowStart = (IsOutdoors and not IsOutdoors()) and true or false
-    local sp, spIn = FindPoly(d, sx, sy, fromZ, 6.0, preferLowStart and softZ or (softZ or goalZ), false, preferLowStart)
-    local gp, gpIn = FindPoly(d, gx, gy, goalZ, 8.0, softZ or fromZ)
+    local spSoftZ = preferLowStart and softZ or nil
+    if not preferLowStart then spSoftZ = softZ or goalZ end
+    local sp, spIn = FindPoly(d, sx, sy, fromZ, 6.0, spSoftZ, false, preferLowStart)
+    local lowGoal = (preferLowGoal == true) and (goalZ == nil)
+    local gpSoftZ = nil
+    if not lowGoal then
+        gpSoftZ = softZ or fromZ
+    end
+    local gp, gpIn = FindPoly(d, gx, gy, goalZ, 8.0, gpSoftZ, false, lowGoal)
     if gp and d.pa[gp] == 1 and goalZ == nil then
         local dryGp, dryIn = FindPoly(d, gx, gy, nil, 34.0, softZ or fromZ, true)
         if dryGp then
@@ -1702,7 +1758,7 @@ end
 
 -- Frame-sliced async PolyNav search (~5 ms/frame max CPU, at most 1 newly decoded tile per frame).
 -- Returns a coroutine job table when started asynchronously, or nil when completed synchronously on fast paths.
-function PN.FindAsync(instID, sx, sy, gx, gy, fromZ, goalZ, softZ, onDone, sliceBudgetMs)
+function PN.FindAsync(instID, sx, sy, gx, gy, fromZ, goalZ, softZ, onDone, sliceBudgetMs, preferLowGoal)
     PN.lastHit = false
     PN.lastReason = nil
     local map = adtTiles[instID]
@@ -1723,7 +1779,7 @@ function PN.FindAsync(instID, sx, sy, gx, gy, fromZ, goalZ, softZ, onDone, slice
             local job = { cancelled = false, done = false }
             job.co = coroutine.create(function()
                 local t0 = debugprofilestop and debugprofilestop() or 0
-                local pts, dist, meta = FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, goalZ, t0, softZ, sliceBudgetMs or 2.0, coroutine.yield)
+                local pts, dist, meta = FindCrossTile(instID, sAx, sAy, gAx, gAy, sx, sy, gx, gy, fromZ, goalZ, t0, softZ, sliceBudgetMs or 2.0, coroutine.yield, preferLowGoal)
                 job.done = true
                 if job.cancelled then return end
                 -- Defer callback delivery to the caller (outside coroutine.resume) so UI/event
@@ -1746,7 +1802,7 @@ function PN.FindAsync(instID, sx, sy, gx, gy, fromZ, goalZ, softZ, onDone, slice
         end
     end
     -- Fallback to fast single-tile v1 capital box synchronously
-    local pts, dist, meta = PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ)
+    local pts, dist, meta = PN.Find(instID, sx, sy, gx, gy, fromZ, goalZ, softZ, preferLowGoal)
     if onDone then onDone(pts, dist, meta, PN.lastReason) end
     return nil
 end

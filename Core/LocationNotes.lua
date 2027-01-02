@@ -41,7 +41,50 @@ function LN.BuildSpatialInfo(nav)
 
     local envShort = nil
     local envFull = nil
-    if sp and sp.ceilingKind == "terrain" then
+    local playerOut = (IsOutdoors and IsOutdoors()) and true or false
+    local isUndergroundTarget = (sp and sp.ceilingKind == "terrain") or (isBelow and absDz >= 12)
+    local isElevatedTarget = (sp and sp.groundRel == "up") or (isAbove and absDz >= 8)
+    if isElevatedTarget then
+        -- Target sits on an upper floor, tower, or treehouse above you:
+        -- clearly explain that Runepath is routing you to the entrance / ramp / stairs!
+        if isAbove then
+            elevShort = string.format(
+                WF.L("Heading to entrance / ramp — above (+%d yd, upper floor / tower)",
+                     "Yendo a la entrada / rampa — arriba (+%d yd, piso superior / torre)"),
+                rounded
+            )
+            elevFull = string.format(
+                WF.L("Target is +%d yd above you (upper floor, tower, or tree). Follow the route to the entrance or ramp.",
+                     "El objetivo está +%d yd por encima (piso superior, torre o árbol). Sigue la ruta hasta la entrada o rampa."),
+                rounded
+            )
+        else
+            envShort = WF.L("Heading to entrance / ramp — upper floor / tower",
+                            "Yendo a la entrada / rampa — piso superior / torre")
+            envFull = WF.L("Location: Upper floor, tower, or treehouse (follow route to the entrance or ramp).",
+                           "Ubicación: Piso superior, torre o árbol (sigue la ruta hasta la entrada o rampa).")
+        end
+    elseif playerOut and isUndergroundTarget then
+        -- Player is still outdoors while destination lies underground / inside a cave, hive, or mine:
+        -- clearly explain that Runepath is routing them to the entrance first!
+        if isBelow then
+            elevShort = string.format(
+                WF.L("Heading to entrance — underground (-%d yd, inside cave/tunnel)",
+                     "Yendo a la entrada — bajo tierra (-%d yd, dentro de cueva/túnel)"),
+                rounded
+            )
+            elevFull = string.format(
+                WF.L("Target is -%d yd underground inside a cave or tunnel. Follow the route to the entrance.",
+                     "El objetivo está -%d yd bajo tierra dentro de una cueva o túnel. Sigue la ruta hasta la entrada."),
+                rounded
+            )
+        else
+            envShort = WF.L("Heading to entrance — inside cave / tunnel",
+                            "Yendo a la entrada — dentro de cueva / túnel")
+            envFull = WF.L("Environment: Underground (follow route to the cave or tunnel entrance).",
+                           "Entorno: Subterráneo (sigue la ruta hasta la entrada de la cueva o túnel).")
+        end
+    elseif sp and sp.ceilingKind == "terrain" then
         envShort = WF.L("Inside cave / mine", "Dentro de cueva / mina")
         envFull = WF.L("Environment: Underground (inside a cave or mine).", "Entorno: Subterráneo (dentro de una cueva o mina).")
     elseif sp and sp.ceilingKind == "structure" then

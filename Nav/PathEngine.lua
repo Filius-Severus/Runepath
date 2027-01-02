@@ -236,6 +236,7 @@ function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ, opts)
         if (opts and opts.isCity) or hasCov then
             local goalZ = (opts and opts.goalZ ~= nil) and opts.goalZ or nil
             local softZ = (opts and opts.softZ ~= nil) and opts.softZ or nil
+            local preferLowGoal = (opts and opts.preferLowGoal == true) and true or false
             if WF.PolyNav.FindAsync then
                 Path.CancelAsync()
                 local myToken = active3DToken
@@ -264,7 +265,7 @@ function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ, opts)
                         if not FinishFallback(reason) then
                             if onDone then onDone(nil, directDist, false, false, 2) end
                         end
-                    end, 2.0)
+                    end, 2.0, preferLowGoal)
                     if job then
                         job.onError = function()
                             if myToken == active3DToken and onDone then
@@ -278,9 +279,9 @@ function Path.RequestAsync(instID, swx, swy, gwx, gwy, onDone, fromZ, opts)
                 StartPoly(fromZ, false)
                 return true
             else
-                local pPts, pDist, pMeta = WF.PolyNav.Find(instID, swx, swy, gwx, gwy, fromZ, goalZ, softZ)
+                local pPts, pDist, pMeta = WF.PolyNav.Find(instID, swx, swy, gwx, gwy, fromZ, goalZ, softZ, preferLowGoal)
                 if (not pPts) and WF.PolyNav.lastReason == "no_sp" and fromZ ~= nil then
-                    pPts, pDist, pMeta = WF.PolyNav.Find(instID, swx, swy, gwx, gwy, nil, goalZ, softZ)
+                    pPts, pDist, pMeta = WF.PolyNav.Find(instID, swx, swy, gwx, gwy, nil, goalZ, softZ, preferLowGoal)
                 end
                 if pPts and #pPts >= 2 then
                     Path.CancelAsync()

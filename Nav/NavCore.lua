@@ -1192,6 +1192,8 @@ driver:SetScript("OnUpdate", function(_, dt)
             if tgtZ == nil and t.npcId and WF.NpcFloor and WF.NpcFloor.GetTargetZ then
                 tgtZ = WF.NpcFloor.GetTargetZ(t.npcId, pInst, twx, twy)
             end
+            local preferLowGoal = (tgtZ == nil) and t.questID
+                and WF.Data and WF.Data.IsUndergroundQuest and WF.Data.IsUndergroundQuest(t.questID) or false
             local navOpts = {
                 isOutdoors = isOut,
                 isFlight   = (t.kind == "service" and t.service == "flight"),
@@ -1199,6 +1201,7 @@ driver:SetScript("OnUpdate", function(_, dt)
                 isCity     = (pMap and WF.Data and WF.Data.CITY_MAPS and WF.Data.CITY_MAPS[pMap]) and true or false,
                 goalZ      = tgtZ,
                 softZ      = softZ,
+                preferLowGoal = preferLowGoal,
                 mapID      = pMap or t.mapID,
             }
             if not loggedFirst3DReq then
@@ -1362,7 +1365,9 @@ driver:SetScript("OnUpdate", function(_, dt)
                         Nav.targetDeltaZ = nil
                     end
                     local nav3D = _G.RunepathNav3D
-                    if nav3D and nav3D.InspectPoint then
+                    if WF.PolyNav and WF.PolyNav.InspectPoint and lastPt.wz then
+                        Nav.targetSpatial = WF.PolyNav.InspectPoint(pInst, lastPt.wx, lastPt.wy, lastPt.wz)
+                    elseif nav3D and nav3D.InspectPoint then
                         Nav.targetSpatial = nav3D.InspectPoint(pInst, lastPt.wx, lastPt.wy, lastPt.wz)
                     else
                         Nav.targetSpatial = nil

@@ -794,7 +794,7 @@ end
 local locHintCache = {}
 local LOC_PATTERNS = {
     { keys = { "barrow den", "cavern", "grotto", "cave", "cueva", "caverna" }, en = "Location: Cave / Underground", es = "Ubicación: Cueva / Bajo tierra" },
-    { keys = { "underground", "subterranean", "tunnel", "beneath", "bajo tierra", "túnel" }, en = "Location: Underground / Tunnel", es = "Ubicación: Bajo tierra / Túnel" },
+    { keys = { "underground", "subterranean", "tunnel", "beneath", "bajo tierra", "túnel", "hive", "colmena", "writhing deep" }, en = "Location: Underground / Tunnel", es = "Ubicación: Bajo tierra / Túnel" },
     { keys = { "basement", "cellar", "crypt", "catacomb", "tomb", "sótano", "cripta", "tumba" }, en = "Location: Basement / Crypt", es = "Ubicación: Sótano / Cripta" },
     { keys = { "mine shaft", "inside the mine", "in the mine", "excavation", "mina" }, en = "Location: Inside Mine", es = "Ubicación: Dentro de la mina" },
     { keys = { "underwater", "sunken", "shipwreck", "lakebed", "bajo el agua", "sumergido" }, en = "Location: Underwater", es = "Ubicación: Bajo el agua" },
@@ -813,6 +813,40 @@ local function DetectLocTag(text)
         end
     end
     return nil
+end
+
+local undergroundQuestCache = {}
+function DB.IsUndergroundQuest(questID)
+    if not questID then return false end
+    local cached = undergroundQuestCache[questID]
+    if cached ~= nil then return cached end
+    local parts = {}
+    local title = DB.GetQuestTitle and DB.GetQuestTitle(questID)
+    if type(title) == "string" and title ~= "" then parts[#parts + 1] = title end
+    local q = DB.GetQuest and DB.GetQuest(questID)
+    if q and type(q.notes) == "string" and q.notes ~= "" then parts[#parts + 1] = q.notes end
+    local full = DB.GetQuestFullText and DB.GetQuestFullText(questID)
+    if type(full) == "string" and full ~= "" then parts[#parts + 1] = full end
+    local blob = table.concat(parts, " "):lower()
+    local hit = false
+    if blob ~= "" then
+        for i = 1, 4 do -- Cave, Underground/Tunnel/Hive, Basement/Crypt, Mine
+            local p = LOC_PATTERNS[i]
+            if p then
+                for j = 1, #p.keys do
+                    if blob:find(p.keys[j], 1, true) then
+                        hit = true
+                        break
+                    end
+                end
+            end
+            if hit then break end
+        end
+    end
+    if full ~= nil or not (InCombatLockdown and InCombatLockdown()) then
+        undergroundQuestCache[questID] = hit
+    end
+    return hit
 end
 
 function DB.GetQuestLocationHint(questID)

@@ -7,7 +7,7 @@ local ADDON_NAME, WF = ...
 _G.Runepath = WF
 
 WF.Name    = ADDON_NAME
-WF.Version = "2.5.1"
+WF.Version = "2.5.2"
 
 local locale = (GetLocale and GetLocale()) or "enUS"
 WF.IsSpanish = (locale == "esES" or locale == "esMX")
@@ -734,8 +734,16 @@ SlashCmdList["RUNEPATH"] = function(msg)
 end
 
 -- Full diagnostic snapshot persisted to RunepathDB._snapshot (SavedVariables\Runepath.lua)
-function WF.SaveSnapshot(note)
+local lastManualDumpAt = 0
+function WF.SaveSnapshot(note, isAutoLogout)
     if not WF.db then return end
+    local nowT = (GetTime and GetTime()) or 0
+    if isAutoLogout and lastManualDumpAt > 0 and (nowT - lastManualDumpAt) < 120 then
+        return
+    end
+    if not isAutoLogout then
+        lastManualDumpAt = nowT
+    end
     local snap = {
         at      = (date and date("%Y-%m-%d %H:%M:%S")) or "",
         version = tostring(WF.Version or "?"),
@@ -985,7 +993,7 @@ if snapEv and snapEv.RegisterEvent then
     snapEv:RegisterEvent("PLAYER_LOGOUT")
     snapEv:SetScript("OnEvent", function()
         if WF.db and WF.db.debug and WF.SaveSnapshot then
-            pcall(WF.SaveSnapshot)
+            pcall(WF.SaveSnapshot, nil, true)
         end
     end)
 end
